@@ -529,14 +529,22 @@ fn unicode_width_is_used_for_truncation_padding_and_profile_rows() {
 
     let truncated = truncate("你好世界", 5);
     assert_eq!(display_width(&truncated), 5);
-    assert!(truncated.starts_with("你好"));
-    assert!(truncated.ends_with('…'));
+    if super::shared::ascii_mode() {
+        assert_eq!(truncated, "你...");
+    } else {
+        assert!(truncated.starts_with("你好"));
+        assert!(truncated.ends_with('…'));
+    }
 
     let padded = pad_to("你好".to_string(), 6);
     assert_eq!(display_width(&padded), 6);
 
     let combined = truncate("e\u{301}cole", 4);
-    assert_eq!(combined, "e\u{301}co…");
+    if super::shared::ascii_mode() {
+        assert_eq!(combined, "e\u{301}...");
+    } else {
+        assert_eq!(combined, "e\u{301}co…");
+    }
     assert_eq!(display_width(&combined), 4);
 
     let emoji = truncate("😀😀😀", 4);

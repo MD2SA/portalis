@@ -21,13 +21,14 @@ pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from("Press n to create one, then fill the portal."));
     } else {
         let active = if app.cfg.active.is_empty() {
-            "(none)"
+            "(none)".to_string()
         } else {
-            &app.cfg.active
+            app.cfg.active.clone()
         };
+        let active = truncate(&active, width.saturating_sub(display_width("Active: ")));
         lines.push(Line::from(vec![
             Span::styled("Active: ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(active.to_string(), Style::default().fg(tint(Color::Green))),
+            Span::styled(active, Style::default().fg(tint(Color::Green))),
         ]));
         lines.push(Line::raw(""));
 

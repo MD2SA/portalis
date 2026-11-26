@@ -39,6 +39,8 @@ impl App {
         self.ssl_only_attempted = false;
         self.error = None;
         self.details = Details::default();
+        self.gpa_active = false;
+        self.gpclient_log = None;
         self.poll_epoch = self.poll_epoch.wrapping_add(1);
         self.poll_inflight = false;
         self.spawn_refresh();

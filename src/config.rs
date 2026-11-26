@@ -135,13 +135,18 @@ impl Config {
                     return (config, None);
                 }
                 let backup_note = Self::backup(path);
+                let save_note = match config.save_to(path) {
+                    Ok(()) => "normalized config saved".to_string(),
+                    Err(error) => format!("could not save normalized config: {error}"),
+                };
                 (
                     config,
                     Some(format!(
-                        "{} ({}); {}",
+                        "{} ({}); {}; {}",
                         migration.describe(),
                         path.display(),
-                        backup_note
+                        backup_note,
+                        save_note
                     )),
                 )
             }
@@ -558,6 +563,29 @@ protal = "typo.example.com"
             std::fs::read_to_string(backup_path(&path)).unwrap(),
             contents
         );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn migration_is_persisted_once() {
+        let path = temp_path();
+        let contents = "portal = \"vpn.example.com\"\nusername = \"user\"\n";
+        std::fs::write(&path, contents).unwrap();
+
+        let (_, warning) = Config::load_from(&path);
+        let warning = warning.expect("migration should be reported");
+        assert!(warning.contains("normalized config saved"));
+        let normalized = std::fs::read_to_string(&path).unwrap();
+        assert!(normalized.contains("[[profiles]]"));
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let (_, second_warning) = Config::load_from(&path);
+        assert!(second_warning.is_none());
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(backup_path(&path));

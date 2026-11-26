@@ -176,6 +176,34 @@ fn warns_when_terminal_is_too_small() {
 }
 
 #[test]
+fn long_active_name_keeps_the_selected_profile_visible() {
+    let mut app = test_app();
+    app.page = Page::Profiles;
+    app.installed = true;
+    app.backend = Backend::Official;
+    app.connection.reset(VpnState::Disconnected);
+    for index in 0..19 {
+        app.cfg
+            .add_profile(format!("profile-{index:02}"), "vpn.example.com".to_string())
+            .unwrap();
+    }
+    app.cfg
+        .add_profile(
+            format!("profile-19-{}", "x".repeat(200)),
+            "vpn.example.com".to_string(),
+        )
+        .unwrap();
+    app.profile_index = app.cfg.profiles.len() - 1;
+
+    let rows = render_rows(&app, 60, 16);
+
+    assert!(
+        rows.iter().any(|row| row.contains("profile-19")),
+        "selected profile was pushed off-screen by the active line"
+    );
+}
+
+#[test]
 fn renders_profiles_page() {
     let mut app = test_app();
     app.page = Page::Profiles;

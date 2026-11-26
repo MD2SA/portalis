@@ -382,6 +382,48 @@ fn successful_quit_disconnect_reaps_the_child_and_exits() {
 }
 
 #[test]
+fn pending_quit_clears_when_the_child_dies_at_the_prompt() {
+    let mut app = test_app();
+    let child = Command::new("false").spawn().expect("spawn failing child");
+    app.connection.start_gpclient(ChildGuard::new(child));
+    app.connection.connected();
+    app.start_pending_quit(false);
+    app.connection.begin_waiting_sudo(SudoAction::Quit, None);
+    app.open_sudo_prompt();
+
+    for _ in 0..100 {
+        app.reap_gpclient();
+        if app.pending_quit.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.sync_sudo_prompt();
+
+    assert!(app.pending_quit.is_none());
+    assert!(!app.should_quit);
+    assert!(app.sudo_prompt().is_none());
+}
+
+#[test]
+fn quit_and_disconnect_waits_for_an_existing_disconnect() {
+    let (mut app, pid) = app_with_connected_child();
+    let epoch = app.connection.begin_disconnect();
+
+    app.quit_and_disconnect();
+
+    assert!(app.pending_quit.is_some());
+    assert_eq!(app.connection.epoch(), epoch);
+
+    app.handle_msg(Msg::GpclientDisconnected(epoch, Ok(())));
+
+    assert!(app.should_quit);
+    assert!(app.pending_quit.is_none());
+    assert!(!app.connection.has_child());
+    assert!(exited(pid));
+}
+
+#[test]
 fn failed_quit_disconnect_keeps_the_child_and_reports_the_failure() {
     let (mut app, pid) = app_with_connected_child();
     app.start_pending_quit(false);

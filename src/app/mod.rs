@@ -335,6 +335,22 @@ impl App {
                 .unwrap_or_default();
             self.error = Some(format!("gpclient exited with {status}{log}"));
         }
+        if self.pending_quit.is_some()
+            && self.connection.sudo_action().is_none()
+            && self.connection.state() == VpnState::Error
+            && !self.connection.has_child()
+        {
+            if self
+                .pending_quit
+                .as_ref()
+                .is_some_and(|pending| pending.signal)
+            {
+                self.push_log("quit cleanup finished after gpclient exited".to_string());
+                self.finish_pending_quit();
+            } else {
+                self.fail_pending_quit();
+            }
+        }
     }
 
     pub(super) fn push_log(&mut self, message: impl Into<String>) {

@@ -334,6 +334,25 @@ impl App {
         if self.pending_quit.is_some() {
             return;
         }
+        if self.state() == VpnState::Disconnecting {
+            // A disconnect worker is already running; wait for its result
+            // instead of starting a second one with a new epoch.
+            self.start_pending_quit(false);
+            return;
+        }
+        if self.state() == VpnState::WaitingSudo {
+            // Cancel the pending sudo action, then decide whether a tunnel
+            // still needs a disconnect. Do not start a second disconnect while
+            // the prompt is open.
+            self.cancel_sudo_prompt();
+            if self.connection.has_child() || self.connection.is_active() {
+                self.start_pending_quit(false);
+                self.begin_gpclient_disconnect();
+            } else {
+                self.should_quit = true;
+            }
+            return;
+        }
         if self.state() == VpnState::WaitingBrowser {
             self.start_pending_quit(false);
             self.cancel_auth(false);
@@ -457,6 +476,9 @@ impl App {
         self.ssl_only = None;
         self.ssl_only_inflight = false;
         self.ssl_only_attempted = false;
+        self.details = client::Details::default();
+        self.gpa_active = false;
+        self.gpclient_log = None;
         self.connection.reset(if self.installed {
             VpnState::Unknown
         } else {

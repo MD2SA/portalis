@@ -372,23 +372,29 @@ fn run_controlled(
         thread::sleep(Duration::from_millis(25));
     }
 
+    let status = status.expect("wait loop only exits with a status");
+    let cancelled = cancelled || control.is_cancelled();
+    if (cancelled || timed_out) && !status.success() {
+        // Do not join the pipe readers here: a helper or browser may have
+        // inherited the pipes and can keep them open indefinitely. The
+        // worker is already dead; dropping the read handles detaches safely.
+        return Err(if timed_out {
+            ControlledError::TimedOut
+        } else {
+            ControlledError::Cancelled
+        });
+    }
+
     let stdout = stdout.map(|handle| handle.join().unwrap_or_default());
     let stderr = stderr.map(|handle| handle.join().unwrap_or_default());
     let stdout = stdout.unwrap_or_default();
     let stderr = stderr.unwrap_or_default();
 
-    let status = status.expect("wait loop only exits with a status");
-    if cancelled && !status.success() {
-        Err(ControlledError::Cancelled)
-    } else if timed_out && !status.success() {
-        Err(ControlledError::TimedOut)
-    } else {
-        Ok(CapturedOutput {
-            status,
-            stdout,
-            stderr,
-        })
-    }
+    Ok(CapturedOutput {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 pub fn disconnect() -> Result<Vec<String>, String> {
@@ -1034,6 +1040,37 @@ mod tests {
         control.complete();
 
         assert!(matches!(result, Err(ControlledError::TimedOut)));
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[test]
+    fn cancellation_does_not_join_inherited_pipe_holders() {
+        let control = Arc::new(AuthControl::new());
+        // The background shell inherits stdout/stderr and outlives the direct
+        // child for a few seconds. Cancellation must not wait for it.
+        let child = Command::new("sh")
+            .args(["-c", "(sleep 5) & exec sleep 30"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        assert!(!control.register_child(pid));
+
+        let canceller = {
+            let control = Arc::clone(&control);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                control.cancel();
+            })
+        };
+        let started = Instant::now();
+        let result = run_controlled(child, &control, Duration::from_secs(30), false);
+        canceller.join().expect("cancel thread");
+        control.complete();
+
+        assert!(matches!(result, Err(ControlledError::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(2));
         assert!(!Path::new(&format!("/proc/{pid}")).exists());
     }
 

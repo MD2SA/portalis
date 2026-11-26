@@ -112,21 +112,27 @@ impl ChildGuard {
     /// it, returning its exit status when it was still tracked.
     ///
     /// Grouped children get a short SIGTERM grace period so gpclient can tear
-    /// down routes and DNS; only then do we escalate to SIGKILL. The direct
-    /// child is still an unreaped zombie while we signal, so its pid/group id
-    /// cannot have been reused.
+    /// down routes and DNS; then the whole group is SIGKILLed even when the
+    /// direct leader already exited, because a helper may still be alive. The
+    /// leader is kept as a zombie while we signal, so its pid/group id cannot
+    /// have been reused.
     pub fn terminate(&mut self) -> Option<ExitStatus> {
         let mut child = self.child.take()?;
+        let pid = child.id();
         if self.grouped {
-            signal_process_group(child.id(), "TERM");
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < deadline {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return Some(status);
+            let initially_exited = matches!(process_state(pid), Some('Z') | None);
+            if !initially_exited {
+                signal_process_group(pid, "TERM");
+                let deadline = Instant::now() + Duration::from_millis(500);
+                while Instant::now() < deadline && !matches!(process_state(pid), Some('Z') | None) {
+                    std::thread::sleep(Duration::from_millis(25));
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                signal_process_group(pid, "KILL");
+            } else if matches!(process_state(pid), Some('Z')) {
+                // The leader exited but is not reaped yet, so the pgid is still
+                // allocated. Give any surviving group members a hard stop.
+                signal_process_group(pid, "KILL");
             }
-            signal_process_group(child.id(), "KILL");
         } else {
             let _ = child.kill();
         }
@@ -150,6 +156,12 @@ impl Drop for ChildGuard {
     fn drop(&mut self) {
         let _ = self.terminate();
     }
+}
+
+fn process_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.trim_start().chars().next()
 }
 
 fn signal_process_group(pid: u32, signal: &str) {
@@ -671,6 +683,48 @@ mod tests {
             let _guard = ChildGuard::new_group(child);
         }
         assert!(exited(pid));
+    }
+
+    #[test]
+    fn grouped_termination_kills_members_after_the_leader_exits() {
+        use std::os::unix::process::CommandExt;
+
+        let path = std::env::temp_dir().join(format!("gp-tui-group-member-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let script = format!(
+            "trap 'exit 0' TERM; sh -c 'trap \"\" TERM; sleep 30' & echo $! > {}; wait",
+            path.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .expect("spawn grouped test child");
+        let mut member = None;
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                member = text.trim().parse::<u32>().ok();
+                if member.is_some() {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let member = member.expect("background group member pid");
+
+        let mut guard = ChildGuard::new_group(child);
+        guard.terminate();
+
+        let mut gone = false;
+        for _ in 0..100 {
+            if exited(member) {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(gone, "background group member survived termination");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

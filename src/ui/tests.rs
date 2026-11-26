@@ -1,7 +1,7 @@
 use super::*;
-use crate::app::{App, Modal, SudoAction, SudoPrompt};
+use crate::app::{App, Field, Modal, SudoAction, SudoPrompt};
 use crate::client::Backend;
-use crate::config::Config;
+use crate::config::{Config, Profile};
 use crate::model::{Page, VpnState};
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
@@ -12,13 +12,17 @@ fn test_app() -> App {
     config
         .add_profile("default".to_string(), "vpn.example.com".to_string())
         .unwrap();
-    App::new(config)
+    let mut app = App::new(config);
+    // Keep the fixture independent of what happens to be installed on the
+    // machine running the tests.
+    app.installed = true;
+    app.backend = Backend::Official;
+    app.connection.reset(VpnState::Disconnected);
+    app
 }
 
 fn status_app(state: VpnState) -> App {
     let mut app = test_app();
-    app.installed = true;
-    app.backend = Backend::Official;
     app.connection.reset(state);
     app
 }
@@ -82,7 +86,7 @@ fn keeps_state_action_and_footer_visible_at_supported_sizes() {
             "footer hints missing at {width}x{height}: {footer:?}"
         );
         assert!(
-            footer.chars().count() <= width as usize,
+            display_width(footer) <= width as usize,
             "footer overflows at {width}x{height}"
         );
     }
@@ -154,7 +158,7 @@ fn footer_hints_fit_narrow_terminal_on_every_page() {
         let rows = render_rows(&app, 60, 16);
         let footer = rows.last().unwrap();
         assert!(
-            footer.chars().count() <= 60,
+            display_width(footer) <= 60,
             "footer overflows on {page:?}: {footer:?}"
         );
         assert!(
@@ -281,4 +285,332 @@ fn sudo_modal_fits_minimum_terminal() {
     assert!(text.contains("sudo authentication"));
     assert!(text.contains("before quitting"));
     assert!(text.contains("[Esc] Cancel"));
+}
+
+#[test]
+fn test_fixture_does_not_depend_on_host_backends() {
+    let app = test_app();
+    assert_eq!(app.backend, Backend::Official);
+    assert!(app.installed);
+    assert_eq!(app.state(), VpnState::Disconnected);
+}
+
+#[test]
+fn destructive_modals_show_every_action_at_supported_sizes() {
+    for (width, height) in [(60, 16), (80, 24)] {
+        let mut quit = status_app(VpnState::Connected);
+        quit.modal = Modal::Quit;
+        let rows = render_rows(&quit, width, height);
+        let text = rows.concat();
+        for action in ["Disconnect and quit", "Quit anyway", "[Esc] Stay"] {
+            assert!(
+                text.contains(action),
+                "quit action {action:?} missing at {width}x{height}"
+            );
+        }
+        let footer = rows.last().unwrap();
+        assert!(
+            footer.contains("d disconnect and quit"),
+            "quit modal footer missing at {width}x{height}: {footer:?}"
+        );
+        assert!(
+            !footer.contains("Enter activate"),
+            "page footer leaked under quit modal at {width}x{height}: {footer:?}"
+        );
+
+        let mut delete = status_app(VpnState::Disconnected);
+        delete.page = Page::Profiles;
+        delete.modal = Modal::DeleteProfile(
+            "a-profile-with-a-name-long-enough-to-need-truncating".to_string(),
+        );
+        let rows = render_rows(&delete, width, height);
+        let text = rows.concat();
+        for action in ["[y] Delete profile", "[n] / [Esc] Cancel"] {
+            assert!(
+                text.contains(action),
+                "delete action {action:?} missing at {width}x{height}"
+            );
+        }
+        let footer = rows.last().unwrap();
+        assert!(
+            footer.contains("y delete profile"),
+            "delete modal footer missing at {width}x{height}: {footer:?}"
+        );
+        assert!(
+            !footer.contains("Enter activate"),
+            "page footer leaked under delete modal at {width}x{height}: {footer:?}"
+        );
+    }
+}
+
+#[test]
+fn footer_primary_hint_survives_at_supported_widths_for_every_page_and_modal() {
+    for (width, height) in [(60, 16), (80, 24)] {
+        for state in [
+            VpnState::NoBackend,
+            VpnState::Disconnected,
+            VpnState::WaitingBrowser,
+            VpnState::WaitingSudo,
+            VpnState::Connecting,
+            VpnState::Connected,
+            VpnState::Disconnecting,
+            VpnState::Error,
+            VpnState::Unknown,
+        ] {
+            assert_primary_footer(&status_app(state), width, height);
+        }
+
+        for page in [Page::Status, Page::Profiles, Page::Config, Page::Logs] {
+            let mut app = status_app(VpnState::Disconnected);
+            app.page = page;
+            assert_primary_footer(&app, width, height);
+        }
+
+        let mut quit = status_app(VpnState::Connected);
+        quit.modal = Modal::Quit;
+        assert_primary_footer(&quit, width, height);
+
+        let mut delete = status_app(VpnState::Disconnected);
+        delete.page = Page::Profiles;
+        delete.modal = Modal::DeleteProfile("default".to_string());
+        assert_primary_footer(&delete, width, height);
+
+        let mut sudo = status_app(VpnState::WaitingSudo);
+        sudo.modal = Modal::Sudo(SudoPrompt::new());
+        assert_primary_footer(&sudo, width, height);
+
+        let mut edit = status_app(VpnState::Disconnected);
+        edit.page = Page::Config;
+        edit.modal = Modal::Edit(Field::Portal);
+        assert_primary_footer(&edit, width, height);
+
+        let mut rename = status_app(VpnState::Disconnected);
+        rename.page = Page::Profiles;
+        rename.modal = Modal::RenameProfile;
+        assert_primary_footer(&rename, width, height);
+
+        let mut search = status_app(VpnState::Disconnected);
+        search.page = Page::Logs;
+        search.modal = Modal::Search;
+        assert_primary_footer(&search, width, height);
+
+        let mut help = status_app(VpnState::Disconnected);
+        help.modal = Modal::Help;
+        assert_eq!(logs::footer_hints(&help).first(), Some(&"Esc or ? close"));
+    }
+}
+
+#[test]
+fn status_footer_primary_hint_tracks_the_current_state() {
+    for (state, primary) in [
+        (VpnState::Disconnected, "c connect"),
+        (VpnState::Connected, "d disconnect"),
+        (VpnState::Error, "c retry"),
+        (VpnState::Unknown, "r refresh"),
+        (VpnState::NoBackend, "2 Profiles"),
+        (VpnState::WaitingBrowser, "Esc cancel auth"),
+        (VpnState::WaitingSudo, "3 Logs"),
+    ] {
+        let app = status_app(state);
+        assert_eq!(
+            logs::footer_hints(&app).first(),
+            Some(&primary),
+            "wrong primary hint for {state:?}"
+        );
+    }
+}
+
+#[test]
+fn modal_footer_hints_replace_page_shortcuts() {
+    let mut app = status_app(VpnState::Disconnected);
+    app.page = Page::Profiles;
+    for modal in [
+        Modal::Quit,
+        Modal::DeleteProfile("default".to_string()),
+        Modal::Sudo(SudoPrompt::new()),
+        Modal::Edit(Field::Portal),
+        Modal::RenameProfile,
+        Modal::Search,
+        Modal::Help,
+    ] {
+        app.modal = modal;
+        let hints = logs::footer_hints(&app);
+        for page_hint in [
+            "Enter activate",
+            "n/R/D profiles",
+            "e settings",
+            "1/2/3 pages",
+            "j/k move/scroll",
+        ] {
+            assert!(
+                !hints.contains(&page_hint),
+                "page hint {page_hint:?} leaked into modal footer: {hints:?}"
+            );
+        }
+    }
+}
+
+fn assert_primary_footer(app: &App, width: u16, height: u16) {
+    let primary = logs::footer_hints(app)
+        .into_iter()
+        .next()
+        .expect("footer must have at least one hint");
+    let rows = render_rows(app, width, height);
+    let footer = rows.last().unwrap();
+    assert!(
+        footer.contains(primary),
+        "primary hint {primary:?} missing at {width}x{height}: {footer:?}"
+    );
+    assert!(
+        display_width(footer) <= width as usize,
+        "footer overflows at {width}x{height}: {footer:?}"
+    );
+}
+
+#[test]
+fn search_modal_shows_typed_text_cursor_and_match_count() {
+    let mut app = test_app();
+    app.page = Page::Logs;
+    app.logs.push_back("alpha one".to_string());
+    app.logs.push_back("beta".to_string());
+    app.logs.push_back("alpha two".to_string());
+    app.modal = Modal::Search;
+    app.input = "alpha".to_string();
+
+    let rows = render_rows(&app, 80, 24);
+    let text = rows.concat();
+    assert!(text.contains("Search: alpha"));
+    assert!(text.contains(cursor()));
+    assert!(text.contains("2 matches"));
+    assert!(!rows.last().unwrap().contains("/ logs"));
+    assert!(rows.last().unwrap().contains("Enter apply"));
+}
+
+#[test]
+fn long_search_input_keeps_the_tail_and_cursor_visible() {
+    let mut app = test_app();
+    app.page = Page::Logs;
+    app.modal = Modal::Search;
+    app.input = format!("{}search-tail", "very-long-query-".repeat(8));
+
+    let text = render(&app, 60, 16);
+    assert!(text.contains("search-tail"));
+    assert!(text.contains(cursor()));
+}
+
+#[test]
+fn long_settings_value_keeps_the_tail_and_cursor_visible() {
+    let mut app = test_app();
+    app.page = Page::Config;
+    app.modal = Modal::Edit(Field::Portal);
+    app.input = format!("{}portal-tail.example", "very-long-portal-".repeat(8));
+
+    let text = render(&app, 60, 16);
+    assert!(text.contains("portal-tail.example"));
+    assert!(text.contains(cursor()));
+}
+
+#[test]
+fn long_rename_value_keeps_the_tail_and_cursor_visible() {
+    let mut app = test_app();
+    app.page = Page::Profiles;
+    app.modal = Modal::RenameProfile;
+    app.input = format!("{}rename-tail", "very-long-name-".repeat(8));
+
+    let text = render(&app, 60, 16);
+    assert!(text.contains("rename-tail"));
+    assert!(text.contains(cursor()));
+}
+
+#[test]
+fn unicode_width_is_used_for_truncation_padding_and_profile_rows() {
+    assert_eq!(display_width("你好"), 4);
+    assert_eq!(display_width("e\u{301}"), 1);
+
+    let truncated = truncate("你好世界", 5);
+    assert_eq!(display_width(&truncated), 5);
+    assert!(truncated.starts_with("你好"));
+    assert!(truncated.ends_with('…'));
+
+    let padded = pad_to("你好".to_string(), 6);
+    assert_eq!(display_width(&padded), 6);
+
+    let combined = truncate("e\u{301}cole", 4);
+    assert_eq!(combined, "e\u{301}co…");
+    assert_eq!(display_width(&combined), 4);
+
+    let emoji = truncate("😀😀😀", 4);
+    assert!(display_width(&emoji) <= 4);
+
+    let profile = Profile {
+        name: "很长的配置名称with-emoji😀".to_string(),
+        portal: "vpn.example.com".to_string(),
+        username: String::new(),
+        backend: "auto".to_string(),
+    };
+    let row = profiles::profile_row(&profile, true, false, None, 50);
+    assert!(row.width() <= 50);
+}
+
+#[test]
+fn profiles_keep_the_selected_row_visible_when_the_list_overflows() {
+    let mut config = Config::default();
+    for index in 0..20 {
+        config
+            .add_profile(
+                format!("profile-{index:02}"),
+                format!("vpn{index}.example.com"),
+            )
+            .unwrap();
+    }
+    let mut app = App::new(config);
+    app.installed = true;
+    app.backend = Backend::Official;
+    app.connection.reset(VpnState::Disconnected);
+    app.page = Page::Profiles;
+    app.profile_index = 19;
+
+    let text = render(&app, 60, 16);
+    assert!(text.contains("profile-19"));
+    assert!(text.contains("/20"));
+    assert!(!text.contains("profile-00"));
+}
+
+#[test]
+fn status_error_color_is_consistent_across_setup_wide_and_narrow_layouts() {
+    let mut setup = test_app();
+    setup.backend = Backend::None;
+    setup.installed = false;
+    setup.connection.reset(VpnState::NoBackend);
+    setup.error = Some("ZERRORZ".to_string());
+
+    let mut wide = test_app();
+    wide.error = Some("ZERRORZ".to_string());
+    wide.connection.failed();
+
+    let mut narrow = test_app();
+    narrow.error = Some("ZERRORZ".to_string());
+    narrow.connection.failed();
+
+    let setup_color = error_color(&setup, 100, 30);
+    let wide_color = error_color(&wide, 120, 40);
+    let narrow_color = error_color(&narrow, 80, 24);
+
+    assert!(setup_color.is_some());
+    assert_eq!(setup_color, wide_color);
+    assert_eq!(setup_color, narrow_color);
+    assert_eq!(setup_color, Some(tint(Color::Red)));
+}
+
+fn error_color(app: &App, width: u16, height: u16) -> Option<Color> {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, app)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .find(|cell| cell.symbol() == "Z")
+        .map(|cell| cell.fg)
 }

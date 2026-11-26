@@ -519,8 +519,53 @@ pub fn action_for(key: KeyEvent, page: Page) -> Option<Action> {
         .map(|binding| binding.action)
 }
 
+/// Footer order is explicit so the primary action on each page survives a
+/// narrow terminal even when generic hints would otherwise fill the row first.
+fn footer_priority(page: Page) -> &'static [&'static str] {
+    match page {
+        Page::Status => &[
+            "c connect",
+            "d disconnect",
+            "r refresh",
+            "? all keys",
+            "1/2/3 pages",
+            "q quit",
+            "y diagnostics",
+            "g gpa",
+        ],
+        Page::Profiles => &[
+            "Enter activate",
+            "n/R/D profiles",
+            "e settings",
+            "? all keys",
+            "j/k move/scroll",
+            "1/2/3 pages",
+            "q quit",
+        ],
+        Page::Config => &[
+            "Enter edit/cycle",
+            "b backend",
+            "? all keys",
+            "j/k move/scroll",
+            "1/2/3 pages",
+            "q quit",
+        ],
+        Page::Logs => &[
+            "/ search",
+            "L load",
+            "? all keys",
+            "f follow",
+            "w wrap",
+            "Ctrl+d/u",
+            "j/k move/scroll",
+            "1/2/3 pages",
+            "q quit",
+        ],
+    }
+}
+
 pub fn footer_for(page: Page) -> Vec<&'static str> {
-    BINDINGS
+    let mut hints: Vec<&'static str> = BINDINGS
         .iter()
         .filter(|binding| {
             binding.footer.is_some()
@@ -532,7 +577,15 @@ pub fn footer_for(page: Page) -> Vec<&'static str> {
                 }
         })
         .filter_map(|binding| binding.footer)
-        .collect()
+        .collect();
+    let priority = footer_priority(page);
+    hints.sort_by_key(|hint| {
+        priority
+            .iter()
+            .position(|entry| entry == hint)
+            .unwrap_or(usize::MAX)
+    });
+    hints
 }
 
 pub fn help_groups() -> [(HelpGroup, &'static str); 6] {
@@ -604,5 +657,13 @@ mod tests {
             .iter()
             .any(|(_, key, help)| key == "L" && *help == "load"));
         assert!(footer_for(Page::Logs).contains(&"L load"));
+    }
+
+    #[test]
+    fn primary_footer_action_is_first_on_every_page() {
+        assert_eq!(footer_for(Page::Status).first(), Some(&"c connect"));
+        assert_eq!(footer_for(Page::Profiles).first(), Some(&"Enter activate"));
+        assert_eq!(footer_for(Page::Config).first(), Some(&"Enter edit/cycle"));
+        assert_eq!(footer_for(Page::Logs).first(), Some(&"/ search"));
     }
 }

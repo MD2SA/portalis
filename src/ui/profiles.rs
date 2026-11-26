@@ -9,7 +9,9 @@ use ratatui::Frame;
 
 pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
     let width = area.width.saturating_sub(2) as usize;
+    let inner_height = area.height.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
+    let mut title = " Profiles ".to_string();
 
     if app.cfg.profiles.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -29,7 +31,30 @@ pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
         ]));
         lines.push(Line::raw(""));
 
-        for (index, profile) in app.cfg.profiles.iter().enumerate() {
+        let error_rows = if app.error.is_some() { 2 } else { 0 };
+        let rows_available = inner_height.saturating_sub(2 + error_rows).max(1);
+        let total = app.cfg.profiles.len();
+        let selected = app.profile_index.min(total - 1);
+        let offset = if rows_available >= total {
+            0
+        } else {
+            selected
+                .saturating_sub(rows_available / 2)
+                .min(total - rows_available)
+        };
+        let end = (offset + rows_available).min(total);
+        if total > rows_available {
+            title = format!(" Profiles {}-{}/{} ", offset + 1, end, total);
+        }
+
+        for (index, profile) in app
+            .cfg
+            .profiles
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(rows_available)
+        {
             let selected = index == app.profile_index;
             let is_active = profile.name == app.cfg.active;
             let rename = if selected && matches!(&app.modal, Modal::RenameProfile) {
@@ -44,20 +69,20 @@ pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(error) = &app.error {
         lines.push(Line::raw(""));
         lines.push(Line::from(Span::styled(
-            truncate(error, 160),
+            truncate(error, width),
             Style::default().fg(tint(Color::Red)),
         )));
     }
 
     frame.render_widget(
         Paragraph::new(Text::from(lines))
-            .block(panel(" Profiles "))
+            .block(panel(&title))
             .wrap(Wrap { trim: false }),
         area,
     );
 }
 
-fn profile_row(
+pub(super) fn profile_row(
     profile: &Profile,
     selected: bool,
     active: bool,
@@ -69,7 +94,7 @@ fn profile_row(
     } else {
         None
     };
-    let backend_len = backend.map(|value| value.chars().count()).unwrap_or(0);
+    let backend_len = backend.map(display_width).unwrap_or(0);
     let fixed = 4
         + 2
         + if backend.is_some() {
@@ -102,10 +127,10 @@ fn profile_row(
         " "
     };
     let name = match rename {
-        Some(input) => format!("{input}{}", cursor()),
-        None => profile.name.clone(),
+        Some(input) => editor_viewport(input, name_width),
+        None => truncate(&profile.name, name_width),
     };
-    let name = pad_to(truncate(&name, name_width), name_width);
+    let name = pad_to(name, name_width);
     let portal = if profile.portal.is_empty() {
         "(no portal)"
     } else {

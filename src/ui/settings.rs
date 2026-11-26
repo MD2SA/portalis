@@ -1,6 +1,6 @@
 use super::shared::*;
 use crate::app::{App, Field, Modal};
-use crate::client::{detect_backend, Backend, BackendPreference};
+use crate::client::Backend;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -11,14 +11,8 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     let editing =
         |field: Field| -> bool { matches!(&app.modal, Modal::Edit(current) if *current == field) };
 
-    let portal = if editing(Field::Portal) {
-        format!("{}{}", app.input, cursor())
-    } else {
-        display(app.cfg.portal())
-    };
-    let username = if editing(Field::Username) {
-        format!("{}{}", app.input, cursor())
-    } else if app.cfg.username().is_empty() {
+    let portal = display(app.cfg.portal());
+    let username = if app.cfg.username().is_empty() {
         "(not set)".to_string()
     } else {
         app.cfg.username().to_string()
@@ -45,6 +39,7 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
         ("SSL-only", ssl_only),
     ];
 
+    let inner_width = area.width.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
     for (index, (label, value)) in items.iter().enumerate() {
         let selected = index == app.config_index;
@@ -64,13 +59,23 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
         } else {
             Style::default()
         };
+        let editing_current = match index {
+            0 => editing(Field::Portal),
+            1 => editing(Field::Username),
+            _ => false,
+        };
+        let label_text = format!("{label}: ");
+        let available =
+            inner_width.saturating_sub(display_width(prefix) + display_width(&label_text));
+        let value = if editing_current {
+            editor_viewport(&app.input, available)
+        } else {
+            truncate(value, available)
+        };
         lines.push(Line::from(vec![
             Span::styled(prefix, style),
-            Span::styled(
-                format!("{label}: "),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(value.clone(), style),
+            Span::styled(label_text, Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(value, style),
         ]));
     }
 
@@ -78,15 +83,7 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     let description = match app.config_index {
         0 => "Portal host, e.g. vpn.example.com (https:// is stripped)".to_string(),
         1 => "Optional. SSO usually identifies you; leave empty if unsure.".to_string(),
-        2 => {
-            let official = detect_backend(BackendPreference::Official) != Backend::None;
-            let free = detect_backend(BackendPreference::Gpclient) != Backend::None;
-            format!(
-                "official: {} · free: {}",
-                if official { "found" } else { "not installed" },
-                if free { "found" } else { "not installed" }
-            )
-        }
+        2 => "Press b to cycle; availability is checked when a backend is selected.".to_string(),
         _ => "Force SSL when IPSec/UDP 4501 is blocked (official backend).".to_string(),
     };
     lines.push(Line::from(Span::styled(
@@ -101,7 +98,7 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(error) = &app.error {
         lines.push(Line::raw(""));
         lines.push(Line::from(Span::styled(
-            truncate(error, 160),
+            truncate(error, inner_width.saturating_sub(2)),
             Style::default().fg(tint(Color::Red)),
         )));
     }

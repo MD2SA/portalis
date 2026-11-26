@@ -1,15 +1,12 @@
 use super::shared::*;
 use crate::app::{App, SudoAction, SudoPrompt, VpnState};
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 pub(super) fn draw_quit_modal(frame: &mut Frame, app: &App) {
-    let area = centered(frame.area(), 64, 34);
-    frame.render_widget(Clear, area);
-
     let first = if app.state() == VpnState::Connected {
         "GlobalProtect is still connected."
     } else {
@@ -27,6 +24,8 @@ pub(super) fn draw_quit_modal(frame: &mut Frame, app: &App) {
         Line::from("[Esc] Stay"),
     ];
 
+    let area = centered_content(frame.area(), &lines);
+    frame.render_widget(Clear, area);
     let block = Block::default().borders(Borders::ALL).title(" Quit? ");
     frame.render_widget(
         Paragraph::new(Text::from(lines))
@@ -37,9 +36,7 @@ pub(super) fn draw_quit_modal(frame: &mut Frame, app: &App) {
 }
 
 pub(super) fn draw_profile_delete_modal(frame: &mut Frame, name: &str) {
-    let area = centered(frame.area(), 64, 30);
-    frame.render_widget(Clear, area);
-
+    let name = truncate(name, 34);
     let lines = vec![
         Line::raw(""),
         Line::from(Span::styled(
@@ -53,10 +50,11 @@ pub(super) fn draw_profile_delete_modal(frame: &mut Frame, name: &str) {
         Line::from("[n] / [Esc] Cancel"),
     ];
 
-    let block = panel(" Delete profile? ");
+    let area = centered_content(frame.area(), &lines);
+    frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(Text::from(lines))
-            .block(block)
+            .block(panel(" Delete profile? "))
             .wrap(Wrap { trim: false }),
         area,
     );
@@ -68,15 +66,44 @@ pub(super) fn draw_sudo_modal(
     tick: u64,
     action: SudoAction,
 ) {
-    let area = centered_size(frame.area(), 64, 10);
-    frame.render_widget(Clear, area);
+    let outer = frame.area();
+    let max_inner = 56.min(outer.width.saturating_sub(2) as usize);
+    let user = truncate(
+        &std::env::var("USER").unwrap_or_else(|_| "you".to_string()),
+        12,
+    );
 
     let purpose = match action {
         SudoAction::Connect => "Root is needed to create the VPN tunnel.",
         SudoAction::Disconnect => "Root is needed to tear down the VPN tunnel.",
         SudoAction::Quit => "Root is needed to disconnect before quitting.",
     };
-    let user = std::env::var("USER").unwrap_or_else(|_| "you".to_string());
+
+    let password = if prompt.inflight {
+        Line::from(vec![
+            Span::raw(format!("Password for {user}: ")),
+            Span::styled(
+                format!("{} checking...", spinner(tick)),
+                Style::default().fg(tint(Color::Yellow)),
+            ),
+        ])
+    } else {
+        let label = format!("Password for {user}: ");
+        let stars_available = max_inner.saturating_sub(display_width(&label) + 1);
+        let stars = String::from_utf8_lossy(&prompt.password)
+            .chars()
+            .count()
+            .min(stars_available)
+            .min(44);
+        Line::from(vec![
+            Span::raw(label),
+            Span::styled(
+                "*".repeat(stars),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(cursor(), Style::default().fg(tint(Color::Cyan))),
+        ])
+    };
 
     let mut lines = vec![
         Line::from(Span::styled(
@@ -84,34 +111,12 @@ pub(super) fn draw_sudo_modal(
             Style::default().add_modifier(Modifier::BOLD),
         )),
         Line::raw(""),
-        if prompt.inflight {
-            Line::from(vec![
-                Span::raw(format!("Password for {user}: ")),
-                Span::styled(
-                    format!("{} checking...", spinner(tick)),
-                    Style::default().fg(tint(Color::Yellow)),
-                ),
-            ])
-        } else {
-            Line::from(vec![
-                Span::raw(format!("Password for {user}: ")),
-                Span::styled(
-                    "*".repeat(
-                        String::from_utf8_lossy(&prompt.password)
-                            .chars()
-                            .count()
-                            .min(44),
-                    ),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(cursor(), Style::default().fg(tint(Color::Cyan))),
-            ])
-        },
+        password,
     ];
 
     if let Some(error) = &prompt.error {
         lines.push(Line::from(Span::styled(
-            error.clone(),
+            truncate(error, max_inner),
             Style::default().fg(tint(Color::Red)),
         )));
     } else {
@@ -129,12 +134,23 @@ pub(super) fn draw_sudo_modal(
         Style::default().fg(tint(Color::Gray)),
     )));
 
+    let area = centered_content(frame.area(), &lines);
+    frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(Text::from(lines))
             .block(panel(" sudo authentication "))
             .wrap(Wrap { trim: false }),
         area,
     );
+}
+
+/// Size a modal to its copy so action lines are never clipped at the minimum
+/// supported terminal size.
+fn centered_content(area: Rect, lines: &[Line<'_>]) -> Rect {
+    let content_width = lines.iter().map(Line::width).max().unwrap_or(0);
+    let width = (content_width as u16).saturating_add(2).min(area.width);
+    let height = (lines.len() as u16).saturating_add(2).min(area.height);
+    centered_size(area, width, height)
 }
 
 fn centered_size(area: Rect, width: u16, height: u16) -> Rect {
@@ -146,24 +162,4 @@ fn centered_size(area: Rect, width: u16, height: u16) -> Rect {
         width,
         height,
     }
-}
-
-fn centered(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(area);
-    let horizontal = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(vertical[1]);
-    horizontal[1]
 }

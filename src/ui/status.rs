@@ -56,10 +56,7 @@ fn draw_setup_page(frame: &mut Frame, app: &App, area: Rect) {
     }
     lines.push(action_line(app));
     if let Some(error) = &app.error {
-        lines.push(Line::from(Span::styled(
-            truncate(error, 160),
-            Style::default().fg(tint(Color::Yellow)),
-        )));
+        lines.push(error_line(&format!("Problem: {error}")));
     }
 
     frame.render_widget(
@@ -115,12 +112,7 @@ fn draw_status_wide(frame: &mut Frame, app: &App, area: Rect) {
         right.push(Line::raw(""));
     }
     if let Some(error) = &app.error {
-        right.push(Line::from(Span::styled(
-            truncate(&format!("Problem: {error}"), 240),
-            Style::default()
-                .fg(tint(Color::Red))
-                .add_modifier(Modifier::BOLD),
-        )));
+        right.push(error_line(&format!("Problem: {error}")));
         right.push(Line::raw(""));
     }
     right.extend(detail_lines(app));
@@ -144,12 +136,7 @@ fn draw_status_narrow(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(hint);
     }
     if let Some(error) = &app.error {
-        lines.push(Line::from(Span::styled(
-            truncate(&format!("Problem: {error}"), 240),
-            Style::default()
-                .fg(tint(Color::Red))
-                .add_modifier(Modifier::BOLD),
-        )));
+        lines.push(error_line(&format!("Problem: {error}")));
     }
     if roomy {
         lines.push(Line::raw(""));
@@ -179,6 +166,15 @@ fn draw_status_narrow(frame: &mut Frame, app: &App, area: Rect) {
             .wrap(Wrap { trim: false }),
         area,
     );
+}
+
+fn error_line(message: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        truncate(message, 240),
+        Style::default()
+            .fg(tint(Color::Red))
+            .add_modifier(Modifier::BOLD),
+    ))
 }
 
 fn state_line(app: &App) -> Line<'static> {

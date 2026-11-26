@@ -1,7 +1,6 @@
-use super::{normalize_portal, App, Field, Modal};
+use super::{normalize_portal, App, Field, Modal, Page};
 
 impl App {
-    /// Persist the config and keep a durable error when it cannot be written.
     pub(super) fn save_config(&mut self) -> bool {
         match self.cfg.save() {
             Ok(()) => true,
@@ -15,6 +14,11 @@ impl App {
     }
 
     pub(super) fn begin_edit(&mut self, field: Field) {
+        self.page = Page::Config;
+        self.config_index = match field {
+            Field::Portal => 0,
+            Field::Username => 1,
+        };
         self.modal = Modal::Edit(field);
         self.input = match field {
             Field::Portal => self.cfg.portal().to_string(),

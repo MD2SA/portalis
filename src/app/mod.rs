@@ -232,10 +232,14 @@ impl App {
         let mut last_poll = Instant::now()
             .checked_sub(Duration::from_secs(60))
             .unwrap_or_else(Instant::now);
+        let mut terminal_usable = true;
 
         loop {
             if shutdown.load(Ordering::Relaxed) {
                 self.shutdown_from_signal();
+                if self.should_quit && self.pending_quit.is_none() {
+                    break;
+                }
             }
             self.track_page_change();
             self.sync_sudo_prompt();
@@ -243,8 +247,19 @@ impl App {
             self.clear_notice();
             self.check_auth_timeout();
             self.check_pending_quit_timeout();
-            self.maybe_load_ssl_only();
-            terminal.draw(|frame| crate::ui::draw(frame, self))?;
+            if terminal_usable && self.pending_quit.is_none() {
+                self.maybe_load_ssl_only();
+            }
+            if terminal_usable {
+                if let Err(error) = terminal.draw(|frame| crate::ui::draw(frame, self)) {
+                    terminal_usable = false;
+                    self.push_log(format!("terminal draw failed: {error}"));
+                    self.shutdown_from_signal();
+                    if self.should_quit && self.pending_quit.is_none() {
+                        break;
+                    }
+                }
+            }
 
             while let Ok(message) = self.rx.try_recv() {
                 self.handle_msg(message);
@@ -254,20 +269,44 @@ impl App {
                 break;
             }
 
-            let poll_timeout = if self.pending_quit.is_some() {
-                Duration::from_millis(50)
-            } else {
-                Duration::from_millis(200)
-            };
-            if event::poll(poll_timeout)? {
-                if let Event::Key(key) = event::read()? {
-                    if key.kind == KeyEventKind::Press && self.handle_key(key) {
-                        break;
+            if terminal_usable {
+                let poll_timeout = if self.pending_quit.is_some() {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_millis(200)
+                };
+                let event = event::poll(poll_timeout).and_then(|ready| {
+                    if ready {
+                        event::read().map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                });
+                match event {
+                    Ok(Some(Event::Key(key))) => {
+                        if key.kind == KeyEventKind::Press && self.handle_key(key) {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        terminal_usable = false;
+                        self.push_log(format!("terminal read failed: {error}"));
+                        self.shutdown_from_signal();
+                        if self.should_quit && self.pending_quit.is_none() {
+                            break;
+                        }
                     }
                 }
+            } else {
+                thread::sleep(Duration::from_millis(50));
             }
 
-            if !self.poll_inflight && last_poll.elapsed() >= Duration::from_secs(2) {
+            if terminal_usable
+                && self.pending_quit.is_none()
+                && !self.poll_inflight
+                && last_poll.elapsed() >= Duration::from_secs(2)
+            {
                 self.spawn_refresh();
                 last_poll = Instant::now();
             }

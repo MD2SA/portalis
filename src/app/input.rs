@@ -442,10 +442,14 @@ impl App {
             return;
         }
 
+        let previous_preference = self.preference;
+        let previous_cfg = self.cfg.clone();
         self.preference = self.preference.next();
         self.cfg.set_backend(self.preference.as_str().to_string());
-        if let Err(error) = self.cfg.save() {
-            self.push_log(format!("could not save config: {error}"));
+        if !self.save_config() {
+            self.preference = previous_preference;
+            self.cfg = previous_cfg;
+            return;
         }
 
         self.backend = client::detect_backend(self.preference);

@@ -36,6 +36,7 @@ impl App {
         });
         self.ssl_only = None;
         self.ssl_only_inflight = false;
+        self.ssl_only_attempted = false;
         self.error = None;
         self.details = Details::default();
         self.poll_epoch = self.poll_epoch.wrapping_add(1);

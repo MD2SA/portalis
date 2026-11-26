@@ -6,6 +6,15 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
+fn first_run_opens_the_portal_editor_on_the_settings_page() {
+    let app = App::new(Config::default());
+
+    assert_eq!(app.page, Page::Config);
+    assert!(matches!(app.modal, Modal::Edit(Field::Portal)));
+    assert_eq!(app.config_index, 0);
+}
+
+#[test]
 fn maps_snapshot_status_to_state() {
     assert_eq!(VpnState::from_snapshot("Connected"), VpnState::Connected);
     assert_eq!(

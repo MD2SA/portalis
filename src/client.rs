@@ -474,6 +474,16 @@ pub struct AuthResult {
     pub sudo_ready: bool,
 }
 
+/// `gpauth` 2.6 reports browser/auth failures as JSON on stdout and can still
+/// exit successfully. Do not let that payload reach gpclient as a cookie.
+fn gpauth_failure(stdout: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    value
+        .get("failure")
+        .and_then(|message| message.as_str())
+        .map(|message| format!("gpauth failed: {message}"))
+}
+
 /// Runs `gpauth` as the user. It opens the system browser and returns the
 /// authentication cookie. The child process can be cancelled without a broad
 /// process-name match.
@@ -518,6 +528,9 @@ pub fn gpclient_auth(portal: &str, control: Arc<AuthControl>) -> Result<AuthResu
     let cookie = stdout.trim().to_string();
     if cookie.is_empty() {
         return Err("gpauth returned an empty cookie".to_string());
+    }
+    if let Some(error) = gpauth_failure(&cookie) {
+        return Err(error);
     }
 
     if control.is_cancelled() {
@@ -567,10 +580,14 @@ pub fn sudo_authenticate(password: &[u8]) -> Result<(), String> {
         .map_err(|error| format!("failed to run sudo: {error}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
+        if let Err(error) = stdin
             .write_all(password)
             .and_then(|_| stdin.write_all(b"\n"))
-            .map_err(|error| format!("failed to pass the password to sudo: {error}"))?;
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("failed to pass the password to sudo: {error}"));
+        }
     }
 
     let output = child
@@ -1010,6 +1027,16 @@ mod tests {
         ));
         assert!(!sudo_needs_password("sudo: a terminal is required"));
         assert!(!sudo_needs_password("connection refused"));
+    }
+
+    #[test]
+    fn rejects_gpauth_failure_payloads() {
+        assert_eq!(
+            gpauth_failure(r#"{"failure":"No such file or directory"}"#).as_deref(),
+            Some("gpauth failed: No such file or directory")
+        );
+        assert!(gpauth_failure(r#"{"success":{"username":"user"}}"#).is_none());
+        assert!(gpauth_failure("plain-cookie").is_none());
     }
 
     #[test]

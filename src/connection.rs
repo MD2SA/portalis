@@ -3,7 +3,7 @@ use std::io;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SudoAction {
@@ -110,14 +110,25 @@ impl ChildGuard {
 
     /// Stops the process (and its process group when it owns one) and waits for
     /// it, returning its exit status when it was still tracked.
+    ///
+    /// Grouped children get a short SIGTERM grace period so gpclient can tear
+    /// down routes and DNS; only then do we escalate to SIGKILL. The direct
+    /// child is still an unreaped zombie while we signal, so its pid/group id
+    /// cannot have been reused.
     pub fn terminate(&mut self) -> Option<ExitStatus> {
         let mut child = self.child.take()?;
-        // Kill the group first so children that outlived the direct child (for
-        // example a helper that daemonised) cannot be orphaned. The direct
-        // child is still an unreaped zombie here, so its pid/group id cannot
-        // have been reused.
         if self.grouped {
-            kill_process_group(child.id());
+            signal_process_group(child.id(), "TERM");
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return Some(status);
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            signal_process_group(child.id(), "KILL");
+        } else {
+            let _ = child.kill();
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Some(status);
@@ -141,11 +152,11 @@ impl Drop for ChildGuard {
     }
 }
 
-fn kill_process_group(pid: u32) {
+fn signal_process_group(pid: u32, signal: &str) {
     // std's Child::kill only signals the direct child. Tunnel helpers may have
     // descendants, so terminate the whole group the child was started in.
     let _ = Command::new("kill")
-        .args(["-KILL", &format!("-{pid}")])
+        .args([format!("-{signal}"), format!("-{pid}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();

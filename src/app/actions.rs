@@ -148,7 +148,7 @@ impl App {
 
     pub(super) fn start_gpclient(&mut self, cookie: String) {
         self.push_log(format!(
-            "> sudo -n gpclient connect {}",
+            "> sudo -n gpclient connect --browser=auto {}",
             self.cfg.portal().trim()
         ));
         let result = client::gpclient_start(&cookie, self.cfg.portal(), self.cfg.username());

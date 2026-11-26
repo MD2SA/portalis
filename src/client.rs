@@ -528,6 +528,12 @@ fn gpclient_args(portal: &str, username: &str) -> Vec<String> {
         "gpclient".to_string(),
         "connect".to_string(),
         "--cookie-on-stdin".to_string(),
+        // Gateways that reject the portal auth cookie trigger a second SAML
+        // login. Select the same external browser that gpauth used for the
+        // portal so that login reuses the browser's SSO session; otherwise
+        // gpclient opens its own embedded WebKit window with an empty cookie
+        // jar and Okta asks for credentials again.
+        "--browser=auto".to_string(),
     ];
     if !username.trim().is_empty() {
         args.push("--user".to_string());
@@ -764,6 +770,7 @@ mod tests {
                 "gpclient",
                 "connect",
                 "--cookie-on-stdin",
+                "--browser=auto",
                 "vpn.example.com"
             ]
         );
@@ -773,6 +780,7 @@ mod tests {
                 "gpclient",
                 "connect",
                 "--cookie-on-stdin",
+                "--browser=auto",
                 "--user",
                 "user@example.com",
                 "vpn.example.com"

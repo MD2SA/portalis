@@ -83,7 +83,11 @@ When connecting:
    times out after 180 seconds.
 3. If sudo is not cached, the TUI shows a masked password prompt without
    leaving the alternate screen. `Esc` cancels the connection.
-4. `sudo -n gpclient connect ... --cookie-on-stdin` runs in the background.
+4. `sudo -n gpclient connect ... --cookie-on-stdin --browser=auto` runs in the
+   background. The browser selection matches step 1: if the gateway rejects the
+   portal auth cookie, the gateway SAML login reuses the browser's SSO session
+   instead of opening gpclient's embedded WebKit window (which has an empty
+   cookie jar and asks for Okta credentials again).
 5. The TUI checks `/var/run/gpclient.lock` and the `tun*` interface for status.
 6. `gpclient` output is written to `~/.cache/gp-tui/gpclient.log`.
 
@@ -217,7 +221,10 @@ current validation state.
 - The official CLI is proprietary and is not bundled here.
 - The free backend needs `sudo` for `gpclient` and infers status instead of
   using an official `show --status`.
-- SAML/SSO/MFA uses the system browser; the TUI does not embed a browser.
+- SAML/SSO/MFA uses the system browser; the TUI does not embed a browser. The
+  free backend therefore needs a working graphical browser — without one,
+  `gpauth` fails before the tunnel starts and gpclient does not fall back to its
+  embedded WebKit window.
 - Arch Linux, x86_64 and systemd are the supported platform. Other
   distributions and platforms are not tested.
 - If you quit while `gpclient` is running, the TUI asks for confirmation.

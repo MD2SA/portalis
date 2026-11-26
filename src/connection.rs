@@ -98,6 +98,22 @@ impl ChildGuard {
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let Some(child) = self.child.as_ref() else {
+            return Ok(None);
+        };
+        if self.grouped {
+            let pid = child.id();
+            match process_state(pid) {
+                Some('Z') => {
+                    // Do not let std reap the leader before the group has been
+                    // signalled: a TERM-ignoring helper may still hold the
+                    // pgid and outlive its parent.
+                    return Ok(self.terminate());
+                }
+                Some(_) => return Ok(None),
+                None => {}
+            }
+        }
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
         };
@@ -724,6 +740,57 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(gone, "background group member survived termination");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn grouped_reap_kills_members_after_the_leader_exits() {
+        use std::os::unix::process::CommandExt;
+
+        let path = std::env::temp_dir().join(format!("gp-tui-reap-member-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let script = format!(
+            "sh -c 'trap \"\" TERM; sleep 30' & echo $! > {}; exit 0",
+            path.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .expect("spawn grouped test child");
+        let mut member = None;
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                member = text.trim().parse::<u32>().ok();
+                if member.is_some() {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let member = member.expect("background group member pid");
+
+        let mut connection = Connection::new(VpnState::Disconnected);
+        connection.start_gpclient(ChildGuard::new_group(child));
+        let mut status = None;
+        for _ in 0..100 {
+            status = connection.reap_child();
+            if status.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(status.expect("leader should be reaped").success());
+
+        let mut gone = false;
+        for _ in 0..100 {
+            if exited(member) {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(gone, "background group member survived reap");
         let _ = std::fs::remove_file(path);
     }
 

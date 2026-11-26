@@ -321,6 +321,11 @@ impl App {
     }
 
     fn reap_gpclient(&mut self) {
+        let was_waiting_sudo = self.connection.sudo_action().is_some();
+        let pending_signal = self
+            .pending_quit
+            .as_ref()
+            .is_some_and(|pending| pending.signal);
         let status = self.connection.reap_child();
         let Some(status) = status else {
             return;
@@ -335,16 +340,17 @@ impl App {
                 .unwrap_or_default();
             self.error = Some(format!("gpclient exited with {status}{log}"));
         }
-        if self.pending_quit.is_some()
-            && self.connection.sudo_action().is_none()
-            && self.connection.state() == VpnState::Error
-            && !self.connection.has_child()
-        {
-            if self
-                .pending_quit
-                .as_ref()
-                .is_some_and(|pending| pending.signal)
-            {
+        if self.pending_quit.is_some() && (was_waiting_sudo || pending_signal) {
+            if was_waiting_sudo {
+                // The prompt can no longer act on a dead helper. Remove it
+                // before resolving the pending quit.
+                self.take_sudo_prompt();
+                let _ = self.connection.cancel_sudo();
+            }
+            if self.connection.has_child() {
+                return;
+            }
+            if pending_signal {
                 self.push_log("quit cleanup finished after gpclient exited".to_string());
                 self.finish_pending_quit();
             } else {

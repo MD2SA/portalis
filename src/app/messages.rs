@@ -14,7 +14,11 @@ impl App {
                     return;
                 }
                 let previous = self.state();
+                let previous_backend = self.backend;
                 self.backend = snapshot.backend;
+                if self.backend != previous_backend {
+                    self.gpclient_log = None;
+                }
                 self.installed = snapshot.installed;
                 self.details = snapshot.details;
                 self.gpa_active = snapshot.gpa_active;

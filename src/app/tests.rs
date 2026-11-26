@@ -382,6 +382,29 @@ fn successful_quit_disconnect_reaps_the_child_and_exits() {
 }
 
 #[test]
+fn child_death_during_disconnect_does_not_cancel_pending_quit() {
+    let mut app = test_app();
+    let child = Command::new("false").spawn().expect("spawn failing child");
+    app.connection.start_gpclient(ChildGuard::new(child));
+    app.connection.connected();
+    app.start_pending_quit(false);
+    let epoch = app.connection.begin_disconnect();
+
+    for _ in 0..100 {
+        app.reap_gpclient();
+        if !app.connection.has_child() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    assert!(app.pending_quit.is_some());
+    app.handle_msg(Msg::GpclientDisconnected(epoch, Ok(())));
+    assert!(app.should_quit);
+    assert!(app.pending_quit.is_none());
+}
+
+#[test]
 fn pending_quit_clears_when_the_child_dies_at_the_prompt() {
     let mut app = test_app();
     let child = Command::new("false").spawn().expect("spawn failing child");

@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 fn default_backend() -> String {
@@ -9,6 +10,7 @@ fn default_backend() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     #[serde(default)]
@@ -31,6 +33,7 @@ impl Profile {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub active: String,
@@ -42,6 +45,54 @@ pub struct Config {
     legacy_username: String,
     #[serde(default, rename = "backend", skip_serializing_if = "String::is_empty")]
     legacy_backend: String,
+    /// Path this config was loaded from, so saves go back to the same file.
+    #[serde(skip)]
+    source: Option<PathBuf>,
+}
+
+#[derive(Debug, Default)]
+struct Migration {
+    changed: bool,
+    legacy_migrated: bool,
+    legacy_discarded: Vec<&'static str>,
+    dropped_profiles: usize,
+    duplicate_profiles: usize,
+    lost_profiles: bool,
+}
+
+impl Migration {
+    fn describe(&self) -> String {
+        let mut notes = Vec::new();
+        if self.legacy_migrated {
+            notes.push("migrated legacy settings to profile 'default'".to_string());
+        }
+        if !self.legacy_discarded.is_empty() {
+            notes.push(format!(
+                "ignored legacy {} because profiles are defined",
+                self.legacy_discarded.join("/")
+            ));
+        }
+        if self.dropped_profiles > 0 {
+            notes.push(format!(
+                "removed {} profile(s) with an empty name",
+                self.dropped_profiles
+            ));
+        }
+        if self.duplicate_profiles > 0 {
+            notes.push(format!(
+                "removed {} duplicate profile(s)",
+                self.duplicate_profiles
+            ));
+        }
+        if self.lost_profiles {
+            notes.push("no usable profiles remained".to_string());
+        }
+        if notes.is_empty() {
+            "normalized config".to_string()
+        } else {
+            notes.join("; ")
+        }
+    }
 }
 
 impl Config {
@@ -59,15 +110,15 @@ impl Config {
         Self::load_from(&path)
     }
 
-    fn load_from(path: &Path) -> (Self, Option<String>) {
+    pub(crate) fn load_from(path: &Path) -> (Self, Option<String>) {
         let contents = match std::fs::read_to_string(path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return (Self::default(), None);
+                return (Self::with_source(path), None);
             }
             Err(error) => {
                 return (
-                    Self::default(),
+                    Self::with_source(path),
                     Some(format!(
                         "could not read {}: {error}; using defaults",
                         path.display()
@@ -78,17 +129,26 @@ impl Config {
 
         match toml::from_str::<Self>(&contents) {
             Ok(mut config) => {
-                config.migrate();
-                (config, None)
+                config.source = Some(path.to_path_buf());
+                let migration = config.migrate();
+                if !migration.changed {
+                    return (config, None);
+                }
+                let backup_note = Self::backup(path);
+                (
+                    config,
+                    Some(format!(
+                        "{} ({}); {}",
+                        migration.describe(),
+                        path.display(),
+                        backup_note
+                    )),
+                )
             }
             Err(error) => {
-                let backup = path.with_extension("toml.bak");
-                let backup_note = match std::fs::copy(path, &backup) {
-                    Ok(_) => format!("backup saved to {}", backup.display()),
-                    Err(copy_error) => format!("could not back up the file: {copy_error}"),
-                };
+                let backup_note = Self::backup(path);
                 (
-                    Self::default(),
+                    Self::with_source(path),
                     Some(format!(
                         "could not parse {}: {error}; using defaults ({backup_note})",
                         path.display()
@@ -98,8 +158,27 @@ impl Config {
         }
     }
 
+    fn with_source(path: &Path) -> Self {
+        Self {
+            source: Some(path.to_path_buf()),
+            ..Self::default()
+        }
+    }
+
+    fn backup(path: &Path) -> String {
+        let backup = path.with_extension("toml.bak");
+        match std::fs::copy(path, &backup) {
+            Ok(_) => format!("backup saved to {}", backup.display()),
+            Err(error) => format!("could not back up the file: {error}"),
+        }
+    }
+
     pub fn save(&self) -> Result<()> {
-        let path = Self::path().context("cannot determine config directory")?;
+        let path = self
+            .source
+            .clone()
+            .or_else(Self::path)
+            .context("cannot determine config directory")?;
         self.save_to(&path)
     }
 
@@ -123,12 +202,26 @@ impl Config {
         Ok(())
     }
 
-    fn migrate(&mut self) {
-        if self.profiles.is_empty()
-            && (!self.legacy_portal.is_empty()
-                || !self.legacy_username.is_empty()
-                || !self.legacy_backend.is_empty())
-        {
+    fn legacy_fields(&self) -> Vec<&'static str> {
+        let mut fields = Vec::new();
+        if !self.legacy_portal.is_empty() {
+            fields.push("portal");
+        }
+        if !self.legacy_username.is_empty() {
+            fields.push("username");
+        }
+        if !self.legacy_backend.is_empty() {
+            fields.push("backend");
+        }
+        fields
+    }
+
+    fn migrate(&mut self) -> Migration {
+        let mut report = Migration::default();
+        let had_profiles = !self.profiles.is_empty();
+        let legacy_fields = self.legacy_fields();
+
+        if self.profiles.is_empty() && !legacy_fields.is_empty() {
             let backend = if self.legacy_backend.is_empty() {
                 default_backend()
             } else {
@@ -141,23 +234,58 @@ impl Config {
                 backend,
             });
             self.active = "default".to_string();
+            report.legacy_migrated = true;
+            report.changed = true;
+        } else if !self.profiles.is_empty() && !legacy_fields.is_empty() {
+            report.legacy_discarded = legacy_fields;
+            report.changed = true;
         }
 
-        if !self.profiles.is_empty()
-            && !self
-                .profiles
-                .iter()
-                .any(|profile| profile.name == self.active)
+        for profile in &mut self.profiles {
+            let trimmed = profile.name.trim();
+            if trimmed != profile.name {
+                profile.name = trimmed.to_string();
+                report.changed = true;
+            }
+        }
+
+        let before = self.profiles.len();
+        self.profiles.retain(|profile| !profile.name.is_empty());
+        report.dropped_profiles = before - self.profiles.len();
+        if report.dropped_profiles > 0 {
+            report.changed = true;
+        }
+        if had_profiles && self.profiles.is_empty() {
+            report.lost_profiles = true;
+        }
+
+        let before = self.profiles.len();
+        let mut seen = HashSet::new();
+        self.profiles
+            .retain(|profile| seen.insert(profile.name.clone()));
+        report.duplicate_profiles = before - self.profiles.len();
+        if report.duplicate_profiles > 0 {
+            report.changed = true;
+        }
+
+        if self.profiles.is_empty() {
+            if !self.active.is_empty() {
+                self.active.clear();
+                report.changed = true;
+            }
+        } else if !self
+            .profiles
+            .iter()
+            .any(|profile| profile.name == self.active)
         {
             self.active = self.profiles[0].name.clone();
-        }
-        if self.profiles.is_empty() {
-            self.active.clear();
+            report.changed = true;
         }
 
         self.legacy_portal.clear();
         self.legacy_username.clear();
         self.legacy_backend.clear();
+        report
     }
 
     pub fn active_profile(&self) -> Option<&Profile> {
@@ -233,7 +361,8 @@ impl Config {
     }
 
     pub fn add_profile(&mut self, name: String, portal: String) -> Result<(), String> {
-        if name.trim().is_empty() {
+        let name = name.trim().to_string();
+        if name.is_empty() {
             return Err("profile name cannot be empty".to_string());
         }
         if self.profiles.iter().any(|profile| profile.name == name) {
@@ -287,12 +416,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn temp_path() -> PathBuf {
+    fn unique(label: &str) -> String {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("gp-tui-config-{}-{n}.toml", std::process::id()))
+        format!("gp-tui-config-{}-{n}-{label}", std::process::id())
+    }
+
+    fn temp_path() -> PathBuf {
+        std::env::temp_dir().join(format!("{}.toml", unique("file")))
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(unique(label));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn cleanup_dir(dir: &Path) {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn backup_path(path: &Path) -> PathBuf {
+        path.with_extension("toml.bak")
     }
 
     #[test]
@@ -301,6 +450,7 @@ mod tests {
         let (config, warning) = Config::load_from(&path);
         assert!(warning.is_none());
         assert!(config.profiles.is_empty());
+        assert_eq!(config.source.as_deref(), Some(path.as_path()));
     }
 
     #[test]
@@ -320,6 +470,7 @@ mod tests {
         assert_eq!(loaded.active, "work");
         assert_eq!(loaded.portal(), "vpn.example.com");
         assert_eq!(loaded.username(), "user");
+        assert!(!backup_path(&path).exists());
 
         let _ = std::fs::remove_file(&path);
     }
@@ -335,7 +486,7 @@ mod tests {
         assert!(config.profiles.is_empty());
         assert!(warning.contains("could not parse"));
 
-        let backup = path.with_extension("toml.bak");
+        let backup = backup_path(&path);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), contents);
 
         let _ = std::fs::remove_file(&path);
@@ -343,14 +494,199 @@ mod tests {
     }
 
     #[test]
-    fn old_config_migrates_to_default_profile() {
-        let mut config: Config =
-            toml::from_str("portal = \"vpn.example.com\"\nusername = \"user\"\n").unwrap();
-        config.migrate();
+    fn unknown_fields_are_rejected_and_backed_up() {
+        let path = temp_path();
+        let contents = r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+protal = "typo.example.com"
+"#;
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("unknown fields should warn");
+        assert!(warning.contains("could not parse"));
+        assert!(warning.contains("unknown field"));
+        assert!(warning.contains("protal"));
+        assert!(config.profiles.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn unknown_top_level_fields_are_rejected_and_backed_up() {
+        let path = temp_path();
+        let contents = "protal = \"vpn.example.com\"\n";
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("unknown fields should warn");
+        assert!(warning.contains("unknown field"));
+        assert!(warning.contains("protal"));
+        assert!(config.profiles.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn old_config_migrates_to_default_profile_and_keeps_a_backup() {
+        let path = temp_path();
+        let contents = "portal = \"vpn.example.com\"\nusername = \"user\"\n";
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
         assert_eq!(config.active, "default");
         assert_eq!(config.portal(), "vpn.example.com");
         assert_eq!(config.username(), "user");
         assert_eq!(config.backend(), "auto");
+        let warning = warning.expect("migration should be reported");
+        assert!(warning.contains("migrated legacy settings"));
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn migration_is_idempotent() {
+        let mut config: Config =
+            toml::from_str("portal = \"vpn.example.com\"\nusername = \"user\"\n").unwrap();
+        assert!(config.migrate().changed);
+        assert!(!config.migrate().changed);
+        assert_eq!(config.active, "default");
+        assert_eq!(config.portal(), "vpn.example.com");
+    }
+
+    #[test]
+    fn legacy_fields_are_reported_when_profiles_exist() {
+        let path = temp_path();
+        let contents = r#"
+active = "work"
+portal = "old.example.com"
+username = "old-user"
+backend = "official"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+"#;
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("discarded legacy fields should warn");
+        assert!(warning.contains("ignored legacy"));
+        assert!(warning.contains("portal"));
+        assert!(warning.contains("username"));
+        assert!(warning.contains("backend"));
+        assert_eq!(config.active, "work");
+        assert_eq!(config.portal(), "vpn.example.com");
+        assert!(config.legacy_portal.is_empty());
+        assert!(config.legacy_username.is_empty());
+        assert!(config.legacy_backend.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn duplicate_profile_names_are_deduplicated_during_migration() {
+        let path = temp_path();
+        let contents = r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "first.example.com"
+
+[[profiles]]
+name = "work"
+portal = "second.example.com"
+"#;
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("duplicate profiles should warn");
+        assert!(warning.contains("duplicate"));
+        assert_eq!(config.profiles.len(), 1);
+        assert_eq!(config.portal(), "first.example.com");
+        assert_eq!(config.active, "work");
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn empty_profile_names_are_dropped_and_reported() {
+        let path = temp_path();
+        let contents = r#"
+active = "broken"
+
+[[profiles]]
+name = "  "
+portal = "vpn.example.com"
+"#;
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("unusable profiles should warn");
+        assert!(warning.contains("empty name"));
+        assert!(warning.contains("no usable profiles"));
+        assert!(config.profiles.is_empty());
+        assert!(config.active.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            contents
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
+    }
+
+    #[test]
+    fn profile_names_are_trimmed_during_migration() {
+        let path = temp_path();
+        let contents = r#"
+active = "work"
+
+[[profiles]]
+name = " work "
+portal = "vpn.example.com"
+"#;
+        std::fs::write(&path, contents).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("normalized profiles should warn");
+        assert!(warning.contains("normalized config"));
+        assert_eq!(config.profiles[0].name, "work");
+        assert_eq!(config.active, "work");
+        assert!(backup_path(&path).exists());
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup_path(&path));
     }
 
     #[test]
@@ -387,5 +723,63 @@ mod tests {
         assert!(config
             .add_profile("iscte".to_string(), "b".to_string())
             .is_err());
+    }
+
+    #[test]
+    fn add_profile_trims_names_and_rejects_whitespace_duplicates() {
+        let mut config = Config::default();
+        config
+            .add_profile(" work ".to_string(), "a".to_string())
+            .unwrap();
+        assert_eq!(config.active, "work");
+        assert_eq!(config.profiles[0].name, "work");
+        assert!(config
+            .add_profile("work".to_string(), "b".to_string())
+            .is_err());
+    }
+
+    #[test]
+    fn save_fails_without_replacing_a_config_path_that_is_a_directory() {
+        let dir = temp_dir("config-path-directory");
+        let path = dir.join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        assert!(config.save_to(&path).is_err());
+        assert!(path.is_dir());
+        assert!(!path.with_extension("toml.tmp").exists());
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn save_to_read_only_directory_keeps_the_existing_file() {
+        let dir = temp_dir("read-only");
+        let path = dir.join("config.toml");
+        let original = "active = \"old\"\n";
+        std::fs::write(&path, original).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        // Root or another privileged user can bypass mode bits; skip the
+        // assertion there instead of failing the suite.
+        let probe = dir.join(".write-probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            let _ = std::fs::remove_file(&probe);
+            cleanup_dir(&dir);
+            return;
+        }
+
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        assert!(config.save_to(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!path.with_extension("toml.tmp").exists());
+
+        cleanup_dir(&dir);
     }
 }

@@ -52,6 +52,7 @@ pub(super) fn normalize_portal(value: &str) -> String {
 
 pub(super) fn systemctl_state(args: &[&str]) -> String {
     let output = Command::new("timeout")
+        .env("LC_ALL", "C")
         .args(["-k", "2s", "5s", "systemctl"])
         .args(args)
         .output();
@@ -211,7 +212,7 @@ impl App {
             "preference: {} (press 'b' to cycle)",
             app.preference.as_str()
         ));
-        app.push_log("1 status · 2 config · 3 logs · c connect · d disconnect · q quit");
+        app.push_log("1 status · 2 profiles · 3 logs · c connect · d disconnect · q quit");
         if app.cfg.portal().trim().is_empty() {
             app.push_log("no portal configured; enter one and press Enter");
             app.begin_edit(Field::Portal);
@@ -284,7 +285,9 @@ impl App {
                 });
                 match event {
                     Ok(Some(Event::Key(key))) => {
-                        if key.kind == KeyEventKind::Press && self.handle_key(key) {
+                        if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
+                            && self.handle_key(key)
+                        {
                             break;
                         }
                     }

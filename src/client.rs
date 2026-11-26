@@ -122,7 +122,13 @@ pub fn detect_backend(preference: BackendPreference) -> Backend {
 
 fn in_path(name: &str) -> bool {
     std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| {
+                std::fs::metadata(dir.join(name)).is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                })
+            })
+        })
         .unwrap_or(false)
 }
 
@@ -749,6 +755,8 @@ fn run(args: &[&str]) -> Result<String, String> {
 
 fn limited(program: &str, timeout_secs: u64) -> Command {
     let mut command = Command::new("timeout");
+    // Keep CLI diagnostics in English so sudo/status parsing is locale-safe.
+    command.env("LC_ALL", "C");
     command
         .arg("-k")
         .arg("5s")
@@ -758,7 +766,8 @@ fn limited(program: &str, timeout_secs: u64) -> Command {
 }
 
 fn timed_out(output: &std::process::Output, action: &str, timeout_secs: u64) -> Option<String> {
-    (output.status.code() == Some(124)).then(|| format!("{action} timed out after {timeout_secs}s"))
+    matches!(output.status.code(), Some(124 | 137))
+        .then(|| format!("{action} timed out after {timeout_secs}s"))
 }
 
 fn combine_output(output: &std::process::Output) -> String {
@@ -968,6 +977,15 @@ mod tests {
         assert_eq!(output.status.code(), Some(124));
         assert_eq!(
             timed_out(&output, "sleep", 1).as_deref(),
+            Some("sleep timed out after 1s")
+        );
+
+        let killed = Command::new("sh")
+            .args(["-c", "exit 137"])
+            .output()
+            .expect("run exit 137");
+        assert_eq!(
+            timed_out(&killed, "sleep", 1).as_deref(),
             Some("sleep timed out after 1s")
         );
     }

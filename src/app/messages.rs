@@ -1,5 +1,6 @@
 use super::{App, Backend, Msg, SudoAction, VpnState};
 use crate::client;
+use crate::connection::AuthCancelReason;
 
 impl App {
     pub(super) fn handle_msg(&mut self, message: Msg) {
@@ -36,13 +37,23 @@ impl App {
                 if !self.connection.is_authenticating(epoch) {
                     return;
                 }
+                if let Some(reason) = self.connection.auth_cancel_reason() {
+                    self.connection.auth_cancelled();
+                    let succeeded = result.is_ok();
+                    self.report_auth_cancelled(reason, succeeded);
+                    return;
+                }
                 match result {
                     Ok(auth) => {
-                        for line in auth.logs {
-                            self.push_log(line);
+                        for line in auth.logs.iter() {
+                            self.push_log(line.clone());
                         }
                         self.push_log("SSO complete".to_string());
-                        self.finish_gpclient_connect(auth.cookie);
+                        self.finish_gpclient_connect(auth);
+                    }
+                    Err(error) if error == client::AUTH_CANCELLED => {
+                        let reason = self.complete_cancellation();
+                        self.report_auth_cancelled(reason, false);
                     }
                     Err(error) => {
                         self.connection.failed();
@@ -53,6 +64,9 @@ impl App {
             }
             Msg::SudoAuth(epoch, result) => {
                 if !self.connection.is_current_sudo_auth(epoch) {
+                    if let Some(prompt) = self.sudo_prompt_mut() {
+                        prompt.inflight = false;
+                    }
                     return;
                 }
                 match result {
@@ -70,15 +84,37 @@ impl App {
                 if !self.connection.is_current_operation(epoch) {
                     return;
                 }
+                let pending = self.pending_quit.is_some();
+                let signal = self
+                    .pending_quit
+                    .as_ref()
+                    .is_some_and(|pending| pending.signal);
                 match result {
                     Ok(()) => {
                         self.connection.disconnected();
                         self.push_log("gpclient: disconnected".to_string());
                         self.set_notice("Disconnected");
+                        if pending {
+                            self.finish_pending_quit();
+                        }
                     }
                     Err(error) if client::sudo_needs_password(&error) => {
-                        self.connection
-                            .begin_waiting_sudo(SudoAction::Disconnect, None);
+                        if pending && signal {
+                            self.push_log(
+                                "sudo credentials expired; terminating gpclient before exit"
+                                    .to_string(),
+                            );
+                            self.error = Some(error);
+                            self.connection.terminate_child();
+                            self.finish_pending_quit();
+                            return;
+                        }
+                        let action = if pending {
+                            SudoAction::Quit
+                        } else {
+                            SudoAction::Disconnect
+                        };
+                        self.connection.begin_waiting_sudo(action, None);
                         self.push_log(
                             "sudo credentials expired; enter the password again".to_string(),
                         );
@@ -88,12 +124,23 @@ impl App {
                         self.connection.failed();
                         self.push_log(format!("gpclient disconnect failed: {error}"));
                         self.error = Some(error);
+                        if pending {
+                            self.fail_pending_quit();
+                        }
                     }
                 }
-                self.spawn_refresh();
+                if !self.should_quit {
+                    self.spawn_refresh();
+                }
             }
             Msg::ConnectDone(epoch, result) => {
                 if !self.connection.is_current_operation(epoch) {
+                    return;
+                }
+                if let Some(reason) = self.connection.auth_cancel_reason() {
+                    self.connection.auth_cancelled();
+                    let succeeded = result.is_ok();
+                    self.report_auth_cancelled(reason, succeeded);
                     return;
                 }
                 match result {
@@ -103,6 +150,11 @@ impl App {
                         }
                         self.connection.connected();
                         self.set_notice("Connected");
+                    }
+                    Err(error) if error == client::AUTH_CANCELLED => {
+                        let reason = self.complete_cancellation();
+                        self.report_auth_cancelled(reason, false);
+                        return;
                     }
                     Err(error) => {
                         self.connection.failed();
@@ -116,6 +168,7 @@ impl App {
                 if !self.connection.is_current_operation(epoch) {
                     return;
                 }
+                let pending = self.pending_quit.is_some();
                 match result {
                     Ok(lines) => {
                         for line in lines {
@@ -123,14 +176,22 @@ impl App {
                         }
                         self.connection.disconnected();
                         self.set_notice("Disconnected");
+                        if pending {
+                            self.finish_pending_quit();
+                        }
                     }
                     Err(error) => {
                         self.connection.failed();
                         self.push_log(format!("disconnect failed: {error}"));
                         self.error = Some(error);
+                        if pending {
+                            self.fail_pending_quit();
+                        }
                     }
                 }
-                self.spawn_refresh();
+                if !self.should_quit {
+                    self.spawn_refresh();
+                }
             }
             Msg::GpaStarted(epoch, result) => {
                 if !self.connection.is_current_operation(epoch) {
@@ -159,21 +220,35 @@ impl App {
                     Err(error) => self.push_log(format!("collect-log failed: {error}")),
                 }
             }
+            Msg::DiagnosticsDone(result) => {
+                self.diagnostics_inflight = false;
+                match result {
+                    Ok(path) => {
+                        self.push_log(format!("diagnostics written to {}", path.display()));
+                        self.set_notice(format!("Diagnostics: {}", path.display()));
+                    }
+                    Err(error) => {
+                        self.push_log(format!("diagnostics failed: {error}"));
+                        self.error = Some(error);
+                        self.set_notice("Diagnostics failed");
+                    }
+                }
+            }
             Msg::SslOnlyLoaded(epoch, result) => {
+                self.ssl_only_inflight = false;
                 if !self.connection.is_current_operation(epoch) {
                     return;
                 }
-                self.ssl_only_inflight = false;
                 match result {
                     Ok(value) => self.ssl_only = Some(value),
                     Err(error) => self.push_log(format!("SSL-only status unavailable: {error}")),
                 }
             }
             Msg::SslOnlySet(epoch, result) => {
+                self.ssl_only_inflight = false;
                 if !self.connection.is_current_operation(epoch) {
                     return;
                 }
-                self.ssl_only_inflight = false;
                 match result {
                     Ok(value) => {
                         self.ssl_only = Some(value);
@@ -187,6 +262,39 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn complete_cancellation(&mut self) -> AuthCancelReason {
+        if self.connection.auth_cancel_reason().is_none() {
+            let _ = self.connection.cancel_auth();
+        }
+        self.connection
+            .auth_cancelled()
+            .unwrap_or(AuthCancelReason::User)
+    }
+
+    fn report_auth_cancelled(&mut self, reason: AuthCancelReason, succeeded: bool) {
+        match reason {
+            AuthCancelReason::Timeout => {
+                self.error = Some("authentication timed out".to_string());
+                self.push_log("Authentication timed out".to_string());
+                self.set_notice("Authentication timed out");
+            }
+            AuthCancelReason::User => {
+                self.push_log("Authentication cancelled".to_string());
+                self.set_notice("Authentication cancelled");
+            }
+        }
+
+        if succeeded && self.backend == Backend::Official {
+            // The connect command completed just as cancellation was
+            // requested. Tear the tunnel down before leaving it behind.
+            self.begin_official_disconnect();
+        } else if self.pending_quit.is_some() {
+            self.finish_pending_quit();
+        } else {
+            self.spawn_refresh();
         }
     }
 }

@@ -1,5 +1,6 @@
 use crate::model::VpnState;
-use std::process::{Child, ExitStatus};
+use std::io;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,17 +17,34 @@ pub struct SudoRequest {
     pub cookie: Option<String>,
 }
 
+/// Why an in-flight authentication was asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthCancelReason {
+    User,
+    Timeout,
+}
+
 pub struct AuthControl {
     pid: AtomicU32,
     cancelled: AtomicBool,
+    worker: AtomicBool,
 }
 
 impl AuthControl {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pid: AtomicU32::new(0),
             cancelled: AtomicBool::new(false),
+            worker: AtomicBool::new(false),
         }
+    }
+
+    fn mark_worker(&self) {
+        self.worker.store(true, Ordering::SeqCst);
+    }
+
+    fn has_worker(&self) -> bool {
+        self.worker.load(Ordering::SeqCst)
     }
 
     pub fn register_child(&self, pid: u32) -> bool {
@@ -34,6 +52,7 @@ impl AuthControl {
         self.cancelled.load(Ordering::SeqCst)
     }
 
+    #[cfg(test)]
     pub fn pid(&self) -> u32 {
         self.pid.load(Ordering::Relaxed)
     }
@@ -42,18 +61,104 @@ impl AuthControl {
         self.pid.store(0, Ordering::SeqCst);
     }
 
-    fn cancel(&self) -> Option<u32> {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn cancel(&self) -> Option<u32> {
         self.cancelled.store(true, Ordering::SeqCst);
         let pid = self.pid.swap(0, Ordering::SeqCst);
         (pid > 0).then_some(pid)
     }
 }
 
+/// Owns a spawned tunnel process. `std::process::Child` does not terminate or
+/// reap on drop, so every tunnel child is wrapped in this guard. Dropping the
+/// guard kills and waits for the process, which keeps a live tunnel from being
+/// silently orphaned by a phase transition or by quitting.
+pub struct ChildGuard {
+    child: Option<Child>,
+    grouped: bool,
+}
+
+impl ChildGuard {
+    pub fn new(child: Child) -> Self {
+        Self {
+            child: Some(child),
+            grouped: false,
+        }
+    }
+
+    /// Wraps a child that was spawned as the leader of its own process group.
+    pub fn new_group(child: Child) -> Self {
+        Self {
+            child: Some(child),
+            grouped: true,
+        }
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let Some(child) = self.child.as_mut() else {
+            return Ok(None);
+        };
+        let status = child.try_wait()?;
+        if status.is_some() {
+            self.child = None;
+        }
+        Ok(status)
+    }
+
+    /// Stops the process (and its process group when it owns one) and waits for
+    /// it, returning its exit status when it was still tracked.
+    pub fn terminate(&mut self) -> Option<ExitStatus> {
+        let mut child = self.child.take()?;
+        // Kill the group first so children that outlived the direct child (for
+        // example a helper that daemonised) cannot be orphaned. The direct
+        // child is still an unreaped zombie here, so its pid/group id cannot
+        // have been reused.
+        if self.grouped {
+            kill_process_group(child.id());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        // Also signal the direct child as a fallback when group termination is
+        // unavailable; otherwise wait() could block on a still-running tunnel.
+        let _ = child.kill();
+        child.wait().ok()
+    }
+}
+
+impl From<Child> for ChildGuard {
+    fn from(child: Child) -> Self {
+        Self::new(child)
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.terminate();
+    }
+}
+
+fn kill_process_group(pid: u32) {
+    // std's Child::kill only signals the direct child. Tunnel helpers may have
+    // descendants, so terminate the whole group the child was started in.
+    let _ = Command::new("kill")
+        .args(["-KILL", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 enum Phase {
     NoBackend,
     Unknown,
     Disconnected,
-    OfficialConnecting,
+    OfficialConnecting {
+        control: Arc<AuthControl>,
+        started: Instant,
+    },
     Authenticating {
         control: Arc<AuthControl>,
         started: Instant,
@@ -61,38 +166,37 @@ enum Phase {
     WaitingSudo {
         action: SudoAction,
         cookie: Option<String>,
-        child: Option<Child>,
     },
-    Connecting {
-        child: Option<Child>,
-    },
-    Connected {
-        child: Option<Child>,
-    },
-    Disconnecting {
-        child: Option<Child>,
-    },
+    Connecting,
+    Connected,
+    Disconnecting,
     Failed,
 }
 
 pub struct Connection {
     phase: Phase,
+    child: Option<ChildGuard>,
     epoch: u64,
     sudo_epoch: u64,
+    auth_cancel: Option<AuthCancelReason>,
 }
 
 impl Connection {
     pub fn new(initial: VpnState) -> Self {
         Self {
             phase: phase_for(initial),
+            child: None,
             epoch: 0,
             sudo_epoch: 0,
+            auth_cancel: None,
         }
     }
 
     pub fn reset(&mut self, initial: VpnState) {
         self.next_epoch();
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
+        self.auth_cancel = None;
+        self.terminate_child();
         self.phase = phase_for(initial);
     }
 
@@ -101,12 +205,12 @@ impl Connection {
             Phase::NoBackend => VpnState::NoBackend,
             Phase::Unknown => VpnState::Unknown,
             Phase::Disconnected => VpnState::Disconnected,
-            Phase::OfficialConnecting => VpnState::WaitingBrowser,
+            Phase::OfficialConnecting { .. } => VpnState::WaitingBrowser,
             Phase::Authenticating { .. } => VpnState::WaitingBrowser,
             Phase::WaitingSudo { .. } => VpnState::WaitingSudo,
-            Phase::Connecting { .. } => VpnState::Connecting,
-            Phase::Connected { .. } => VpnState::Connected,
-            Phase::Disconnecting { .. } => VpnState::Disconnecting,
+            Phase::Connecting => VpnState::Connecting,
+            Phase::Connected => VpnState::Connected,
+            Phase::Disconnecting => VpnState::Disconnecting,
             Phase::Failed => VpnState::Error,
         }
     }
@@ -116,19 +220,23 @@ impl Connection {
     }
 
     pub fn has_child(&self) -> bool {
-        self.child().is_some()
+        self.child.is_some()
     }
 
     pub fn auth_started(&self) -> Option<Instant> {
         match self.phase {
-            Phase::Authenticating { started, .. } => Some(started),
+            Phase::OfficialConnecting { started, .. } | Phase::Authenticating { started, .. } => {
+                Some(started)
+            }
             _ => None,
         }
     }
 
     pub fn auth_control(&self) -> Option<Arc<AuthControl>> {
         match &self.phase {
-            Phase::Authenticating { control, .. } => Some(Arc::clone(control)),
+            Phase::OfficialConnecting { control, .. } | Phase::Authenticating { control, .. } => {
+                Some(Arc::clone(control))
+            }
             _ => None,
         }
     }
@@ -137,13 +245,15 @@ impl Connection {
         self.epoch == epoch
             && matches!(
                 self.phase,
-                Phase::OfficialConnecting | Phase::Authenticating { .. }
+                Phase::OfficialConnecting { .. } | Phase::Authenticating { .. }
             )
     }
 
     pub fn begin_auth(&mut self) -> (u64, Arc<AuthControl>) {
         self.next_epoch();
+        self.auth_cancel = None;
         let control = Arc::new(AuthControl::new());
+        control.mark_worker();
         self.phase = Phase::Authenticating {
             control: Arc::clone(&control),
             started: Instant::now(),
@@ -152,37 +262,71 @@ impl Connection {
     }
 
     pub fn cancel_auth(&mut self) -> Option<u32> {
-        let pid = match &self.phase {
-            Phase::Authenticating { control, .. } => control.cancel(),
-            Phase::OfficialConnecting => None,
+        self.request_auth_cancel(false)
+    }
+
+    /// Requests cancellation of the current authentication. The phase is kept
+    /// until the worker confirms that the child has exited, so the UI never
+    /// reports a cancellation while the process is still running.
+    pub fn request_auth_cancel(&mut self, timeout: bool) -> Option<u32> {
+        let control = match &self.phase {
+            Phase::OfficialConnecting { control, .. } | Phase::Authenticating { control, .. } => {
+                Arc::clone(control)
+            }
             _ => return None,
         };
+        if !control.has_worker() {
+            // A snapshot-derived "waiting for browser" phase has no process to
+            // cancel; moving back to disconnected is safe immediately.
+            self.next_epoch();
+            self.phase = Phase::Disconnected;
+            return None;
+        }
+        if control.is_cancelled() {
+            return None;
+        }
+        self.auth_cancel = Some(if timeout {
+            AuthCancelReason::Timeout
+        } else {
+            AuthCancelReason::User
+        });
+        control.cancel()
+    }
+
+    pub fn auth_cancel_reason(&self) -> Option<AuthCancelReason> {
+        self.auth_cancel
+    }
+
+    /// Completes a requested cancellation after the worker reports that the
+    /// authentication process is gone.
+    pub fn auth_cancelled(&mut self) -> Option<AuthCancelReason> {
+        let reason = self.auth_cancel.take()?;
         self.next_epoch();
         self.phase = Phase::Disconnected;
-        pid
+        Some(reason)
     }
 
     pub fn begin_official_connect(&mut self) -> u64 {
         self.next_epoch();
-        self.phase = Phase::OfficialConnecting;
+        self.auth_cancel = None;
+        let control = Arc::new(AuthControl::new());
+        control.mark_worker();
+        self.phase = Phase::OfficialConnecting {
+            control,
+            started: Instant::now(),
+        };
         self.epoch
     }
 
     pub fn begin_disconnect(&mut self) -> u64 {
         self.next_epoch();
-        let child = self.take_child();
-        self.phase = Phase::Disconnecting { child };
+        self.phase = Phase::Disconnecting;
         self.epoch
     }
 
     pub fn begin_waiting_sudo(&mut self, action: SudoAction, cookie: Option<String>) {
         self.next_epoch();
-        let child = self.take_child();
-        self.phase = Phase::WaitingSudo {
-            action,
-            cookie,
-            child,
-        };
+        self.phase = Phase::WaitingSudo { action, cookie };
     }
 
     pub fn begin_sudo_auth(&mut self) -> u64 {
@@ -202,50 +346,50 @@ impl Connection {
     }
 
     pub fn cancel_sudo(&mut self) -> Option<SudoAction> {
-        let request = self.take_sudo_request()?;
+        let action = self.take_sudo_request()?.action;
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
-        let action = request.action;
-        self.phase = match action {
-            SudoAction::Connect => Phase::Disconnected,
-            SudoAction::Disconnect | SudoAction::Quit => Phase::Connected {
-                child: self.take_child(),
-            },
-        };
         Some(action)
     }
 
     pub fn take_sudo_request(&mut self) -> Option<SudoRequest> {
-        let Phase::WaitingSudo {
-            action,
-            cookie,
-            child,
-        } = std::mem::replace(&mut self.phase, Phase::Disconnected)
-        else {
+        let Phase::WaitingSudo { action, cookie } = &self.phase else {
             return None;
         };
+        let action = *action;
+        let cookie = cookie.clone();
         self.next_epoch();
         self.phase = match action {
             SudoAction::Connect => Phase::Disconnected,
-            SudoAction::Disconnect | SudoAction::Quit => Phase::Connected { child },
+            SudoAction::Disconnect | SudoAction::Quit => Phase::Connected,
         };
         Some(SudoRequest { action, cookie })
     }
 
-    pub fn start_gpclient(&mut self, child: Child) {
-        self.phase = Phase::Connecting { child: Some(child) };
+    pub fn start_gpclient(&mut self, child: impl Into<ChildGuard>) {
+        self.terminate_child();
+        self.child = Some(child.into());
+        self.phase = Phase::Connecting;
     }
 
     pub fn connected(&mut self) {
-        let child = self.take_child();
-        self.phase = Phase::Connected { child };
+        self.phase = Phase::Connected;
     }
 
     pub fn disconnected(&mut self) {
+        self.terminate_child();
         self.phase = Phase::Disconnected;
     }
 
     pub fn failed(&mut self) {
+        // Keep the child tracked. A failed disconnect must not silently discard
+        // a tunnel that may still be alive; the user can retry or quit.
         self.phase = Phase::Failed;
+    }
+
+    pub fn terminate_child(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.terminate();
+        }
     }
 
     pub fn epoch(&self) -> u64 {
@@ -261,77 +405,49 @@ impl Connection {
         if next == self.state() {
             return;
         }
-        let child = self.take_child();
         self.phase = match next {
-            VpnState::NoBackend => Phase::NoBackend,
+            VpnState::NoBackend => {
+                self.terminate_child();
+                Phase::NoBackend
+            }
             VpnState::Unknown => Phase::Unknown,
-            VpnState::Disconnected => Phase::Disconnected,
-            VpnState::WaitingBrowser => Phase::OfficialConnecting,
+            VpnState::Disconnected => {
+                self.terminate_child();
+                Phase::Disconnected
+            }
+            VpnState::WaitingBrowser => Phase::OfficialConnecting {
+                control: Arc::new(AuthControl::new()),
+                started: Instant::now(),
+            },
             VpnState::WaitingSudo => Phase::WaitingSudo {
                 action: SudoAction::Connect,
                 cookie: None,
-                child,
             },
-            VpnState::Connecting => Phase::Connecting { child },
-            VpnState::Connected => Phase::Connected { child },
-            VpnState::Disconnecting => Phase::Disconnecting { child },
+            VpnState::Connecting => Phase::Connecting,
+            VpnState::Connected => Phase::Connected,
+            VpnState::Disconnecting => Phase::Disconnecting,
             VpnState::Error => Phase::Failed,
         };
     }
 
     pub fn reap_child(&mut self) -> Option<ExitStatus> {
-        let status = self.child_mut()?.try_wait().ok().flatten()?;
-        let phase = std::mem::replace(&mut self.phase, Phase::Unknown);
-        self.phase = if !status.success() {
-            Phase::Failed
+        let status = self.child.as_mut()?.try_wait().ok().flatten()?;
+        self.child = None;
+        if !status.success() {
+            self.phase = Phase::Failed;
         } else {
-            match phase {
-                Phase::Connecting { .. } => Phase::Disconnected,
-                Phase::Connected { .. } => Phase::Connected { child: None },
-                Phase::Disconnecting { .. } => Phase::Disconnecting { child: None },
-                Phase::WaitingSudo { action, cookie, .. } => Phase::WaitingSudo {
-                    action,
-                    cookie,
-                    child: None,
-                },
-                phase => phase,
+            match self.phase {
+                Phase::Connecting => self.phase = Phase::Disconnected,
+                Phase::Connected | Phase::Disconnecting | Phase::Failed => {}
+                Phase::WaitingSudo { .. } => {}
+                _ => {}
             }
-        };
+        }
         Some(status)
     }
 
     fn next_epoch(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
-    }
-
-    fn child(&self) -> Option<&Child> {
-        match &self.phase {
-            Phase::WaitingSudo { child, .. }
-            | Phase::Connecting { child }
-            | Phase::Connected { child }
-            | Phase::Disconnecting { child } => child.as_ref(),
-            _ => None,
-        }
-    }
-
-    fn child_mut(&mut self) -> Option<&mut Child> {
-        match &mut self.phase {
-            Phase::WaitingSudo { child, .. }
-            | Phase::Connecting { child }
-            | Phase::Connected { child }
-            | Phase::Disconnecting { child } => child.as_mut(),
-            _ => None,
-        }
-    }
-
-    fn take_child(&mut self) -> Option<Child> {
-        match &mut self.phase {
-            Phase::WaitingSudo { child, .. }
-            | Phase::Connecting { child }
-            | Phase::Connected { child }
-            | Phase::Disconnecting { child } => child.take(),
-            _ => None,
-        }
     }
 }
 
@@ -340,14 +456,16 @@ fn phase_for(state: VpnState) -> Phase {
         VpnState::NoBackend => Phase::NoBackend,
         VpnState::Unknown => Phase::Unknown,
         VpnState::Disconnected => Phase::Disconnected,
-        VpnState::WaitingBrowser => Phase::OfficialConnecting,
-        VpnState::Connecting => Phase::Connecting { child: None },
-        VpnState::Connected => Phase::Connected { child: None },
-        VpnState::Disconnecting => Phase::Disconnecting { child: None },
+        VpnState::WaitingBrowser => Phase::OfficialConnecting {
+            control: Arc::new(AuthControl::new()),
+            started: Instant::now(),
+        },
+        VpnState::Connecting => Phase::Connecting,
+        VpnState::Connected => Phase::Connected,
+        VpnState::Disconnecting => Phase::Disconnecting,
         VpnState::WaitingSudo => Phase::WaitingSudo {
             action: SudoAction::Connect,
             cookie: None,
-            child: None,
         },
         VpnState::Error => Phase::Failed,
     }
@@ -372,7 +490,20 @@ fn reconcile_state(current: VpnState, snapshot: VpnState, gpclient_running: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::process::Command;
+    use std::time::Duration;
+
+    fn sleeper() -> Child {
+        Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn test child")
+    }
+
+    fn exited(pid: u32) -> bool {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    }
 
     #[test]
     fn keeps_local_operations_when_snapshots_lag() {
@@ -400,8 +531,7 @@ mod tests {
     #[test]
     fn sudo_request_retains_cookie_and_restores_disconnect_child() {
         let mut connection = Connection::new(VpnState::Disconnected);
-        let child = Command::new("true").spawn().expect("spawn test child");
-        connection.start_gpclient(child);
+        connection.start_gpclient(ChildGuard::new(sleeper()));
         connection.begin_waiting_sudo(SudoAction::Disconnect, None);
 
         let request = connection.take_sudo_request().expect("sudo request");
@@ -414,15 +544,36 @@ mod tests {
         assert_eq!(request.action, SudoAction::Connect);
         assert_eq!(request.cookie.as_deref(), Some("cookie"));
         assert_eq!(connection.state(), VpnState::Disconnected);
+
+        connection.terminate_child();
     }
 
     #[test]
-    fn cancelling_auth_invalidates_its_result_and_signals_only_its_pid() {
+    fn take_sudo_request_outside_waiting_sudo_preserves_the_phase() {
+        let mut connection = Connection::new(VpnState::Connected);
+        let epoch = connection.epoch();
+
+        assert!(connection.take_sudo_request().is_none());
+
+        assert_eq!(connection.state(), VpnState::Connected);
+        assert_eq!(connection.epoch(), epoch);
+    }
+
+    #[test]
+    fn cancelling_auth_waits_for_the_worker_before_changing_state() {
         let mut connection = Connection::new(VpnState::Disconnected);
         let (epoch, control) = connection.begin_auth();
         assert!(!control.register_child(123));
 
         assert_eq!(connection.cancel_auth(), Some(123));
+        assert!(connection.is_authenticating(epoch));
+        assert_eq!(connection.state(), VpnState::WaitingBrowser);
+        assert_eq!(
+            connection.auth_cancel_reason(),
+            Some(AuthCancelReason::User)
+        );
+
+        assert_eq!(connection.auth_cancelled(), Some(AuthCancelReason::User));
         assert!(!connection.is_authenticating(epoch));
         assert_eq!(connection.state(), VpnState::Disconnected);
     }
@@ -436,8 +587,42 @@ mod tests {
         assert!(control.register_child(456));
         control.complete();
 
+        assert!(connection.is_authenticating(epoch));
+        assert_eq!(
+            connection.auth_cancel_reason(),
+            Some(AuthCancelReason::User)
+        );
+        connection.auth_cancelled();
         assert!(!connection.is_authenticating(epoch));
         assert_eq!(control.pid(), 0);
+    }
+
+    #[test]
+    fn cancelling_a_snapshot_only_browser_phase_is_immediate() {
+        let mut connection = Connection::new(VpnState::WaitingBrowser);
+
+        assert_eq!(connection.cancel_auth(), None);
+
+        assert_eq!(connection.state(), VpnState::Disconnected);
+    }
+
+    #[test]
+    fn official_connect_participates_in_the_auth_timeout() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let epoch = connection.begin_official_connect();
+        let control = connection.auth_control().expect("auth control");
+
+        assert!(connection.auth_started().is_some());
+        assert!(connection.is_authenticating(epoch));
+
+        assert_eq!(connection.request_auth_cancel(true), None);
+        assert_eq!(
+            connection.auth_cancel_reason(),
+            Some(AuthCancelReason::Timeout)
+        );
+        assert_eq!(connection.auth_cancelled(), Some(AuthCancelReason::Timeout));
+        assert_eq!(connection.state(), VpnState::Disconnected);
+        assert!(control.is_cancelled());
     }
 
     #[test]
@@ -449,5 +634,98 @@ mod tests {
         assert_ne!(connect_epoch, disconnect_epoch);
         assert!(!connection.is_current_operation(connect_epoch));
         assert!(connection.is_current_operation(disconnect_epoch));
+    }
+
+    #[test]
+    fn dropping_a_child_guard_terminates_and_reaps_the_child() {
+        let child = sleeper();
+        let pid = child.id();
+        {
+            let _guard = ChildGuard::new(child);
+        }
+        assert!(exited(pid));
+    }
+
+    #[test]
+    fn dropping_a_grouped_child_guard_terminates_the_group() {
+        use std::os::unix::process::CommandExt;
+
+        let child = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        {
+            let _guard = ChildGuard::new_group(child);
+        }
+        assert!(exited(pid));
+    }
+
+    #[test]
+    fn failed_and_reset_keep_child_ownership_explicit() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = sleeper();
+        let pid = child.id();
+        connection.start_gpclient(ChildGuard::new(child));
+        connection.failed();
+        assert!(connection.has_child());
+        assert!(!exited(pid));
+
+        connection.reset(VpnState::Disconnected);
+        assert!(!connection.has_child());
+        assert!(exited(pid));
+    }
+
+    #[test]
+    fn successful_disconnect_reaps_the_tracked_child() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = sleeper();
+        let pid = child.id();
+        connection.start_gpclient(ChildGuard::new(child));
+        connection.connected();
+
+        connection.disconnected();
+
+        assert!(!connection.has_child());
+        assert!(exited(pid));
+        assert_eq!(connection.state(), VpnState::Disconnected);
+    }
+
+    #[test]
+    fn reconcile_does_not_lose_a_live_child() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = sleeper();
+        let pid = child.id();
+        connection.start_gpclient(ChildGuard::new(child));
+        connection.reconcile(VpnState::Connected, true);
+
+        assert_eq!(connection.state(), VpnState::Connected);
+        assert!(connection.has_child());
+        assert!(!exited(pid));
+
+        connection.reconcile(VpnState::Disconnected, false);
+        assert!(!connection.has_child());
+        assert!(exited(pid));
+    }
+
+    #[test]
+    fn reaping_a_finished_child_updates_connecting_state() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = Command::new("true").spawn().expect("spawn test child");
+        connection.start_gpclient(ChildGuard::new(child));
+
+        let mut status = None;
+        for _ in 0..100 {
+            status = connection.reap_child();
+            if status.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(status.expect("child should exit").success());
+        assert!(!connection.has_child());
+        assert_eq!(connection.state(), VpnState::Disconnected);
     }
 }

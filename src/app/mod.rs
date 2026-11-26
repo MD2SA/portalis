@@ -36,6 +36,7 @@ pub enum Msg {
     DisconnectDone(u64, Result<Vec<String>, String>),
     GpaStarted(u64, Result<(), String>),
     LogCollected(u64, Result<String, String>),
+    DiagnosticsDone(Result<std::path::PathBuf, String>),
     SslOnlyLoaded(u64, Result<bool, String>),
     SslOnlySet(u64, Result<bool, String>),
 }
@@ -50,9 +51,11 @@ pub(super) fn normalize_portal(value: &str) -> String {
 }
 
 pub(super) fn systemctl_state(args: &[&str]) -> String {
-    Command::new("systemctl")
+    let output = Command::new("timeout")
+        .args(["-k", "2s", "5s", "systemctl"])
         .args(args)
-        .output()
+        .output();
+    output
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .unwrap_or_else(|_| "unavailable".to_string())
 }
@@ -108,6 +111,14 @@ impl Drop for SudoPrompt {
     }
 }
 
+/// Quit cleanup that runs on a worker. The UI keeps running until the worker
+/// reports back so a failure is visible and a live tunnel is never abandoned
+/// silently.
+pub(super) struct PendingQuit {
+    pub signal: bool,
+    pub started: Instant,
+}
+
 pub struct App {
     pub cfg: Config,
     pub preference: BackendPreference,
@@ -132,10 +143,15 @@ pub struct App {
     pub should_quit: bool,
     pub ssl_only: Option<bool>,
     pub ssl_only_inflight: bool,
+    ssl_only_attempted: bool,
+    last_page: Page,
+    pub diagnostics_inflight: bool,
     pub input: String,
     pub tick: u64,
     pub gpclient_log: Option<std::path::PathBuf>,
     notice: Option<(String, Instant)>,
+    pending_quit: Option<PendingQuit>,
+    sudo_prompt_pending: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -174,10 +190,15 @@ impl App {
             should_quit: false,
             ssl_only: None,
             ssl_only_inflight: false,
+            ssl_only_attempted: false,
+            last_page: Page::Status,
+            diagnostics_inflight: false,
             input: String::new(),
             tick: 0,
             gpclient_log: None,
             notice: None,
+            pending_quit: None,
+            sudo_prompt_pending: false,
             tx,
             rx,
         };
@@ -215,11 +236,13 @@ impl App {
         loop {
             if shutdown.load(Ordering::Relaxed) {
                 self.shutdown_from_signal();
-                break;
             }
+            self.track_page_change();
+            self.sync_sudo_prompt();
             self.reap_gpclient();
             self.clear_notice();
             self.check_auth_timeout();
+            self.check_pending_quit_timeout();
             self.maybe_load_ssl_only();
             terminal.draw(|frame| crate::ui::draw(frame, self))?;
 
@@ -231,7 +254,12 @@ impl App {
                 break;
             }
 
-            if event::poll(Duration::from_millis(200))? {
+            let poll_timeout = if self.pending_quit.is_some() {
+                Duration::from_millis(50)
+            } else {
+                Duration::from_millis(200)
+            };
+            if event::poll(poll_timeout)? {
                 if let Event::Key(key) = event::read()? {
                     if key.kind == KeyEventKind::Press && self.handle_key(key) {
                         break;
@@ -278,6 +306,16 @@ impl App {
             while self.logs.len() > MAX_LOGS {
                 self.logs.pop_front();
             }
+        }
+    }
+
+    fn track_page_change(&mut self) {
+        if self.page == self.last_page {
+            return;
+        }
+        self.last_page = self.page;
+        if self.page == Page::Config {
+            self.ssl_only_attempted = false;
         }
     }
 

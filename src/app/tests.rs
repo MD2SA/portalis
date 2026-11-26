@@ -1,5 +1,9 @@
 use super::*;
+use crate::client::AUTH_CANCELLED;
+use crate::connection::ChildGuard;
 use crossterm::event::{KeyCode, KeyEvent};
+use std::path::Path;
+use std::process::Command;
 
 #[test]
 fn maps_snapshot_status_to_state() {
@@ -221,4 +225,326 @@ fn cancelling_disconnect_prompt_keeps_the_tunnel_state() {
     app.handle_sudo_key(KeyEvent::from(KeyCode::Esc));
 
     assert_eq!(app.state(), VpnState::Connected);
+}
+
+fn spawn_sleeper() -> (ChildGuard, u32) {
+    let child = Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn test child");
+    let pid = child.id();
+    (ChildGuard::new(child), pid)
+}
+
+fn exited(pid: u32) -> bool {
+    !Path::new(&format!("/proc/{pid}")).exists()
+}
+
+fn app_with_connected_child() -> (App, u32) {
+    let mut app = test_app();
+    let (child, pid) = spawn_sleeper();
+    app.connection.start_gpclient(child);
+    app.connection.connected();
+    (app, pid)
+}
+
+#[test]
+fn stale_sudo_auth_clears_the_prompt_spinner() {
+    let mut app = test_app();
+    app.connection
+        .begin_waiting_sudo(SudoAction::Connect, Some("cookie".to_string()));
+    app.open_sudo_prompt();
+    app.sudo_prompt_mut().unwrap().inflight = true;
+
+    let stale = app.connection.begin_sudo_auth().wrapping_sub(1);
+    app.handle_msg(Msg::SudoAuth(stale, Err("old result".to_string())));
+
+    let prompt = app.sudo_prompt().expect("prompt stays open");
+    assert!(!prompt.inflight);
+    assert!(prompt.error.is_none());
+}
+
+#[test]
+fn sudo_submit_is_ignored_when_the_phase_has_moved_on() {
+    let mut app = test_app();
+    app.modal = Modal::Sudo(SudoPrompt::new());
+    app.sudo_prompt_mut().unwrap().password = b"secret".to_vec();
+
+    app.submit_sudo();
+
+    assert!(app.sudo_prompt().is_none());
+    assert_ne!(app.state(), VpnState::WaitingSudo);
+}
+
+#[test]
+fn sudo_prompt_does_not_overwrite_another_modal() {
+    let mut app = test_app();
+    app.connection
+        .begin_waiting_sudo(SudoAction::Connect, Some("cookie".to_string()));
+    app.modal = Modal::Help;
+    app.open_sudo_prompt();
+
+    assert!(matches!(app.modal, Modal::Help));
+
+    app.modal = Modal::None;
+    app.sync_sudo_prompt();
+    assert!(app.sudo_prompt().is_some());
+}
+
+#[test]
+fn sudo_prompt_closes_when_the_phase_leaves_waiting_sudo() {
+    let mut app = test_app();
+    app.connection
+        .begin_waiting_sudo(SudoAction::Connect, Some("cookie".to_string()));
+    app.open_sudo_prompt();
+    app.connection.disconnected();
+
+    app.sync_sudo_prompt();
+
+    assert!(app.sudo_prompt().is_none());
+}
+
+#[test]
+fn official_connected_blocks_connect_and_backend_changes() {
+    let mut app = test_app();
+    app.backend = Backend::Official;
+    app.installed = true;
+    app.connection.reset(VpnState::Connected);
+    let preference = app.preference;
+    let epoch = app.connection.epoch();
+
+    app.spawn_connect();
+    app.cycle_backend();
+
+    assert_eq!(app.state(), VpnState::Connected);
+    assert_eq!(app.connection.epoch(), epoch);
+    assert_eq!(app.preference, preference);
+}
+
+#[test]
+fn stale_ssl_only_reply_clears_the_inflight_flag() {
+    let mut app = test_app();
+    app.ssl_only_inflight = true;
+    let stale = app.connection.epoch().wrapping_sub(1);
+
+    app.handle_msg(Msg::SslOnlyLoaded(stale, Ok(true)));
+
+    assert!(!app.ssl_only_inflight);
+    assert!(app.ssl_only.is_none());
+}
+
+#[test]
+fn ssl_only_loads_once_per_config_page_visit() {
+    let mut app = test_app();
+    app.backend = Backend::Official;
+    app.installed = true;
+    app.connection.reset(VpnState::Disconnected);
+    app.page = Page::Config;
+    app.track_page_change();
+
+    assert!(app.ssl_only_needs_load());
+
+    // A failed attempt marks the visit as spent, so the run loop does not
+    // retry several times per second.
+    app.ssl_only_attempted = true;
+    assert!(!app.ssl_only_needs_load());
+
+    // Leaving and re-entering the page allows exactly one new attempt.
+    app.page = Page::Profiles;
+    app.track_page_change();
+    assert!(!app.ssl_only_needs_load());
+    app.page = Page::Config;
+    app.track_page_change();
+    assert!(app.ssl_only_needs_load());
+}
+
+#[test]
+fn successful_quit_disconnect_reaps_the_child_and_exits() {
+    let (mut app, pid) = app_with_connected_child();
+    app.start_pending_quit(false);
+    let epoch = app.connection.begin_disconnect();
+
+    app.handle_msg(Msg::GpclientDisconnected(epoch, Ok(())));
+
+    assert!(app.should_quit);
+    assert!(app.pending_quit.is_none());
+    assert!(!app.connection.has_child());
+    assert!(exited(pid));
+}
+
+#[test]
+fn failed_quit_disconnect_keeps_the_child_and_reports_the_failure() {
+    let (mut app, pid) = app_with_connected_child();
+    app.start_pending_quit(false);
+    let epoch = app.connection.begin_disconnect();
+
+    app.handle_msg(Msg::GpclientDisconnected(
+        epoch,
+        Err("disconnect failed".to_string()),
+    ));
+
+    assert!(!app.should_quit);
+    assert!(app.pending_quit.is_none());
+    assert!(app.connection.has_child());
+    assert!(app
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("disconnect failed")));
+    app.connection.terminate_child();
+    assert!(exited(pid));
+}
+
+#[test]
+fn quit_disconnect_opens_a_quit_sudo_prompt_and_can_be_cancelled() {
+    let (mut app, pid) = app_with_connected_child();
+    app.start_pending_quit(false);
+    let epoch = app.connection.begin_disconnect();
+
+    app.handle_msg(Msg::GpclientDisconnected(
+        epoch,
+        Err("sudo: a password is required".to_string()),
+    ));
+
+    assert!(app.pending_quit.is_some());
+    assert_eq!(app.connection.sudo_action(), Some(SudoAction::Quit));
+    assert!(app.sudo_prompt().is_some());
+
+    app.cancel_sudo_prompt();
+
+    assert!(app.pending_quit.is_none());
+    assert!(!app.should_quit);
+    assert!(app.connection.has_child());
+    app.connection.terminate_child();
+    assert!(exited(pid));
+}
+
+#[test]
+fn quit_anyway_terminates_the_tracked_child() {
+    let (mut app, pid) = app_with_connected_child();
+
+    app.quit_anyway();
+
+    assert!(app.should_quit);
+    assert!(!app.connection.has_child());
+    assert!(exited(pid));
+}
+
+#[test]
+fn a_cancelled_connect_result_never_looks_like_a_failure() {
+    let mut app = test_app();
+    app.backend = Backend::Official;
+    let epoch = app.connection.begin_official_connect();
+
+    app.handle_msg(Msg::ConnectDone(epoch, Err(AUTH_CANCELLED.to_string())));
+
+    assert_eq!(app.state(), VpnState::Disconnected);
+    assert!(app.error.is_none());
+}
+
+#[test]
+fn signal_during_official_auth_waits_for_the_process_before_exiting() {
+    let mut app = test_app();
+    app.backend = Backend::Official;
+    app.installed = true;
+    let epoch = app.connection.begin_official_connect();
+
+    app.shutdown_from_signal();
+
+    assert!(!app.should_quit);
+    assert!(app
+        .pending_quit
+        .as_ref()
+        .is_some_and(|pending| pending.signal));
+    assert!(app.connection.auth_cancel_reason().is_some());
+
+    app.handle_msg(Msg::ConnectDone(epoch, Err(AUTH_CANCELLED.to_string())));
+
+    assert!(app.should_quit);
+    assert!(app.pending_quit.is_none());
+    assert_eq!(app.state(), VpnState::Disconnected);
+}
+
+#[test]
+fn signal_during_a_pending_sudo_quit_terminates_the_child_and_exits() {
+    let (mut app, pid) = app_with_connected_child();
+    app.start_pending_quit(false);
+    let epoch = app.connection.begin_disconnect();
+    app.handle_msg(Msg::GpclientDisconnected(
+        epoch,
+        Err("sudo: a password is required".to_string()),
+    ));
+    assert!(app.sudo_prompt().is_some());
+
+    app.shutdown_from_signal();
+
+    assert!(app.should_quit);
+    assert!(app.sudo_prompt().is_none());
+    assert!(!app.connection.has_child());
+    assert!(exited(pid));
+}
+
+#[test]
+fn signal_without_an_active_operation_exits_immediately() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+
+    app.shutdown_from_signal();
+
+    assert!(app.should_quit);
+}
+
+#[test]
+fn free_backend_log_collection_runs_in_a_worker() {
+    let mut app = test_app();
+    app.backend = Backend::Gpclient;
+
+    app.spawn_collect_log();
+
+    assert!(app.log_collect_inflight);
+}
+
+#[test]
+fn diagnostics_are_written_by_a_worker() {
+    let mut app = test_app();
+
+    app.write_diagnostics();
+
+    assert!(app.diagnostics_inflight);
+}
+
+#[test]
+fn diagnostics_results_are_delivered_through_messages() {
+    let mut app = test_app();
+    app.diagnostics_inflight = true;
+
+    app.handle_msg(Msg::DiagnosticsDone(Ok(
+        Path::new("/tmp/diagnostics.txt").to_path_buf()
+    )));
+
+    assert!(!app.diagnostics_inflight);
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.contains("diagnostics.txt")));
+
+    app.diagnostics_inflight = true;
+    app.handle_msg(Msg::DiagnosticsDone(Err(
+        "cannot determine cache directory".to_string(),
+    )));
+
+    assert!(!app.diagnostics_inflight);
+    assert_eq!(
+        app.error.as_deref(),
+        Some("cannot determine cache directory")
+    );
+}
+
+#[test]
+fn quit_anyway_from_a_snapshot_only_browser_phase_is_immediate() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::WaitingBrowser);
+
+    app.quit_anyway();
+
+    assert!(app.should_quit);
+    assert!(app.pending_quit.is_none());
 }

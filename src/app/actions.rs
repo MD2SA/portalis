@@ -1,7 +1,9 @@
 use super::{App, Backend, Modal, Msg, Page, SudoAction, SudoPrompt};
 use crate::client;
+use crate::connection::ChildGuard;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::process::Command;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -11,8 +13,12 @@ impl App {
             self.push_log("official globalprotect CLI not found".to_string());
             return;
         }
-        if self.log_collect_inflight || self.connection.state().is_busy() {
-            self.push_log("already connecting or disconnecting".to_string());
+        if self.log_collect_inflight
+            || self.pending_quit.is_some()
+            || self.connection.is_active()
+            || self.connection.has_child()
+        {
+            self.push_log("already connected or busy".to_string());
             return;
         }
         if !self.installed {
@@ -34,6 +40,10 @@ impl App {
 
         self.error = None;
         let epoch = self.connection.begin_official_connect();
+        let Some(control) = self.connection.auth_control() else {
+            self.error = Some("internal error: missing connect handle".to_string());
+            return;
+        };
         self.push_log(format!(
             "> globalprotect connect --portal {}",
             self.cfg.portal().trim()
@@ -44,7 +54,7 @@ impl App {
         let portal = self.cfg.portal().to_string();
         let username = self.cfg.username().to_string();
         thread::spawn(move || {
-            let result = client::connect(&portal, &username);
+            let result = client::connect(&portal, &username, control);
             let _ = tx.send(Msg::ConnectDone(epoch, result));
         });
     }
@@ -58,6 +68,10 @@ impl App {
             self.push_log("already connecting or disconnecting".to_string());
             return;
         }
+        self.begin_official_disconnect();
+    }
+
+    pub(super) fn begin_official_disconnect(&mut self) {
         self.error = None;
         let epoch = self.connection.begin_disconnect();
         self.push_log("> globalprotect disconnect".to_string());
@@ -70,23 +84,24 @@ impl App {
     }
 
     pub(super) fn cancel_auth(&mut self, timeout: bool) {
-        if let Some(pid) = self.connection.cancel_auth() {
-            let _ = Command::new("kill")
-                .args(["-INT", &pid.to_string()])
-                .status();
+        if self.connection.auth_cancel_reason().is_some() {
+            return;
         }
-        self.error = if timeout {
-            Some("authentication timed out".to_string())
+        let requested = if timeout {
+            self.connection.request_auth_cancel(true)
         } else {
-            None
+            self.connection.cancel_auth()
         };
+        if requested.is_none() && self.connection.auth_cancel_reason().is_none() {
+            return;
+        }
         let message = if timeout {
-            "Authentication timed out"
+            "Authentication timed out; cancelling..."
         } else {
-            "Authentication cancelled"
+            "Cancelling authentication..."
         };
         self.push_log(message.to_string());
-        self.set_notice(message);
+        self.set_notice("Cancelling authentication");
     }
 
     pub(super) fn check_auth_timeout(&mut self) {
@@ -100,12 +115,12 @@ impl App {
     }
 
     pub(super) fn gpclient_connect(&mut self) {
-        if self.log_collect_inflight || self.connection.state().is_busy() {
-            self.push_log("already connecting or disconnecting".to_string());
-            return;
-        }
-        if self.connection.has_child() {
-            self.push_log("gpclient is already running; press 'd' to disconnect".to_string());
+        if self.log_collect_inflight
+            || self.pending_quit.is_some()
+            || self.connection.is_active()
+            || self.connection.has_child()
+        {
+            self.push_log("already connected or busy".to_string());
             return;
         }
         if self.cfg.portal().trim().is_empty() {
@@ -126,15 +141,13 @@ impl App {
         });
     }
 
-    pub(super) fn finish_gpclient_connect(&mut self, cookie: String) {
+    pub(super) fn finish_gpclient_connect(&mut self, auth: client::AuthResult) {
         self.push_log("SSO done; starting gpclient".to_string());
-
-        if client::sudo_connect_ready() {
-            self.start_gpclient(cookie);
-            return;
+        if auth.sudo_ready {
+            self.start_gpclient(auth.cookie);
+        } else {
+            self.begin_sudo_connect(auth.cookie);
         }
-
-        self.begin_sudo_connect(cookie);
     }
 
     pub(super) fn begin_sudo_connect(&mut self, cookie: String) {
@@ -155,7 +168,7 @@ impl App {
 
         match result {
             Ok(child) => {
-                self.connection.start_gpclient(child);
+                self.connection.start_gpclient(ChildGuard::new_group(child));
                 self.gpclient_log = client::gpclient_log_path();
                 self.push_log("gpclient started in the background".to_string());
                 self.set_notice("gpclient started");
@@ -173,7 +186,11 @@ impl App {
     }
 
     pub(super) fn gpclient_disconnect(&mut self) {
-        if self.log_collect_inflight || self.connection.state().is_busy() {
+        if self.log_collect_inflight || self.pending_quit.is_some() {
+            self.push_log("already connecting or disconnecting".to_string());
+            return;
+        }
+        if self.connection.state().is_busy() {
             self.push_log("already connecting or disconnecting".to_string());
             return;
         }
@@ -196,7 +213,35 @@ impl App {
     }
 
     pub(super) fn open_sudo_prompt(&mut self) {
+        if self.sudo_prompt().is_some() {
+            return;
+        }
+        if !matches!(self.modal, Modal::None) {
+            // Do not overwrite an unrelated modal (help, edit, profile, ...).
+            // The run loop opens the prompt once that modal is closed.
+            self.sudo_prompt_pending = true;
+            return;
+        }
         self.modal = Modal::Sudo(SudoPrompt::new());
+        self.sudo_prompt_pending = false;
+    }
+
+    pub(super) fn sync_sudo_prompt(&mut self) {
+        if self.connection.sudo_action().is_none() {
+            if self.take_sudo_prompt().is_some() {
+                self.push_log("sudo prompt closed; the connection moved on".to_string());
+            }
+            self.sudo_prompt_pending = false;
+            return;
+        }
+        if self.sudo_prompt().is_some() {
+            self.sudo_prompt_pending = false;
+            return;
+        }
+        if self.sudo_prompt_pending && matches!(self.modal, Modal::None) {
+            self.modal = Modal::Sudo(SudoPrompt::new());
+            self.sudo_prompt_pending = false;
+        }
     }
 
     pub(super) fn sudo_prompt(&self) -> Option<&SudoPrompt> {
@@ -214,13 +259,17 @@ impl App {
     }
 
     pub(super) fn take_sudo_prompt(&mut self) -> Option<SudoPrompt> {
-        match std::mem::replace(&mut self.modal, Modal::None) {
+        let prompt = match std::mem::replace(&mut self.modal, Modal::None) {
             Modal::Sudo(prompt) => Some(prompt),
             modal => {
                 self.modal = modal;
                 None
             }
+        };
+        if prompt.is_some() {
+            self.sudo_prompt_pending = false;
         }
+        prompt
     }
 
     pub(super) fn handle_sudo_key(&mut self, key: KeyEvent) -> bool {
@@ -256,6 +305,11 @@ impl App {
         if prompt.inflight {
             return;
         }
+        if self.connection.sudo_action().is_none() {
+            // The phase moved on while the prompt was open.
+            self.take_sudo_prompt();
+            return;
+        }
         if prompt.password.is_empty() {
             if let Some(prompt) = self.sudo_prompt_mut() {
                 prompt.error = Some("password cannot be empty".to_string());
@@ -282,6 +336,7 @@ impl App {
         if self.take_sudo_prompt().is_none() {
             return;
         }
+        self.pending_quit = None;
         self.connection.cancel_sudo();
         self.push_log("sudo authentication cancelled".to_string());
         self.set_notice("Sudo cancelled");
@@ -308,14 +363,8 @@ impl App {
             }
             SudoAction::Disconnect => self.begin_gpclient_disconnect(),
             SudoAction::Quit => {
-                if self.connection.has_child() || self.connection.is_active() {
-                    let result = client::gpclient_disconnect();
-                    if let Err(error) = result {
-                        self.push_log(format!("disconnect before quit failed: {error}"));
-                    }
-                }
-                self.connection.disconnected();
-                self.should_quit = true;
+                self.start_pending_quit(false);
+                self.begin_gpclient_disconnect();
             }
         }
     }
@@ -336,17 +385,28 @@ impl App {
 
     pub(super) fn spawn_collect_log(&mut self) {
         if self.backend == Backend::Gpclient {
-            match client::gpclient_log_tail(40) {
-                Ok(lines) if lines.is_empty() => {
-                    self.push_log("gpclient log is empty".to_string());
-                }
-                Ok(lines) => {
-                    for line in lines {
-                        self.push_log(format!("gpclient: {line}"));
-                    }
-                }
-                Err(error) => self.push_log(format!("could not read gpclient log: {error}")),
+            if self.log_collect_inflight {
+                self.push_log("log collection is already running".to_string());
+                return;
             }
+            self.log_collect_inflight = true;
+            self.push_log("> reading gpclient log".to_string());
+            let epoch = self.connection.epoch();
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let result = client::gpclient_log_tail(40).map(|lines| {
+                    if lines.is_empty() {
+                        "gpclient log is empty".to_string()
+                    } else {
+                        lines
+                            .into_iter()
+                            .map(|line| format!("gpclient: {line}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                });
+                let _ = tx.send(Msg::LogCollected(epoch, result));
+            });
             return;
         }
         if self.backend != Backend::Official {
@@ -367,14 +427,40 @@ impl App {
         });
     }
 
-    pub(super) fn maybe_load_ssl_only(&mut self) {
-        if self.page != Page::Config
-            || self.backend != Backend::Official
-            || self.ssl_only.is_some()
-            || self.ssl_only_inflight
-        {
+    pub(super) fn write_diagnostics(&mut self) {
+        self.spawn_diagnostics();
+    }
+
+    pub(super) fn spawn_diagnostics(&mut self) {
+        if self.diagnostics_inflight {
+            self.push_log("diagnostics are already being written".to_string());
             return;
         }
+        self.diagnostics_inflight = true;
+        let input = DiagnosticsInput {
+            state: self.state().label(),
+            backend: self.backend.label(),
+            preference: self.preference.as_str(),
+            portal: self.cfg.portal().to_string(),
+            username: self.cfg.username().to_string(),
+            installed: self.installed,
+            details: self.details.clone(),
+            error: self.error.clone(),
+            gpclient_log: self.gpclient_log.clone(),
+        };
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = write_diagnostics(input);
+            let _ = tx.send(Msg::DiagnosticsDone(result));
+        });
+    }
+
+    pub(super) fn maybe_load_ssl_only(&mut self) {
+        self.track_page_change();
+        if !self.ssl_only_needs_load() {
+            return;
+        }
+        self.ssl_only_attempted = true;
         self.ssl_only_inflight = true;
         let epoch = self.connection.epoch();
         let tx = self.tx.clone();
@@ -382,6 +468,14 @@ impl App {
             let result = client::ssl_only_status();
             let _ = tx.send(Msg::SslOnlyLoaded(epoch, result));
         });
+    }
+
+    pub(super) fn ssl_only_needs_load(&self) -> bool {
+        self.page == Page::Config
+            && self.backend == Backend::Official
+            && self.ssl_only.is_none()
+            && !self.ssl_only_inflight
+            && !self.ssl_only_attempted
     }
 
     pub(super) fn toggle_ssl_only(&mut self) {
@@ -404,4 +498,74 @@ impl App {
             let _ = tx.send(Msg::SslOnlySet(epoch, result));
         });
     }
+}
+
+struct DiagnosticsInput {
+    state: &'static str,
+    backend: &'static str,
+    preference: &'static str,
+    portal: String,
+    username: String,
+    installed: bool,
+    details: client::Details,
+    error: Option<String>,
+    gpclient_log: Option<PathBuf>,
+}
+
+fn write_diagnostics(input: DiagnosticsInput) -> Result<PathBuf, String> {
+    let mut text = format!(
+        "gp-tui {}\nstate: {}\nbackend: {}\npreference: {}\nportal: {}\nuser: {}\noverall: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        input.state,
+        input.backend,
+        input.preference,
+        input.portal,
+        input.username,
+        if input.installed {
+            "installed"
+        } else {
+            "missing"
+        },
+    );
+    text.push_str(&format!(
+        "ip: {}\ngateway: {}\ngateway_ip: {}\nprotocol: {}\nuptime: {}\n",
+        input.details.ip,
+        input.details.gateway,
+        input.details.gateway_ip,
+        input.details.protocol,
+        input.details.uptime,
+    ));
+    text.push_str(&format!(
+        "gpa: {}\ngpd: {}\n",
+        super::systemctl_state(&["--user", "is-active", "gpa.service"]),
+        super::systemctl_state(&["is-active", "gpd.service"]),
+    ));
+    if let Some(error) = &input.error {
+        text.push_str(&format!("error: {error}\n"));
+    }
+    if let Some(path) = &input.gpclient_log {
+        text.push_str(&format!("gpclient_log: {}\n", path.display()));
+        if let Ok(lines) = client::gpclient_log_tail(60) {
+            text.push_str("--- gpclient.log ---\n");
+            for line in lines {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+    }
+
+    let Some(cache) = dirs::cache_dir() else {
+        return Err("cannot determine cache directory".to_string());
+    };
+    let dir = cache.join("gp-tui");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("creating {}: {error}", dir.display()))?;
+    let path = dir.join("diagnostics.txt");
+    std::fs::write(&path, text).map_err(|error| format!("writing {}: {error}", path.display()))?;
+    if let Ok(metadata) = std::fs::metadata(&path) {
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(0o600);
+        let _ = std::fs::set_permissions(&path, permissions);
+    }
+    Ok(path)
 }

@@ -1,12 +1,15 @@
-use super::{systemctl_state, App, Backend, Field, Modal, Page, SudoAction, VpnState};
+use super::{App, Backend, Field, Modal, Page, PendingQuit, VpnState};
 use crate::client;
 use crate::keymap::{self, Action as KeyAction};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
+
+const SIGNAL_QUIT_TIMEOUT: Duration = Duration::from_secs(10);
+const USER_QUIT_TIMEOUT: Duration = Duration::from_secs(90);
 
 impl App {
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
+        self.sync_sudo_prompt();
         if self.sudo_prompt().is_some() {
             return self.handle_sudo_key(key);
         }
@@ -229,31 +232,60 @@ impl App {
     }
 
     /// Best-effort cleanup when the terminal is closed or the process is
-    /// signalled. There is no terminal left to prompt on, so only a cached
-    /// sudo timestamp can disconnect a gpclient tunnel started by this TUI.
+    /// signalled. There is no terminal left to prompt on, so this starts the
+    /// same worker-based cleanup as a normal quit and lets the run loop finish
+    /// it without blocking.
     pub(super) fn shutdown_from_signal(&mut self) {
-        let connection_was_active = self.connection.is_active();
-        let auth_running = self
-            .connection
-            .auth_control()
-            .is_some_and(|control| control.pid() > 0);
-        if auth_running || self.state() == VpnState::WaitingBrowser {
+        if let Some(pending) = &mut self.pending_quit {
+            pending.signal = true;
+            if self.state() == VpnState::WaitingSudo {
+                // A signal cannot wait for a password prompt; stop the helper
+                // process and leave.
+                self.take_sudo_prompt();
+                self.connection.terminate_child();
+                self.finish_pending_quit();
+            }
+            return;
+        }
+        if self.should_quit {
+            return;
+        }
+        if self.connection.auth_control().is_some() {
+            self.start_pending_quit(true);
             self.cancel_auth(false);
+            if self.connection.auth_cancel_reason().is_none() {
+                self.finish_pending_quit();
+            }
+            return;
+        }
+        if self.state() == VpnState::WaitingSudo {
+            // No terminal is available for a password prompt. Stop the tracked
+            // helper process rather than leaving an untracked tunnel behind.
+            if self.connection.has_child() {
+                self.push_log("signal: terminating tracked gpclient".to_string());
+                self.connection.terminate_child();
+            }
+            self.should_quit = true;
+            return;
         }
 
         match self.backend {
-            Backend::Gpclient if self.connection.has_child() => {
-                let _ = client::gpclient_disconnect();
-                self.connection.disconnected();
+            Backend::Gpclient if self.connection.has_child() || self.connection.is_active() => {
+                self.start_pending_quit(true);
+                self.begin_gpclient_disconnect();
             }
-            Backend::Official if connection_was_active => {
-                let _ = client::disconnect();
+            Backend::Official if self.connection.is_active() => {
+                self.start_pending_quit(true);
+                self.begin_official_disconnect();
             }
-            _ => {}
+            _ => self.should_quit = true,
         }
     }
 
     pub(super) fn request_quit(&mut self) -> bool {
+        if self.pending_quit.is_some() {
+            return false;
+        }
         if self.connection.is_active() || self.connection.has_child() || self.log_collect_inflight {
             self.modal = Modal::Quit;
             return false;
@@ -270,7 +302,8 @@ impl App {
             }
             KeyCode::Char('q') => {
                 self.modal = Modal::None;
-                true
+                self.quit_anyway();
+                self.should_quit
             }
             KeyCode::Esc => {
                 self.modal = Modal::None;
@@ -280,108 +313,106 @@ impl App {
         }
     }
 
+    pub(super) fn quit_anyway(&mut self) {
+        if self.state() == VpnState::WaitingBrowser {
+            self.start_pending_quit(false);
+            self.cancel_auth(false);
+            if self.connection.auth_cancel_reason().is_none() {
+                self.finish_pending_quit();
+            }
+            return;
+        }
+        if self.connection.has_child() {
+            self.push_log("quit: terminating tracked gpclient".to_string());
+            self.connection.terminate_child();
+        }
+        self.pending_quit = None;
+        self.should_quit = true;
+    }
+
     pub(super) fn quit_and_disconnect(&mut self) {
+        if self.pending_quit.is_some() {
+            return;
+        }
+        if self.state() == VpnState::WaitingBrowser {
+            self.start_pending_quit(false);
+            self.cancel_auth(false);
+            if self.connection.auth_cancel_reason().is_none() {
+                self.finish_pending_quit();
+            }
+            return;
+        }
         match self.backend {
             Backend::Gpclient => {
                 if self.connection.has_child() || self.connection.is_active() {
-                    match client::gpclient_disconnect() {
-                        Ok(()) => {
-                            self.connection.disconnected();
-                            self.should_quit = true;
-                        }
-                        Err(error) if client::sudo_needs_password(&error) => {
-                            self.error = None;
-                            self.connection.begin_waiting_sudo(SudoAction::Quit, None);
-                            self.push_log(
-                                "sudo needs a password; enter it in the prompt".to_string(),
-                            );
-                            self.open_sudo_prompt();
-                        }
-                        Err(error) => {
-                            self.push_log(format!("disconnect before quit failed: {error}"));
-                            self.connection.failed();
-                            self.should_quit = true;
-                        }
-                    }
+                    self.start_pending_quit(false);
+                    self.begin_gpclient_disconnect();
                 } else {
                     self.should_quit = true;
                 }
             }
             Backend::Official => {
                 if self.connection.is_active() {
-                    if let Err(error) = client::disconnect() {
-                        self.push_log(format!("disconnect before quit failed: {error}"));
-                    }
+                    self.start_pending_quit(false);
+                    self.begin_official_disconnect();
+                } else {
+                    self.should_quit = true;
                 }
-                self.should_quit = true;
             }
             Backend::None => self.should_quit = true,
         }
     }
 
-    pub(super) fn set_notice(&mut self, message: impl Into<String>) {
-        self.notice = Some((message.into(), Instant::now() + Duration::from_secs(3)));
+    pub(super) fn start_pending_quit(&mut self, signal: bool) {
+        if self.pending_quit.is_none() {
+            self.pending_quit = Some(PendingQuit {
+                signal,
+                started: Instant::now(),
+            });
+        }
     }
 
-    pub(super) fn write_diagnostics(&mut self) {
-        let mut text = format!(
-            "gp-tui {}\nstate: {}\nbackend: {}\npreference: {}\nportal: {}\nuser: {}\noverall: {}\n",
-            env!("CARGO_PKG_VERSION"),
-            self.state().label(),
-            self.backend.label(),
-            self.preference.as_str(),
-            self.cfg.portal(),
-            self.cfg.username(),
-            if self.installed { "installed" } else { "missing" },
-        );
-        text.push_str(&format!(
-            "ip: {}\ngateway: {}\ngateway_ip: {}\nprotocol: {}\nuptime: {}\n",
-            self.details.ip,
-            self.details.gateway,
-            self.details.gateway_ip,
-            self.details.protocol,
-            self.details.uptime,
-        ));
-        text.push_str(&format!(
-            "gpa: {}\ngpd: {}\n",
-            systemctl_state(&["--user", "is-active", "gpa.service"]),
-            systemctl_state(&["is-active", "gpd.service"]),
-        ));
-        if let Some(error) = &self.error {
-            text.push_str(&format!("error: {error}\n"));
-        }
-        if let Some(path) = &self.gpclient_log {
-            text.push_str(&format!("gpclient_log: {}\n", path.display()));
-            if let Ok(lines) = client::gpclient_log_tail(60) {
-                text.push_str("--- gpclient.log ---\n");
-                for line in lines {
-                    text.push_str(&line);
-                    text.push('\n');
-                }
-            }
-        }
+    pub(super) fn finish_pending_quit(&mut self) {
+        self.pending_quit = None;
+        self.should_quit = true;
+    }
 
-        let Some(cache) = dirs::cache_dir() else {
-            self.error = Some("cannot determine cache directory".to_string());
+    pub(super) fn fail_pending_quit(&mut self) {
+        let Some(pending) = self.pending_quit.take() else {
             return;
         };
-        let dir = cache.join("gp-tui");
-        if let Err(error) = std::fs::create_dir_all(&dir) {
-            self.error = Some(format!("creating {}: {error}", dir.display()));
+        if pending.signal {
+            self.push_log("cleanup before exit failed; terminating tracked processes".to_string());
+            self.connection.terminate_child();
+            self.should_quit = true;
+        } else {
+            self.set_notice("Disconnect failed; not quitting");
+        }
+    }
+
+    pub(super) fn check_pending_quit_timeout(&mut self) {
+        let Some(pending) = &self.pending_quit else {
+            return;
+        };
+        if self.state() == VpnState::WaitingSudo && !pending.signal {
+            // The user is still entering a password; that wait is intentional.
             return;
         }
-        let path = dir.join("diagnostics.txt");
-        if let Err(error) = std::fs::write(&path, text) {
-            self.error = Some(format!("writing {}: {error}", path.display()));
+        let timeout = if pending.signal {
+            SIGNAL_QUIT_TIMEOUT
+        } else {
+            USER_QUIT_TIMEOUT
+        };
+        if pending.started.elapsed() < timeout {
             return;
         }
-        if let Ok(metadata) = std::fs::metadata(&path) {
-            let mut permissions = metadata.permissions();
-            permissions.set_mode(0o600);
-            let _ = std::fs::set_permissions(&path, permissions);
-        }
-        self.push_log(format!("diagnostics written to {}", path.display()));
-        self.set_notice(format!("Diagnostics: {}", path.display()));
+        self.error = Some("cleanup timed out".to_string());
+        self.push_log("quit cleanup timed out".to_string());
+        self.fail_pending_quit();
+    }
+
+    pub(super) fn set_notice(&mut self, message: impl Into<String>) {
+        self.notice = Some((message.into(), Instant::now() + Duration::from_secs(3)));
     }
 
     pub fn notice(&self) -> Option<&str> {
@@ -401,7 +432,8 @@ impl App {
 
     pub(super) fn cycle_backend(&mut self) {
         if self.log_collect_inflight
-            || self.connection.state().is_busy()
+            || self.pending_quit.is_some()
+            || self.connection.is_active()
             || self.connection.has_child()
         {
             self.push_log(
@@ -420,6 +452,7 @@ impl App {
         self.installed = self.backend != Backend::None;
         self.ssl_only = None;
         self.ssl_only_inflight = false;
+        self.ssl_only_attempted = false;
         self.connection.reset(if self.installed {
             VpnState::Unknown
         } else {

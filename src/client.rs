@@ -1,10 +1,18 @@
 //! Backend detection, command execution and status parsing.
 
-use std::io::Write;
+use crate::connection::{AuthControl, ChildGuard};
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Error used by workers to tell the UI that a cancellation stopped the
+/// authentication process, rather than the operation failing on its own.
+pub const AUTH_CANCELLED: &str = "authentication cancelled";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -197,7 +205,8 @@ fn gpclient_status(running: bool, has_ip: bool) -> &'static str {
 }
 
 fn gpclient_running() -> bool {
-    Command::new("pgrep")
+    const TIMEOUT_SECS: u64 = 5;
+    limited("pgrep", TIMEOUT_SECS)
         .args(["-x", "gpclient"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -211,7 +220,11 @@ fn lock_pid(text: &str) -> Option<u32> {
 }
 
 fn tun_ip() -> Option<String> {
-    let output = Command::new("ip").args(["-brief", "addr"]).output().ok()?;
+    const TIMEOUT_SECS: u64 = 5;
+    let output = limited("ip", TIMEOUT_SECS)
+        .args(["-brief", "addr"])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     for line in text.lines() {
         let mut parts = line.split_whitespace();
@@ -237,34 +250,138 @@ fn tun_ip() -> Option<String> {
 }
 
 pub fn gpa_active() -> bool {
-    Command::new("systemctl")
+    const TIMEOUT_SECS: u64 = 5;
+    limited("systemctl", TIMEOUT_SECS)
         .args(["--user", "is-active", "gpa.service"])
         .output()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim() == "active")
         .unwrap_or(false)
 }
 
-pub fn connect(portal: &str, username: &str) -> Result<Vec<String>, String> {
+pub fn connect(
+    portal: &str,
+    username: &str,
+    control: Arc<AuthControl>,
+) -> Result<Vec<String>, String> {
     const TIMEOUT_SECS: u64 = 300;
-    let mut command = limited("globalprotect", TIMEOUT_SECS);
+    let mut command = Command::new("globalprotect");
     command.args(["connect", "--portal", portal.trim()]);
     if !username.trim().is_empty() {
         command.args(["--username", username.trim()]);
     }
-    command.stdin(Stdio::null());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command.process_group(0);
 
-    let output = command
-        .output()
+    let child = command
+        .spawn()
         .map_err(|error| format!("failed to run globalprotect: {error}"))?;
-    if let Some(error) = timed_out(&output, "globalprotect connect", TIMEOUT_SECS) {
-        return Err(error);
-    }
-    let text = combine_output(&output);
+    let _ = control.register_child(child.id());
+    let outcome = run_controlled(child, &control, Duration::from_secs(TIMEOUT_SECS), true);
+    control.complete();
+
+    let output = match outcome {
+        Ok(output) => output,
+        Err(ControlledError::Cancelled) => return Err(AUTH_CANCELLED.to_string()),
+        Err(ControlledError::TimedOut) => {
+            return Err(format!(
+                "globalprotect connect timed out after {TIMEOUT_SECS}s"
+            ))
+        }
+        Err(ControlledError::Wait(error)) => {
+            return Err(format!("waiting for globalprotect: {error}"))
+        }
+    };
+    let text = combine_bytes(&output.stdout, &output.stderr);
 
     if output.status.success() {
         Ok(lines(&text))
     } else {
         Err(error_message(&text, "connect"))
+    }
+}
+
+struct CapturedOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+enum ControlledError {
+    Cancelled,
+    TimedOut,
+    Wait(std::io::Error),
+}
+
+fn drain(mut reader: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = reader.read_to_end(&mut buffer);
+        buffer
+    })
+}
+
+/// Waits for a child while observing an [`AuthControl`]. Cancellation and the
+/// deadline both kill and reap the child before this function returns, so the
+/// caller can safely report that the process is gone.
+fn run_controlled(
+    mut child: Child,
+    control: &AuthControl,
+    limit: Duration,
+    grouped: bool,
+) -> Result<CapturedOutput, ControlledError> {
+    let stdout = child.stdout.take().map(drain);
+    let stderr = child.stderr.take().map(drain);
+    let mut guard = if grouped {
+        ChildGuard::new_group(child)
+    } else {
+        ChildGuard::new(child)
+    };
+    let deadline = Instant::now() + limit;
+    let mut cancelled = false;
+    let mut timed_out = false;
+    let mut status = None;
+
+    loop {
+        if !cancelled && control.is_cancelled() {
+            cancelled = true;
+            status = guard.terminate();
+        }
+        if !timed_out && status.is_none() && Instant::now() >= deadline {
+            timed_out = true;
+            status = guard.terminate();
+        }
+        if status.is_none() {
+            match guard.try_wait() {
+                Ok(Some(found)) => status = Some(found),
+                Ok(None) => {}
+                Err(error) => return Err(ControlledError::Wait(error)),
+            }
+        }
+        if status.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let stdout = stdout.map(|handle| handle.join().unwrap_or_default());
+    let stderr = stderr.map(|handle| handle.join().unwrap_or_default());
+    let stdout = stdout.unwrap_or_default();
+    let stderr = stderr.unwrap_or_default();
+
+    let status = status.expect("wait loop only exits with a status");
+    if cancelled && !status.success() {
+        Err(ControlledError::Cancelled)
+    } else if timed_out && !status.success() {
+        Err(ControlledError::TimedOut)
+    } else {
+        Ok(CapturedOutput {
+            status,
+            stdout,
+            stderr,
+        })
     }
 }
 
@@ -288,7 +405,8 @@ pub fn disconnect() -> Result<Vec<String>, String> {
 }
 
 pub fn start_gpa() -> Result<(), String> {
-    let output = Command::new("systemctl")
+    const TIMEOUT_SECS: u64 = 30;
+    let output = limited("systemctl", TIMEOUT_SECS)
         .args(["--user", "start", "gpa.service"])
         .output()
         .map_err(|error| format!("failed to run systemctl: {error}"))?;
@@ -351,33 +469,38 @@ pub fn toggle_ssl_only(current: bool) -> Result<bool, String> {
 pub struct AuthResult {
     pub cookie: String,
     pub logs: Vec<String>,
+    /// Whether `sudo -n gpclient connect` can run without a password prompt.
+    /// Probed in the worker so message handling never waits on sudo.
+    pub sudo_ready: bool,
 }
 
 /// Runs `gpauth` as the user. It opens the system browser and returns the
 /// authentication cookie. The child process can be cancelled without a broad
 /// process-name match.
-pub fn gpclient_auth(
-    portal: &str,
-    control: Arc<crate::connection::AuthControl>,
-) -> Result<AuthResult, String> {
+pub fn gpclient_auth(portal: &str, control: Arc<AuthControl>) -> Result<AuthResult, String> {
+    const TIMEOUT_SECS: u64 = 300;
     let mut command = Command::new("gpauth");
     command
         .args([portal.trim(), "--browser"])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|error| format!("failed to run gpauth: {error}"))?;
-    if control.register_child(child.id()) {
-        let _ = child.kill();
-        let _ = child.wait();
-        control.complete();
-        return Err("authentication cancelled".to_string());
-    }
-    let output = child.wait_with_output();
+    let _ = control.register_child(child.id());
+    let outcome = run_controlled(child, &control, Duration::from_secs(TIMEOUT_SECS), false);
     control.complete();
-    let output = output.map_err(|error| format!("waiting for gpauth: {error}"))?;
+
+    let output = match outcome {
+        Ok(output) => output,
+        Err(ControlledError::Cancelled) => return Err(AUTH_CANCELLED.to_string()),
+        Err(ControlledError::TimedOut) => {
+            return Err(format!("gpauth timed out after {TIMEOUT_SECS}s"))
+        }
+        Err(ControlledError::Wait(error)) => return Err(format!("waiting for gpauth: {error}")),
+    };
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = clean_output(&String::from_utf8_lossy(&output.stderr));
@@ -397,7 +520,18 @@ pub fn gpclient_auth(
         return Err("gpauth returned an empty cookie".to_string());
     }
 
-    Ok(AuthResult { cookie, logs })
+    if control.is_cancelled() {
+        return Err(AUTH_CANCELLED.to_string());
+    }
+    let sudo_ready = sudo_connect_ready();
+    if control.is_cancelled() {
+        return Err(AUTH_CANCELLED.to_string());
+    }
+    Ok(AuthResult {
+        cookie,
+        logs,
+        sudo_ready,
+    })
 }
 
 /// True when `sudo -n gpclient connect` can run without a prompt, either
@@ -407,7 +541,8 @@ pub fn gpclient_auth(
 /// Probing with `--help` avoids touching the tunnel and works with narrow
 /// sudoers rules such as `NOPASSWD: /usr/bin/gpclient connect *`.
 pub fn sudo_connect_ready() -> bool {
-    Command::new("sudo")
+    const TIMEOUT_SECS: u64 = 10;
+    limited("sudo", TIMEOUT_SECS)
         .args(["-n", "gpclient", "connect", "--help"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -494,6 +629,7 @@ pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Chil
         .stdin(Stdio::piped())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
+    command.process_group(0);
 
     let mut child = command
         .spawn()
@@ -501,8 +637,8 @@ pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Chil
 
     if let Some(mut stdin) = child.stdin.take() {
         if let Err(error) = stdin.write_all(cookie.as_bytes()) {
-            let _ = child.kill();
-            let _ = child.wait();
+            let mut guard = ChildGuard::new_group(child);
+            let _ = guard.terminate();
             return Err(format!("failed to pass the cookie to gpclient: {error}"));
         }
     }
@@ -609,8 +745,12 @@ fn timed_out(output: &std::process::Output, action: &str, timeout_secs: u64) -> 
 }
 
 fn combine_output(output: &std::process::Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    combine_bytes(&output.stdout, &output.stderr)
+}
+
+fn combine_bytes(stdout: &[u8], stderr: &[u8]) -> String {
+    let mut text = String::from_utf8_lossy(stdout).to_string();
+    text.push_str(&String::from_utf8_lossy(stderr));
     clean_output(&text)
 }
 
@@ -813,6 +953,53 @@ mod tests {
             timed_out(&output, "sleep", 1).as_deref(),
             Some("sleep timed out after 1s")
         );
+    }
+
+    #[test]
+    fn controlled_wait_cancels_and_reaps_the_child() {
+        let control = Arc::new(AuthControl::new());
+        let child = Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        assert!(!control.register_child(pid));
+
+        let canceller = {
+            let control = Arc::clone(&control);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                control.cancel();
+            })
+        };
+        let result = run_controlled(child, &control, Duration::from_secs(30), false);
+        canceller.join().expect("cancel thread");
+        control.complete();
+
+        assert!(matches!(result, Err(ControlledError::Cancelled)));
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        assert_eq!(control.pid(), 0);
+    }
+
+    #[test]
+    fn controlled_wait_honours_its_deadline_and_reaps_the_child() {
+        let control = Arc::new(AuthControl::new());
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        assert!(!control.register_child(pid));
+
+        let result = run_controlled(child, &control, Duration::from_millis(100), false);
+        control.complete();
+
+        assert!(matches!(result, Err(ControlledError::TimedOut)));
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
     }
 
     #[test]

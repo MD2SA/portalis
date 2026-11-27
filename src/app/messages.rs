@@ -59,6 +59,7 @@ impl App {
                 if let Some(reason) = self.connection.auth_cancel_reason() {
                     self.connection.auth_cancelled();
                     let succeeded = result.is_ok();
+                    self.clear_pending_connect_target();
                     self.report_auth_cancelled(reason, succeeded);
                     return;
                 }
@@ -72,10 +73,12 @@ impl App {
                     }
                     Err(error) if error == client::AUTH_CANCELLED => {
                         let reason = self.complete_cancellation();
+                        self.clear_pending_connect_target();
                         self.report_auth_cancelled(reason, false);
                     }
                     Err(error) => {
                         self.connection.failed();
+                        self.clear_pending_connect_target();
                         self.push_log(format!("gpauth failed: {error}"));
                         self.error = Some(error);
                     }

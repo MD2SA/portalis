@@ -1,7 +1,7 @@
 //! Application state, event handling and backend actions.
 
 use crate::client::{self, Backend, BackendPreference, Details, Snapshot};
-use crate::config::Config;
+use crate::config::{normalize_server, ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::Connection;
 pub use crate::connection::SudoAction;
 pub use crate::model::{Field, Page, VpnState};
@@ -42,12 +42,15 @@ pub enum Msg {
 }
 
 pub(super) fn normalize_portal(value: &str) -> String {
-    value
-        .trim()
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_end_matches('/')
-        .to_string()
+    normalize_server(value)
+}
+
+/// Command-line overrides. They are deliberately kept out of `Config` so a
+/// one-shot `--gateway` cannot be persisted by a later config save.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub mode: Option<ConnectMode>,
+    pub gateway: Option<String>,
 }
 
 pub(super) fn systemctl_state(args: &[&str]) -> String {
@@ -130,6 +133,8 @@ pub(super) struct PendingQuit {
 
 pub struct App {
     pub cfg: Config,
+    options: LaunchOptions,
+    pending_connect_target: Option<ConnectTarget>,
     pub preference: BackendPreference,
     pub backend: Backend,
     pub connection: Connection,
@@ -166,13 +171,19 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(mut cfg: Config) -> Self {
+    pub fn new(cfg: Config) -> Self {
+        Self::new_with_options(cfg, LaunchOptions::default())
+    }
+
+    pub fn new_with_options(mut cfg: Config, options: LaunchOptions) -> Self {
         let (tx, rx) = mpsc::channel();
         let preference = BackendPreference::parse(cfg.backend());
         cfg.set_backend(preference.as_str().to_string());
         let backend = client::detect_backend(preference);
         let mut app = Self {
             cfg,
+            options,
+            pending_connect_target: None,
             preference,
             backend,
             connection: Connection::new(if backend == Backend::None {
@@ -221,7 +232,16 @@ impl App {
             app.preference.as_str()
         ));
         app.push_log("1 status · 2 profiles · 3 logs · c connect · d disconnect · q quit");
-        if app.cfg.portal().trim().is_empty() {
+        if app.options.mode.is_some() || app.options.gateway.is_some() {
+            app.push_log(format!(
+                "CLI override: mode={} gateway={}",
+                app.effective_mode().as_str(),
+                app.effective_gateway()
+            ));
+        }
+        let gateway_ready =
+            app.effective_mode() == ConnectMode::Gateway && !app.effective_gateway().is_empty();
+        if app.cfg.portal().trim().is_empty() && !gateway_ready {
             app.push_log("no portal configured; enter one and press Enter");
             app.begin_edit(Field::Portal);
         }
@@ -230,6 +250,52 @@ impl App {
 
     pub fn state(&self) -> VpnState {
         self.connection.state()
+    }
+
+    pub(super) fn effective_mode(&self) -> ConnectMode {
+        self.cfg.effective_mode(self.options.mode)
+    }
+
+    pub(super) fn effective_gateway(&self) -> String {
+        self.cfg.effective_gateway(self.options.gateway.as_deref())
+    }
+
+    pub(super) fn connect_target(&self) -> Result<ConnectTarget, String> {
+        self.cfg
+            .connect_target(self.effective_mode(), self.options.gateway.as_deref())
+    }
+
+    pub fn mode_display(&self) -> String {
+        let label = self.effective_mode().label();
+        if self.options.mode.is_some() {
+            format!("{label} (CLI override)")
+        } else {
+            label.to_string()
+        }
+    }
+
+    pub fn gateway_display(&self) -> String {
+        let gateway = self.effective_gateway();
+        let display = if gateway.is_empty() {
+            "(not set)".to_string()
+        } else if gateway == normalize_server(self.cfg.gateway()) {
+            gateway
+        } else {
+            format!("{gateway} (same as portal)")
+        };
+        if self.options.gateway.is_some() {
+            format!("{display} (CLI override)")
+        } else {
+            display
+        }
+    }
+
+    pub fn client_os(&self) -> ClientOs {
+        self.cfg.client_os()
+    }
+
+    pub(super) fn clear_pending_connect_target(&mut self) {
+        self.pending_connect_target = None;
     }
 
     pub fn report_startup_warning(&mut self, warning: String) {

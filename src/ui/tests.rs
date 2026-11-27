@@ -245,6 +245,22 @@ fn renders_config_page_with_ssl_only() {
 }
 
 #[test]
+fn renders_gateway_direct_settings() {
+    let mut app = test_app();
+    app.cfg.set_gateway("gateway.example.com".to_string());
+    app.cfg.set_mode(crate::config::ConnectMode::Gateway);
+    app.cfg.set_client_os(crate::config::ClientOs::Windows);
+    app.page = Page::Config;
+    let text = render(&app, 100, 32);
+    assert!(text.contains("Mode"));
+    assert!(text.contains("gateway only"));
+    assert!(text.contains("Gateway"));
+    assert!(text.contains("gateway.example.com"));
+    assert!(text.contains("Client OS"));
+    assert!(text.contains("Windows"));
+}
+
+#[test]
 fn renders_logs_and_search_title() {
     let mut app = test_app();
     app.page = Page::Logs;
@@ -601,6 +617,9 @@ fn unicode_width_is_used_for_truncation_padding_and_profile_rows() {
     let profile = Profile {
         name: "很长的配置名称with-emoji😀".to_string(),
         portal: "vpn.example.com".to_string(),
+        gateway: String::new(),
+        mode: crate::config::ConnectMode::Portal,
+        client_os: crate::config::ClientOs::Linux,
         username: String::new(),
         backend: "auto".to_string(),
     };

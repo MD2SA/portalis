@@ -76,20 +76,34 @@ sudo pacman -S globalprotect-openconnect
 gp-tui
 ```
 
-When connecting:
+When connecting, the profile's `mode` selects the flow:
 
-1. `gpauth <portal> --browser` runs as your user and opens the browser.
+- **`portal`** (default): `gpauth <portal> --browser` authenticates at the
+  portal, then `gpclient ... --auto-gateway` discovers and authenticates at the
+  gateway. On servers that reject the portal cookie at the gateway, this means
+  two SAML logins. `--browser=auto` makes the second login reuse the browser's
+  SSO session instead of gpclient's empty embedded WebKit window.
+- **`gateway`**: `gpauth <gateway> --browser --gateway` authenticates directly
+  at the gateway, then `gpclient connect <gateway> --as-gateway ... --browser`
+  opens the tunnel. The portal is skipped, so there is only one SAML login.
+
+In both modes:
+
+1. `gpauth` runs as your user and opens the browser.
 2. Complete SSO/MFA. Press `Esc` in the TUI to cancel; authentication also
    times out after 180 seconds.
 3. If sudo is not cached, the TUI shows a masked password prompt without
    leaving the alternate screen. `Esc` cancels the connection.
-4. `sudo -n gpclient connect ... --cookie-on-stdin --browser=auto` runs in the
-   background. The browser selection matches step 1: if the gateway rejects the
-   portal auth cookie, the gateway SAML login reuses the browser's SSO session
-   instead of opening gpclient's embedded WebKit window (which has an empty
-   cookie jar and asks for Okta credentials again).
+4. `sudo -n gpclient connect ... --cookie-on-stdin` runs in the background.
 5. The TUI checks `/var/run/gpclient.lock` and the `tun*` interface for status.
 6. `gpclient` output is written to `~/.cache/gp-tui/gpclient.log`.
+
+Direct gateway mode works for the ISCTE VPN (the gateway has the same hostname
+as the portal but rejects its cookie). It is opt-in because some organisations
+require the configuration returned by the portal. If no `gateway` is set, the
+portal host is used as the gateway host. Set `client_os = "windows"` (or press
+`o` in Settings) when the server only exposes SAML to a supported client OS;
+gpauth/gpclient then send `--os Windows`.
 
 Disconnect runs `sudo -n gpclient disconnect`, using the same prompt when the
 sudo timestamp has expired. The password is only held in memory while sudo
@@ -132,10 +146,12 @@ The TUI has three pages plus a Settings detail view and a help overlay:
 | `c` | Connect |
 | `d` | Disconnect |
 | `r` | Refresh status |
-| `g` | Start `gpa.service` (official backend only) |
+| `g` | Status: start `gpa.service` (official only); Settings: edit gateway |
+| `m` | Settings: toggle portal/gateway-direct mode |
+| `o` | Settings: cycle client OS (`Linux`/`Windows`/`Mac`) |
 | `L` | Load logs: `collect-log` (official) or the `gpclient.log` tail |
 | `b` | Cycle backend preference |
-| `p` / `u` | Edit portal / user |
+| `p` / `g` / `u` | Edit portal / gateway / user |
 | `↑` / `↓` | Select a config field or scroll logs |
 | `PgUp` / `PgDn`, `Home` / `End` | Scroll logs |
 | `Ctrl+d` / `Ctrl+u` | Scroll logs by half a page |
@@ -153,13 +169,20 @@ shortcuts for the current page; press `?` for the full inventory.
 ## CLI helpers
 
 ```bash
-gp-tui --status    # JSON for Waybar/scripts
+gp-tui --status                         # JSON for Waybar/scripts
+gp-tui --gateway                        # direct gateway, configured gateway/portal host
+gp-tui --gateway vpn.iscte-iul.pt       # direct gateway, explicit host
+gp-tui --gateway=vpn.iscte-iul.pt       # same
+gp-tui --portal                         # force portal -> gateway for this launch
 gp-tui --version
 gp-tui --help
 ```
 
-`--status` prints the current state, active profile, portal, backend, IP,
-gateway, protocol and errors as JSON. It works without starting the TUI.
+`--gateway` and `--portal` are runtime overrides: they last only for that
+launch and are never written to `config.toml`. The TUI marks overridden fields
+with `(CLI override)`. `--status` prints the current state, active profile,
+portal, configured connect mode/gateway, backend, IP, live gateway, protocol
+and errors as JSON. It works without starting the TUI.
 
 ## Environment
 
@@ -180,20 +203,28 @@ name = "work"
 portal = "vpn.example.com"
 username = "user@example.com"
 backend = "auto"
+# Free backend only:
+mode = "portal"       # "portal" (default) or "gateway"
+gateway = ""          # empty means: use the portal host
+client_os = "linux"   # "linux" (default), "windows" or "mac"
 
 [[profiles]]
 name = "home"
 portal = "vpn.example.org"
 username = ""
 backend = "gpclient"
+mode = "gateway"      # one SAML login for servers that reject portal cookies
+gateway = "vpn.example.org"
+client_os = "windows"
 ```
 
 The username is optional. The official backend passes it as `--username` to
 avoid a prompt, and the free backend passes it as `--user` to `gpclient`. With
-`gpauth` cookies it is usually unnecessary. VPN passwords and MFA are handled by
-the browser; the sudo password is only passed to `sudo -v` from memory and is
-never persisted. Old single-profile configs are migrated automatically to a
-profile named `default`.
+`gpauth` cookies it is usually unnecessary. `mode`, `gateway` and `client_os`
+only affect the free backend. VPN passwords and MFA are handled by the browser;
+the sudo password is only passed to `sudo -v` from memory and is never persisted.
+Old single-profile configs are migrated automatically to a profile named
+`default`; the new fields default to `portal`, an empty gateway and `linux`.
 
 Writes are atomic. If `config.toml` cannot be parsed, the TUI keeps a copy at
 `config.toml.bak` and starts with defaults instead of silently overwriting it.

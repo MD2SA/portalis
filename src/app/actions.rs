@@ -123,20 +123,25 @@ impl App {
             self.push_log("already connected or busy".to_string());
             return;
         }
-        if self.cfg.portal().trim().is_empty() {
-            self.push_log("portal is empty; press 'p' to configure it".to_string());
-            return;
-        }
+        let target = match self.connect_target() {
+            Ok(target) => target,
+            Err(error) => {
+                self.push_log(error.clone());
+                self.error = Some(error);
+                self.set_notice_kind("Connection target is not configured", NoticeKind::Warning);
+                return;
+            }
+        };
 
         self.error = None;
         let (epoch, auth_control) = self.connection.begin_auth();
-        self.push_log(format!("> gpauth {} --browser", self.cfg.portal().trim()));
+        self.pending_connect_target = Some(target.clone());
+        self.push_log(format!("> {}", client::describe_gpauth(&target)));
         self.push_log("browser will open; complete SSO/MFA. The TUI stays visible.".to_string());
 
         let tx = self.tx.clone();
-        let portal = self.cfg.portal().to_string();
         thread::spawn(move || {
-            let result = client::gpclient_auth(&portal, auth_control);
+            let result = client::gpclient_auth(&target, auth_control);
             let _ = tx.send(Msg::GpclientAuth(epoch, result));
         });
     }
@@ -160,11 +165,14 @@ impl App {
     }
 
     pub(super) fn start_gpclient(&mut self, cookie: String) {
-        self.push_log(format!(
-            "> sudo -n gpclient connect --browser=auto --auto-gateway {}",
-            self.cfg.portal().trim()
-        ));
-        let result = client::gpclient_start(&cookie, self.cfg.portal(), self.cfg.username());
+        let Some(target) = self.pending_connect_target.clone() else {
+            self.push_log("connection target expired; reconnect".to_string());
+            self.error = Some("connection target expired; reconnect".to_string());
+            self.connection.failed();
+            return;
+        };
+        self.push_log(format!("> {}", client::describe_gpclient(&target)));
+        let result = client::gpclient_start(&cookie, &target);
 
         match result {
             Ok(client::GpclientStart::Running(child)) => {
@@ -172,6 +180,7 @@ impl App {
                 self.gpclient_log = client::gpclient_log_path();
                 self.push_log("gpclient started in the background".to_string());
                 self.set_notice("gpclient started");
+                self.clear_pending_connect_target();
                 if let Some(path) = &self.gpclient_log {
                     self.push_log(format!("gpclient log: {}", path.display()));
                 }
@@ -199,12 +208,14 @@ impl App {
                     self.push_log(message.clone());
                     self.error = Some(message);
                     self.connection.failed();
+                    self.clear_pending_connect_target();
                 }
             }
             Err(error) => {
                 self.push_log(format!("gpclient connect failed: {error}"));
                 self.error = Some(error);
                 self.connection.failed();
+                self.clear_pending_connect_target();
             }
         }
         self.spawn_refresh();
@@ -363,6 +374,7 @@ impl App {
         }
         self.pending_quit = None;
         self.connection.cancel_sudo();
+        self.clear_pending_connect_target();
         self.push_log("sudo authentication cancelled".to_string());
         self.set_notice_kind("Sudo cancelled", NoticeKind::Warning);
     }
@@ -382,6 +394,7 @@ impl App {
                     self.start_gpclient(cookie);
                 } else {
                     self.connection.disconnected();
+                    self.clear_pending_connect_target();
                     self.push_log("authentication cookie expired; reconnect".to_string());
                     self.set_notice_kind("Authentication expired", NoticeKind::Warning);
                 }
@@ -467,6 +480,8 @@ impl App {
             backend: self.backend.label(),
             preference: self.preference.as_str(),
             portal: self.cfg.portal().to_string(),
+            gateway: self.effective_gateway(),
+            mode: self.effective_mode().as_str().to_string(),
             username: self.cfg.username().to_string(),
             installed: self.installed,
             details: self.details.clone(),
@@ -530,6 +545,8 @@ struct DiagnosticsInput {
     backend: &'static str,
     preference: &'static str,
     portal: String,
+    gateway: String,
+    mode: String,
     username: String,
     installed: bool,
     details: client::Details,
@@ -539,12 +556,14 @@ struct DiagnosticsInput {
 
 fn write_diagnostics(input: DiagnosticsInput) -> Result<PathBuf, String> {
     let mut text = format!(
-        "gp-tui {}\nstate: {}\nbackend: {}\npreference: {}\nportal: {}\nuser: {}\noverall: {}\n",
+        "gp-tui {}\nstate: {}\nbackend: {}\npreference: {}\nmode: {}\nportal: {}\nconnect_gateway: {}\nuser: {}\noverall: {}\n",
         env!("CARGO_PKG_VERSION"),
         input.state,
         input.backend,
         input.preference,
+        input.mode,
         input.portal,
+        input.gateway,
         input.username,
         if input.installed {
             "installed"

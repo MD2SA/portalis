@@ -12,6 +12,9 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
         |field: Field| -> bool { matches!(&app.modal, Modal::Edit(current) if *current == field) };
 
     let portal = display(app.cfg.portal());
+    let gateway = display(&app.gateway_display());
+    let mode = display(&app.mode_display());
+    let client_os = app.client_os().as_arg().to_string();
     let username = if app.cfg.username().is_empty() {
         "(not set)".to_string()
     } else {
@@ -35,6 +38,9 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     let items = [
         ("Portal", portal),
         ("User (optional)", username),
+        ("Mode", mode),
+        ("Gateway", gateway),
+        ("Client OS", client_os),
         ("Backend", backend),
         ("SSL-only", ssl_only),
     ];
@@ -62,6 +68,7 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
         let editing_current = match index {
             0 => editing(Field::Portal),
             1 => editing(Field::Username),
+            3 => editing(Field::Gateway),
             _ => false,
         };
         let label_text = format!("{label}: ");
@@ -83,7 +90,10 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     let description = match app.config_index {
         0 => "Portal host, e.g. vpn.example.com (https:// is stripped)".to_string(),
         1 => "Optional. SSO usually identifies you; leave empty if unsure.".to_string(),
-        2 => "Press b to cycle; availability is checked when a backend is selected.".to_string(),
+        2 => "m: portal -> gateway (default) or gateway only (one SAML).".to_string(),
+        3 => "Gateway host for direct mode; empty uses the portal host.".to_string(),
+        4 => "o: Windows/Mac can be needed when the server hides SAML for Linux.".to_string(),
+        5 => "Press b to cycle; availability is checked when a backend is selected.".to_string(),
         _ => "Force SSL when IPSec/UDP 4501 is blocked (official backend).".to_string(),
     };
     lines.push(Line::from(Span::styled(

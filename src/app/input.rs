@@ -154,6 +154,21 @@ impl App {
                 self.config_index = 0;
                 self.begin_edit(Field::Portal);
             }
+            KeyAction::EditGateway => {
+                self.page = Page::Config;
+                self.config_index = 3;
+                self.begin_edit(Field::Gateway);
+            }
+            KeyAction::ToggleMode => {
+                self.page = Page::Config;
+                self.config_index = 2;
+                self.toggle_mode();
+            }
+            KeyAction::CycleClientOs => {
+                self.page = Page::Config;
+                self.config_index = 4;
+                self.cycle_client_os();
+            }
             KeyAction::EditUsername => {
                 self.page = Page::Config;
                 self.config_index = 1;
@@ -197,7 +212,10 @@ impl App {
             KeyAction::ConfigActivate => match self.config_index {
                 0 => self.begin_edit(Field::Portal),
                 1 => self.begin_edit(Field::Username),
-                2 => self.cycle_backend(),
+                2 => self.toggle_mode(),
+                3 => self.begin_edit(Field::Gateway),
+                4 => self.cycle_client_os(),
+                5 => self.cycle_backend(),
                 _ => self.toggle_ssl_only(),
             },
             KeyAction::LogHalfPageDown => self.scroll_logs(-LOG_HALF_PAGE_ROWS),
@@ -245,7 +263,7 @@ impl App {
     pub(super) fn move_down(&mut self) {
         match self.page {
             Page::Profiles => self.next_profile(),
-            Page::Config => self.config_index = (self.config_index + 1) % 4,
+            Page::Config => self.config_index = (self.config_index + 1) % 7,
             Page::Logs => self.scroll_logs(-1),
             Page::Status => {}
         }
@@ -254,7 +272,7 @@ impl App {
     pub(super) fn move_up(&mut self) {
         match self.page {
             Page::Profiles => self.previous_profile(),
-            Page::Config => self.config_index = (self.config_index + 3) % 4,
+            Page::Config => self.config_index = (self.config_index + 6) % 7,
             Page::Logs => self.scroll_logs(1),
             Page::Status => {}
         }

@@ -18,12 +18,100 @@ fn default_backend() -> String {
     "auto".to_string()
 }
 
+/// Accept the same host forms in the TUI and on the command line.
+pub fn normalize_server(value: &str) -> String {
+    value
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectMode {
+    /// Authenticate at the portal, then let gpclient discover gateways.
+    #[default]
+    Portal,
+    /// Authenticate directly at the gateway (one SAML login on servers that
+    /// reject the portal cookie at the gateway).
+    Gateway,
+}
+
+impl ConnectMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Portal => "portal",
+            Self::Gateway => "gateway",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Portal => "portal → gateway",
+            Self::Gateway => "gateway only",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Portal => Self::Gateway,
+            Self::Gateway => Self::Portal,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientOs {
+    #[default]
+    Linux,
+    Windows,
+    Mac,
+}
+
+impl ClientOs {
+    /// Value expected by `gpauth --os` and `gpclient connect --os`.
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            Self::Linux => "Linux",
+            Self::Windows => "Windows",
+            Self::Mac => "Mac",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Linux => Self::Windows,
+            Self::Windows => Self::Mac,
+            Self::Mac => Self::Linux,
+        }
+    }
+}
+
+/// The resolved target for one free-backend connection. Kept separate from
+/// `Profile` so a CLI override cannot be mistaken for a saved config change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectTarget {
+    pub mode: ConnectMode,
+    pub host: String,
+    pub username: String,
+    pub client_os: ClientOs,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub portal: String,
+    #[serde(default)]
+    pub gateway: String,
+    #[serde(default)]
+    pub mode: ConnectMode,
+    #[serde(default)]
+    pub client_os: ClientOs,
     #[serde(default)]
     pub username: String,
     #[serde(default = "default_backend")]
@@ -35,6 +123,9 @@ impl Profile {
         Self {
             name: name.into(),
             portal: String::new(),
+            gateway: String::new(),
+            mode: ConnectMode::default(),
+            client_os: ClientOs::default(),
             username: String::new(),
             backend: default_backend(),
         }
@@ -353,6 +444,9 @@ impl Config {
             self.profiles.push(Profile {
                 name: "default".to_string(),
                 portal: self.legacy_portal.clone(),
+                gateway: String::new(),
+                mode: ConnectMode::default(),
+                client_os: ClientOs::default(),
                 username: self.legacy_username.clone(),
                 backend,
             });
@@ -451,8 +545,94 @@ impl Config {
             .unwrap_or("auto")
     }
 
+    pub fn mode(&self) -> ConnectMode {
+        self.active_profile()
+            .map(|profile| profile.mode)
+            .unwrap_or_default()
+    }
+
+    pub fn gateway(&self) -> &str {
+        self.active_profile()
+            .map(|profile| profile.gateway.as_str())
+            .unwrap_or("")
+    }
+
+    pub fn client_os(&self) -> ClientOs {
+        self.active_profile()
+            .map(|profile| profile.client_os)
+            .unwrap_or_default()
+    }
+
+    pub fn effective_mode(&self, override_mode: Option<ConnectMode>) -> ConnectMode {
+        override_mode.unwrap_or_else(|| self.mode())
+    }
+
+    /// Gateway to use in direct mode. An empty profile gateway means "use the
+    /// portal host", which is the common case for single-host deployments.
+    pub fn effective_gateway(&self, override_gateway: Option<&str>) -> String {
+        if let Some(host) = override_gateway {
+            let host = normalize_server(host);
+            if !host.is_empty() {
+                return host;
+            }
+        }
+        let profile = self.active_profile();
+        let gateway = profile
+            .map(|profile| normalize_server(&profile.gateway))
+            .unwrap_or_default();
+        if !gateway.is_empty() {
+            return gateway;
+        }
+        profile
+            .map(|profile| normalize_server(&profile.portal))
+            .unwrap_or_default()
+    }
+
+    /// Resolve everything the free backend needs for one connect attempt.
+    pub fn connect_target(
+        &self,
+        mode: ConnectMode,
+        gateway_override: Option<&str>,
+    ) -> Result<ConnectTarget, String> {
+        let profile = self.active_profile();
+        let host = match mode {
+            ConnectMode::Portal => profile
+                .map(|profile| normalize_server(&profile.portal))
+                .unwrap_or_default(),
+            ConnectMode::Gateway => self.effective_gateway(gateway_override),
+        };
+        if host.is_empty() {
+            return Err(match mode {
+                ConnectMode::Portal => "portal is empty; press 'p' to configure it".to_string(),
+                ConnectMode::Gateway => {
+                    "gateway is empty; press 'g' to configure it or pass --gateway".to_string()
+                }
+            });
+        }
+        Ok(ConnectTarget {
+            mode,
+            host,
+            username: profile
+                .map(|profile| profile.username.clone())
+                .unwrap_or_default(),
+            client_os: profile.map(|profile| profile.client_os).unwrap_or_default(),
+        })
+    }
+
     pub fn set_portal(&mut self, portal: String) {
         self.ensure_profile().portal = portal;
+    }
+
+    pub fn set_gateway(&mut self, gateway: String) {
+        self.ensure_profile().gateway = gateway;
+    }
+
+    pub fn set_mode(&mut self, mode: ConnectMode) {
+        self.ensure_profile().mode = mode;
+    }
+
+    pub fn set_client_os(&mut self, client_os: ClientOs) {
+        self.ensure_profile().client_os = client_os;
     }
 
     pub fn set_username(&mut self, username: String) {
@@ -494,6 +674,9 @@ impl Config {
         self.profiles.push(Profile {
             name: name.clone(),
             portal,
+            gateway: String::new(),
+            mode: ConnectMode::default(),
+            client_os: ClientOs::default(),
             username: String::new(),
             backend: default_backend(),
         });
@@ -893,6 +1076,80 @@ portal = "vpn.example.com"
         assert!(config
             .add_profile("work".to_string(), "b".to_string())
             .is_err());
+    }
+
+    #[test]
+    fn direct_gateway_fields_default_to_the_legacy_flow() {
+        let config: Config = toml::from_str(
+            r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.mode(), ConnectMode::Portal);
+        assert_eq!(config.gateway(), "");
+        assert_eq!(config.client_os(), ClientOs::Linux);
+        assert_eq!(config.effective_gateway(None), "vpn.example.com");
+        assert_eq!(
+            config.connect_target(ConnectMode::Portal, None).unwrap(),
+            ConnectTarget {
+                mode: ConnectMode::Portal,
+                host: "vpn.example.com".to_string(),
+                username: String::new(),
+                client_os: ClientOs::Linux,
+            }
+        );
+    }
+
+    #[test]
+    fn direct_gateway_fields_roundtrip_and_override_the_host() {
+        let path = temp_path();
+        let mut config = Config::default();
+        config
+            .add_profile("iscte".to_string(), "vpn.iscte-iul.pt".to_string())
+            .unwrap();
+        config.set_gateway("gateway.example.com".to_string());
+        config.set_mode(ConnectMode::Gateway);
+        config.set_client_os(ClientOs::Windows);
+        config.save_to(&path).unwrap();
+
+        let (loaded, warning) = Config::load_from(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.mode(), ConnectMode::Gateway);
+        assert_eq!(loaded.gateway(), "gateway.example.com");
+        assert_eq!(loaded.client_os(), ClientOs::Windows);
+        assert_eq!(loaded.effective_gateway(None), "gateway.example.com");
+        assert_eq!(
+            loaded.effective_gateway(Some("https://override.example.com/")),
+            "override.example.com"
+        );
+
+        let target = loaded
+            .connect_target(ConnectMode::Gateway, Some("override.example.com"))
+            .unwrap();
+        assert_eq!(target.mode, ConnectMode::Gateway);
+        assert_eq!(target.host, "override.example.com");
+        assert_eq!(target.client_os, ClientOs::Windows);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn invalid_connect_mode_is_rejected() {
+        let error = toml::from_str::<Config>(
+            r#"
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+mode = "unknown"
+"#,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown variant"));
     }
 
     #[test]

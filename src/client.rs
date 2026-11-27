@@ -1,5 +1,6 @@
 //! Backend detection, command execution and status parsing.
 
+use crate::config::{ClientOs, ConnectMode, ConnectTarget};
 use crate::connection::{AuthControl, ChildGuard};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -667,14 +668,34 @@ fn gpauth_failure(stdout: &str) -> Option<String> {
         .map(|message| format!("gpauth failed: {message}"))
 }
 
+fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
+    let mut args = vec![target.host.trim().to_string(), "--browser".to_string()];
+    if target.mode == ConnectMode::Gateway {
+        args.push("--gateway".to_string());
+    }
+    if target.client_os != ClientOs::Linux {
+        args.push("--os".to_string());
+        args.push(target.client_os.as_arg().to_string());
+    }
+    args
+}
+
+/// Human-readable command shown in the log before authentication starts.
+pub fn describe_gpauth(target: &ConnectTarget) -> String {
+    format!("gpauth {}", gpauth_args(target).join(" "))
+}
+
 /// Runs `gpauth` as the user. It opens the system browser and returns the
 /// authentication cookie. The child process can be cancelled without a broad
 /// process-name match.
-pub fn gpclient_auth(portal: &str, control: Arc<AuthControl>) -> Result<AuthResult, String> {
+pub fn gpclient_auth(
+    target: &ConnectTarget,
+    control: Arc<AuthControl>,
+) -> Result<AuthResult, String> {
     const TIMEOUT_SECS: u64 = 300;
     let mut command = Command::new("gpauth");
     command
-        .args([portal.trim(), "--browser"])
+        .args(gpauth_args(target))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -829,7 +850,7 @@ const GPCLIENT_START_GRACE: Duration = Duration::from_millis(500);
 /// file. Sudo credentials must already be cached (see [`sudo_authenticate`]).
 /// `-n` is important: it turns an expired timestamp into an error instead of a
 /// terminal password prompt that would corrupt the TUI.
-pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<GpclientStart, String> {
+pub fn gpclient_start(cookie: &str, target: &ConnectTarget) -> Result<GpclientStart, String> {
     let log_path = gpclient_log_path().ok_or("cannot determine cache directory")?;
     if let Some(parent) = log_path.parent() {
         std::fs::create_dir_all(parent)
@@ -850,7 +871,7 @@ pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Gpcl
 
     let mut command = Command::new("sudo");
     command.arg("-n");
-    command.args(gpclient_args(portal, username));
+    command.args(gpclient_args(target));
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::from(log))
@@ -930,29 +951,51 @@ fn read_log_tail(path: &Path, max: usize) -> Result<Vec<String>, String> {
     Ok(lines.split_off(start))
 }
 
-fn gpclient_args(portal: &str, username: &str) -> Vec<String> {
+fn gpclient_args(target: &ConnectTarget) -> Vec<String> {
     let mut args = vec![
         "gpclient".to_string(),
         "connect".to_string(),
         "--cookie-on-stdin".to_string(),
-        // Gateways that reject the portal auth cookie trigger a second SAML
-        // login. Select the same external browser that gpauth used for the
-        // portal so that login reuses the browser's SSO session; otherwise
-        // gpclient opens its own embedded WebKit window with an empty cookie
-        // jar and Okta asks for credentials again.
-        "--browser=auto".to_string(),
-        // gp-tui has no gateway selection UI (yet). Without this option
-        // gpclient prompts on stdin for a gateway, which can never work here
-        // because stdin already carries the auth cookie. Try gateways in the
-        // server-provided priority order instead, deterministically.
-        "--auto-gateway".to_string(),
     ];
-    if !username.trim().is_empty() {
-        args.push("--user".to_string());
-        args.push(username.trim().to_string());
+    match target.mode {
+        ConnectMode::Portal => {
+            // Gateways that reject the portal auth cookie trigger a second SAML
+            // login. Select the same external browser that gpauth used for the
+            // portal so that login reuses the browser's SSO session; otherwise
+            // gpclient opens its own embedded WebKit window with an empty cookie
+            // jar and Okta asks for credentials again.
+            args.push("--browser=auto".to_string());
+            // Without a gateway selection prompt (stdin carries the cookie),
+            // try gateways in the server-provided priority order.
+            args.push("--auto-gateway".to_string());
+        }
+        ConnectMode::Gateway => {
+            // Direct gateway auth produces its own cookie. `--as-gateway`
+            // skips the portal entirely; `--browser` (no value) is the form
+            // recommended for gpclient 2.6.x with external browsers.
+            args.push("--as-gateway".to_string());
+        }
     }
-    args.push(portal.trim().to_string());
+    if target.client_os != ClientOs::Linux {
+        args.push("--os".to_string());
+        args.push(target.client_os.as_arg().to_string());
+    }
+    if !target.username.trim().is_empty() {
+        args.push("--user".to_string());
+        args.push(target.username.trim().to_string());
+    }
+    args.push(target.host.trim().to_string());
+    if target.mode == ConnectMode::Gateway {
+        // `--browser` takes an optional value. Put it after the positional
+        // server so clap cannot mistake the gateway host for a browser name.
+        args.push("--browser".to_string());
+    }
     args
+}
+
+/// Human-readable command shown in the log before starting the tunnel.
+pub fn describe_gpclient(target: &ConnectTarget) -> String {
+    format!("sudo -n {}", gpclient_args(target).join(" "))
 }
 
 /// Runs `sudo -n gpclient disconnect` and waits for it. `-n` prevents a
@@ -1220,10 +1263,23 @@ mod tests {
         assert_eq!(parse_pids("12\n34\n\nnot-a-pid\n"), vec![12, 34]);
     }
 
+    fn target(host: &str, mode: ConnectMode, client_os: ClientOs) -> ConnectTarget {
+        ConnectTarget {
+            mode,
+            host: host.to_string(),
+            username: String::new(),
+            client_os,
+        }
+    }
+
     #[test]
     fn builds_gpclient_args() {
         assert_eq!(
-            gpclient_args("vpn.example.com", ""),
+            gpclient_args(&target(
+                "vpn.example.com",
+                ConnectMode::Portal,
+                ClientOs::Linux
+            )),
             vec![
                 "gpclient",
                 "connect",
@@ -1233,8 +1289,10 @@ mod tests {
                 "vpn.example.com"
             ]
         );
+        let mut with_user = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+        with_user.username = "user@example.com".to_string();
         assert_eq!(
-            gpclient_args("vpn.example.com", "user@example.com"),
+            gpclient_args(&with_user),
             vec![
                 "gpclient",
                 "connect",
@@ -1245,6 +1303,38 @@ mod tests {
                 "user@example.com",
                 "vpn.example.com"
             ]
+        );
+    }
+
+    #[test]
+    fn builds_direct_gateway_args() {
+        let direct = target("vpn.iscte-iul.pt", ConnectMode::Gateway, ClientOs::Windows);
+        assert_eq!(
+            gpauth_args(&direct),
+            vec![
+                "vpn.iscte-iul.pt",
+                "--browser",
+                "--gateway",
+                "--os",
+                "Windows"
+            ]
+        );
+        assert_eq!(
+            gpclient_args(&direct),
+            vec![
+                "gpclient",
+                "connect",
+                "--cookie-on-stdin",
+                "--as-gateway",
+                "--os",
+                "Windows",
+                "vpn.iscte-iul.pt",
+                "--browser"
+            ]
+        );
+        assert_eq!(
+            describe_gpclient(&direct),
+            "sudo -n gpclient connect --cookie-on-stdin --as-gateway --os Windows vpn.iscte-iul.pt --browser"
         );
     }
 
@@ -1479,7 +1569,10 @@ mod tests {
         let env = FakeEnv::new("sudo-exit");
         env.script("sudo", "echo 'sudo: a password is required' >&2\nexit 1");
 
-        match gpclient_start("cookie-value", "vpn.example.com", "") {
+        match gpclient_start(
+            "cookie-value",
+            &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+        ) {
             Ok(GpclientStart::EarlyExit(exit)) => {
                 assert!(!exit.status.success());
                 assert!(exit.needs_sudo);
@@ -1509,7 +1602,10 @@ mod tests {
             "case \"$*\" in\n  *--help*) exit 0 ;;\nesac\necho 'gpclient: cookie rejected' >&2\nexit 2",
         );
 
-        match gpclient_start("cookie-value", "vpn.example.com", "") {
+        match gpclient_start(
+            "cookie-value",
+            &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+        ) {
             Ok(GpclientStart::EarlyExit(exit)) => {
                 assert_eq!(exit.status.code(), Some(2));
                 assert!(!exit.needs_sudo);
@@ -1530,7 +1626,10 @@ mod tests {
         let env = FakeEnv::new("gpclient-running");
         env.script("sudo", "exec sleep 30");
 
-        match gpclient_start("cookie-value", "vpn.example.com", "") {
+        match gpclient_start(
+            "cookie-value",
+            &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+        ) {
             Ok(GpclientStart::Running(child)) => {
                 let pid = child.id();
                 {

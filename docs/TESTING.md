@@ -55,6 +55,18 @@ These checks need a real Arch desktop and a real portal. They are not run in CI.
 - [ ] Confirm `gpclient.log` shows no argument errors.
 - [ ] Confirm the TUI reports `Connected` only after the tunnel exists.
 
+### Gateway-direct mode
+
+- [ ] On a server that rejects the portal cookie at the gateway (for example
+      ISCTE), press `m` in Settings until `Mode` shows `gateway only`.
+- [ ] Confirm one SAML login opens the browser and the tunnel starts.
+- [ ] Confirm `gpclient.log` shows `--as-gateway` and no `--auto-gateway`.
+- [ ] Set `client_os = "windows"` (press `o`) if the portal hides SAML from
+      Linux clients, then reconnect.
+- [ ] Launch `gp-tui --gateway` and confirm the TUI marks mode/gateway as a CLI
+      override and does not write them to `config.toml`.
+- [ ] Launch `gp-tui --portal` and confirm the legacy two-login flow returns.
+
 ### Official backend
 
 - [ ] Install the vendor CLI with `installers/arch/gp_install_arch.sh`.

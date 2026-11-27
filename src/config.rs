@@ -1,9 +1,18 @@
 //! Profiles and the on-disk config file.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::fs::{File, OpenOptions, Permissions};
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const NEW_FILE_MODE: u32 = 0o600;
+const MAX_SYMLINK_DEPTH: usize = 32;
+const TEMP_ATTEMPTS: u64 = 64;
 
 fn default_backend() -> String {
     "auto".to_string()
@@ -111,14 +120,15 @@ impl Config {
     }
 
     pub(crate) fn load_from(path: &Path) -> (Self, Option<String>) {
-        let contents = match std::fs::read_to_string(path) {
+        let path = Self::resolve_destination(path);
+        let contents = match std::fs::read_to_string(&path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return (Self::with_source(path), None);
+                return (Self::with_source(&path), None);
             }
             Err(error) => {
                 return (
-                    Self::with_source(path),
+                    Self::with_source(&path),
                     Some(format!(
                         "could not read {}: {error}; using defaults",
                         path.display()
@@ -129,31 +139,45 @@ impl Config {
 
         match toml::from_str::<Self>(&contents) {
             Ok(mut config) => {
-                config.source = Some(path.to_path_buf());
+                config.source = Some(path.clone());
                 let migration = config.migrate();
                 if !migration.changed {
                     return (config, None);
                 }
-                let backup_note = Self::backup(path);
-                let save_note = match config.save_to(path) {
-                    Ok(()) => "normalized config saved".to_string(),
-                    Err(error) => format!("could not save normalized config: {error}"),
+                let save_note = match Self::backup(&path, contents.as_bytes()) {
+                    Ok(backup) => match config.save_to(&path) {
+                        Ok(()) => format!(
+                            "backup saved to {}; normalized config saved",
+                            backup.display()
+                        ),
+                        Err(error) => format!(
+                            "backup saved to {}; could not save normalized config: {error}",
+                            backup.display()
+                        ),
+                    },
+                    // Never replace the user's config when we could not first
+                    // preserve its original contents.
+                    Err(error) => {
+                        format!("could not back up the file: {error}; normalized config not saved")
+                    }
                 };
                 (
                     config,
                     Some(format!(
-                        "{} ({}); {}; {}",
+                        "{} ({}); {}",
                         migration.describe(),
                         path.display(),
-                        backup_note,
                         save_note
                     )),
                 )
             }
             Err(error) => {
-                let backup_note = Self::backup(path);
+                let backup_note = match Self::backup(&path, contents.as_bytes()) {
+                    Ok(backup) => format!("backup saved to {}", backup.display()),
+                    Err(error) => format!("could not back up the file: {error}"),
+                };
                 (
-                    Self::with_source(path),
+                    Self::with_source(&path),
                     Some(format!(
                         "could not parse {}: {error}; using defaults ({backup_note})",
                         path.display()
@@ -170,12 +194,39 @@ impl Config {
         }
     }
 
-    fn backup(path: &Path) -> String {
-        let backup = path.with_extension("toml.bak");
-        match std::fs::copy(path, &backup) {
-            Ok(_) => format!("backup saved to {}", backup.display()),
-            Err(error) => format!("could not back up the file: {error}"),
+    /// Follow symlinks so saving updates the link target rather than replacing
+    /// the link itself (stow/dotfiles setups). If a symlink target is missing we
+    /// still return it, which lets the first save create the target.
+    fn resolve_destination(path: &Path) -> PathBuf {
+        let mut current = path.to_path_buf();
+        for _ in 0..MAX_SYMLINK_DEPTH {
+            let metadata = match std::fs::symlink_metadata(&current) {
+                Ok(metadata) => metadata,
+                Err(_) => break,
+            };
+            if !metadata.file_type().is_symlink() {
+                break;
+            }
+            let target = match std::fs::read_link(&current) {
+                Ok(target) => target,
+                Err(_) => break,
+            };
+            current = if target.is_absolute() {
+                target
+            } else {
+                match current.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => parent.join(target),
+                    _ => target,
+                }
+            };
         }
+        current
+    }
+
+    fn backup(path: &Path, contents: &[u8]) -> Result<PathBuf> {
+        let backup = path.with_extension("toml.bak");
+        Self::write_atomic(&backup, contents)?;
+        Ok(backup)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -188,23 +239,90 @@ impl Config {
     }
 
     fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
-        }
+        let destination = Self::resolve_destination(path);
         let mut config = self.clone();
         config.migrate();
         let contents = toml::to_string_pretty(&config)?;
-        let temp = path.with_extension("toml.tmp");
-        if let Err(error) = std::fs::write(&temp, contents) {
+        Self::write_atomic(&destination, contents.as_bytes())
+    }
+
+    /// Replace `path` atomically without ever exposing partially written
+    /// contents. The temporary file is created with `create_new` in the same
+    /// directory, starts owner-only, and is removed on any failure.
+    fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
+        let directory = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(directory)
+            .with_context(|| format!("creating {}", directory.display()))?;
+
+        let mode = match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() => metadata.permissions().mode() & 0o7777,
+            Ok(_) => bail!("{} is not a regular file", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => NEW_FILE_MODE,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("reading metadata for {}", path.display()))
+            }
+        };
+
+        let (temp, mut file) = Self::create_temp_file(directory, path)?;
+        let written = (|| -> std::io::Result<()> {
+            file.write_all(contents)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        let result = written.and_then(|()| std::fs::rename(&temp, path));
+        if let Err(error) = result {
+            drop(file);
             let _ = std::fs::remove_file(&temp);
-            return Err(error).with_context(|| format!("writing {}", temp.display()));
+            return Err(error).with_context(|| format!("writing {}", path.display()));
         }
-        if let Err(error) = std::fs::rename(&temp, path) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(error).with_context(|| format!("replacing {}", path.display()));
-        }
+
+        // Apply the preserved mode through the open handle only after the
+        // complete contents are in place, so the temporary file itself is
+        // never world-readable.
+        file.set_permissions(Permissions::from_mode(mode))
+            .with_context(|| format!("setting permissions on {}", path.display()))?;
         Ok(())
+    }
+
+    fn create_temp_file(directory: &Path, path: &Path) -> Result<(PathBuf, File)> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let stem = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("config.toml");
+        for _ in 0..TEMP_ATTEMPTS {
+            let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0);
+            let candidate = directory.join(format!(
+                ".{stem}.{}.{counter}.{nanos}.tmp",
+                std::process::id()
+            ));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(NEW_FILE_MODE)
+                .open(&candidate)
+            {
+                Ok(file) => return Ok((candidate, file)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("creating a temporary config next to {}", path.display())
+                    })
+                }
+            }
+        }
+        bail!(
+            "could not create a unique temporary config next to {}",
+            path.display()
+        )
     }
 
     fn legacy_fields(&self) -> Vec<&'static str> {
@@ -421,8 +539,6 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn unique(label: &str) -> String {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -447,6 +563,19 @@ mod tests {
 
     fn backup_path(path: &Path) -> PathBuf {
         path.with_extension("toml.bak")
+    }
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn temp_leftovers(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "tmp"))
+            .collect()
     }
 
     #[test]
@@ -778,7 +907,7 @@ portal = "vpn.example.com"
             .unwrap();
         assert!(config.save_to(&path).is_err());
         assert!(path.is_dir());
-        assert!(!path.with_extension("toml.tmp").exists());
+        assert!(temp_leftovers(&dir).is_empty());
 
         cleanup_dir(&dir);
     }
@@ -806,7 +935,169 @@ portal = "vpn.example.com"
             .unwrap();
         assert!(config.save_to(&path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-        assert!(!path.with_extension("toml.tmp").exists());
+        assert!(temp_leftovers(&dir).is_empty());
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn save_does_not_reuse_a_fixed_temp_name() {
+        let dir = temp_dir("stale-temp");
+        let path = dir.join("config.toml");
+        let stale = path.with_extension("toml.tmp");
+        std::fs::write(&stale, "stale temp").unwrap();
+
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        config.save_to(&path).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "stale temp");
+        assert!(path.is_file());
+        assert_eq!(temp_leftovers(&dir), vec![stale]);
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn concurrent_saves_use_unique_temps_and_leave_a_valid_config() {
+        let dir = temp_dir("concurrent-saves");
+        let path = dir.join("config.toml");
+        let mut handles = Vec::new();
+        for worker in 0..8 {
+            let path = path.clone();
+            handles.push(std::thread::spawn(move || {
+                for round in 0..10 {
+                    let mut config = Config::default();
+                    config
+                        .add_profile(
+                            "work".to_string(),
+                            format!("vpn-{worker}-{round}.example.com"),
+                        )
+                        .unwrap();
+                    config.save_to(&path).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let (loaded, warning) = Config::load_from(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(loaded.active, "work");
+        assert!(loaded.portal().starts_with("vpn-"));
+        assert!(temp_leftovers(&dir).is_empty());
+        assert_eq!(mode(&path), 0o600);
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn config_modes_are_owner_only_for_new_files_and_preserved_for_existing_files() {
+        let dir = temp_dir("file-mode");
+        let path = dir.join("config.toml");
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "old.example.com".to_string())
+            .unwrap();
+
+        config.save_to(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
+
+        std::fs::set_permissions(&path, Permissions::from_mode(0o640)).unwrap();
+        config.set_portal("new.example.com".to_string());
+        config.save_to(&path).unwrap();
+        assert_eq!(mode(&path), 0o640);
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("new.example.com"));
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn save_through_symlink_updates_target_and_keeps_link() {
+        let dir = temp_dir("symlink");
+        let dotfiles = dir.join("dotfiles");
+        std::fs::create_dir(&dotfiles).unwrap();
+        let target = dotfiles.join("config.toml");
+        std::fs::write(
+            &target,
+            "active = \"work\"\n\n[[profiles]]\nname = \"work\"\nportal = \"old.example.com\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&target, Permissions::from_mode(0o640)).unwrap();
+        let link = dir.join("config.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let (mut config, warning) = Config::load_from(&link);
+        assert!(warning.is_none());
+        assert_eq!(config.source.as_deref(), Some(target.as_path()));
+        config.set_portal("new.example.com".to_string());
+        config.save().unwrap();
+
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(mode(&target), 0o640);
+        let (reloaded, warning) = Config::load_from(&link);
+        assert!(warning.is_none());
+        assert_eq!(reloaded.portal(), "new.example.com");
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn missing_symlink_target_is_created_without_replacing_the_link() {
+        let dir = temp_dir("broken-symlink");
+        let target = dir.join("dotfiles").join("config.toml");
+        let link = dir.join("config.toml");
+        std::os::unix::fs::symlink(Path::new("dotfiles").join("config.toml"), &link).unwrap();
+
+        let (mut config, warning) = Config::load_from(&link);
+        assert!(warning.is_none());
+        assert!(config.profiles.is_empty());
+        assert_eq!(config.source.as_deref(), Some(target.as_path()));
+
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        config.save().unwrap();
+
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(target.is_file());
+        assert_eq!(mode(&target), 0o600);
+        let (reloaded, warning) = Config::load_from(&link);
+        assert!(warning.is_none());
+        assert_eq!(reloaded.portal(), "vpn.example.com");
+
+        cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn failed_backup_does_not_overwrite_the_original_config() {
+        let dir = temp_dir("backup-failure");
+        let path = dir.join("config.toml");
+        let contents = "portal = \"vpn.example.com\"\nusername = \"user\"\n";
+        std::fs::write(&path, contents).unwrap();
+        // Block the backup destination so normalization cannot preserve the
+        // original bytes first.
+        std::fs::create_dir(backup_path(&path)).unwrap();
+
+        let (config, warning) = Config::load_from(&path);
+        let warning = warning.expect("failed backup should warn");
+        assert!(warning.contains("could not back up the file"));
+        assert!(warning.contains("normalized config not saved"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+        assert_eq!(config.portal(), "vpn.example.com");
+        assert!(temp_leftovers(&dir).is_empty());
 
         cleanup_dir(&dir);
     }

@@ -120,6 +120,101 @@ fn ignores_a_connect_result_from_an_old_transition() {
     assert_eq!(app.state(), VpnState::Disconnecting);
 }
 
+fn snapshot(status: &str, error: Option<&str>) -> Snapshot {
+    Snapshot {
+        backend: Backend::Gpclient,
+        installed: true,
+        status: status.to_string(),
+        details: Details::default(),
+        gpa_active: false,
+        error: error.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_successful_snapshot_clears_its_own_transient_polling_error() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+    app.poll_epoch = 7;
+
+    app.poll_inflight = true;
+    app.handle_msg(Msg::Snapshot(
+        7,
+        app.connection.epoch(),
+        snapshot("Unknown", Some("pgrep timed out")),
+    ));
+    assert_eq!(app.error.as_deref(), Some("pgrep timed out"));
+
+    app.poll_inflight = true;
+    app.handle_msg(Msg::Snapshot(
+        7,
+        app.connection.epoch(),
+        snapshot("Disconnected", None),
+    ));
+    assert!(app.error.is_none());
+}
+
+#[test]
+fn a_polling_error_does_not_replace_a_local_connect_error() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+    app.connection.failed();
+    app.error = Some("connect failed".to_string());
+    app.poll_epoch = 3;
+
+    app.poll_inflight = true;
+    app.handle_msg(Msg::Snapshot(
+        3,
+        app.connection.epoch(),
+        snapshot("Unknown", Some("ip -brief addr timed out")),
+    ));
+    assert_eq!(app.error.as_deref(), Some("connect failed"));
+
+    app.poll_inflight = true;
+    app.handle_msg(Msg::Snapshot(
+        3,
+        app.connection.epoch(),
+        snapshot("Disconnected", None),
+    ));
+    assert_eq!(app.error.as_deref(), Some("connect failed"));
+}
+
+#[test]
+fn a_snapshot_captured_before_connect_completion_cannot_regress_it() {
+    let mut app = test_app();
+    app.backend = Backend::Official;
+    app.installed = true;
+    app.connection.reset(VpnState::Disconnected);
+
+    let connect_epoch = app.connection.begin_official_connect();
+    let stale_generation = app.connection.epoch();
+
+    app.handle_msg(Msg::ConnectDone(
+        connect_epoch,
+        Ok(vec!["connected".to_string()]),
+    ));
+    assert_eq!(app.state(), VpnState::Connected);
+    assert_ne!(app.connection.epoch(), stale_generation);
+
+    app.poll_epoch = 42;
+    app.poll_inflight = true;
+    app.handle_msg(Msg::Snapshot(
+        42,
+        stale_generation,
+        Snapshot {
+            backend: Backend::Official,
+            installed: true,
+            status: "Disconnected".to_string(),
+            details: Details::default(),
+            gpa_active: false,
+            error: None,
+        },
+    ));
+
+    assert_eq!(app.state(), VpnState::Connected);
+    assert!(!app.poll_inflight);
+}
+
 #[test]
 fn gpclient_process_keeps_a_disconnected_snapshot_in_connecting_state() {
     let mut connection = Connection::new(VpnState::Disconnected);
@@ -436,7 +531,7 @@ fn quit_and_disconnect_waits_for_an_existing_disconnect() {
     app.quit_and_disconnect();
 
     assert!(app.pending_quit.is_some());
-    assert_eq!(app.connection.epoch(), epoch);
+    assert_eq!(app.connection.operation_epoch(), epoch);
 
     app.handle_msg(Msg::GpclientDisconnected(epoch, Ok(())));
 

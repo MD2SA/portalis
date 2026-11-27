@@ -215,7 +215,18 @@ enum Phase {
 pub struct Connection {
     phase: Phase,
     child: Option<ChildGuard>,
+    /// Generation of the current deliberate operation. Completion messages are
+    /// matched against this value, so a late reply from a superseded operation
+    /// is ignored.
+    operation_epoch: u64,
+    /// Generation used to tag snapshots and request results. It advances for
+    /// every operation transition *and* every local completion, so a snapshot
+    /// captured before a completion can never regress that completion.
     epoch: u64,
+    /// Last error adopted from a poll snapshot, if it is the one currently
+    /// shown. This lets a successful poll clear its own transient error without
+    /// discarding an error produced by a local connect/disconnect action.
+    poll_error: Option<String>,
     sudo_epoch: u64,
     auth_cancel: Option<AuthCancelReason>,
 }
@@ -225,7 +236,9 @@ impl Connection {
         Self {
             phase: phase_for(initial),
             child: None,
+            operation_epoch: 0,
             epoch: 0,
+            poll_error: None,
             sudo_epoch: 0,
             auth_cancel: None,
         }
@@ -235,6 +248,7 @@ impl Connection {
         self.next_epoch();
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
         self.auth_cancel = None;
+        self.poll_error = None;
         self.terminate_child();
         self.phase = phase_for(initial);
     }
@@ -281,7 +295,7 @@ impl Connection {
     }
 
     pub fn is_authenticating(&self, epoch: u64) -> bool {
-        self.epoch == epoch
+        self.operation_epoch == epoch
             && matches!(
                 self.phase,
                 Phase::OfficialConnecting { .. } | Phase::Authenticating { .. }
@@ -297,7 +311,7 @@ impl Connection {
             control: Arc::clone(&control),
             started: Instant::now(),
         };
-        (self.epoch, control)
+        (self.operation_epoch, control)
     }
 
     pub fn cancel_auth(&mut self) -> Option<u32> {
@@ -354,13 +368,13 @@ impl Connection {
             control,
             started: Instant::now(),
         };
-        self.epoch
+        self.operation_epoch
     }
 
     pub fn begin_disconnect(&mut self) -> u64 {
         self.next_epoch();
         self.phase = Phase::Disconnecting;
-        self.epoch
+        self.operation_epoch
     }
 
     pub fn begin_waiting_sudo(&mut self, action: SudoAction, cookie: Option<String>) {
@@ -408,21 +422,35 @@ impl Connection {
         self.terminate_child();
         self.child = Some(child.into());
         self.phase = Phase::Connecting;
+        self.next_generation();
     }
 
     pub fn connected(&mut self) {
         self.phase = Phase::Connected;
+        self.next_generation();
     }
 
     pub fn disconnected(&mut self) {
         self.terminate_child();
         self.phase = Phase::Disconnected;
+        self.next_generation();
     }
 
     pub fn failed(&mut self) {
         // Keep the child tracked. A failed disconnect must not silently discard
         // a tunnel that may still be alive; the user can retry or quit.
         self.phase = Phase::Failed;
+        self.next_generation();
+    }
+
+    /// Records the error currently shown from a poll snapshot. `None` means the
+    /// last snapshot succeeded and its transient error (if any) may be cleared.
+    pub fn set_poll_error(&mut self, error: Option<String>) {
+        self.poll_error = error;
+    }
+
+    pub fn poll_error(&self) -> Option<&str> {
+        self.poll_error.as_deref()
     }
 
     pub fn terminate_child(&mut self) {
@@ -435,8 +463,15 @@ impl Connection {
         self.epoch
     }
 
+    /// Generation of the current deliberate operation. Prefer this when
+    /// matching completion messages; [`Self::epoch`] is the snapshot/request
+    /// generation and also advances on local completions.
+    pub fn operation_epoch(&self) -> u64 {
+        self.operation_epoch
+    }
+
     pub fn is_current_operation(&self, epoch: u64) -> bool {
-        self.epoch == epoch
+        self.operation_epoch == epoch
     }
 
     pub fn reconcile(&mut self, snapshot: VpnState, gpclient_running: bool) {
@@ -482,10 +517,18 @@ impl Connection {
                 _ => {}
             }
         }
+        // The tunnel process is gone for good. Snapshots captured while it was
+        // alive must not restore a stale Connected/Connecting view.
+        self.next_generation();
         Some(status)
     }
 
     fn next_epoch(&mut self) {
+        self.operation_epoch = self.operation_epoch.wrapping_add(1);
+        self.next_generation();
+    }
+
+    fn next_generation(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
     }
 }
@@ -673,6 +716,26 @@ mod tests {
         assert_ne!(connect_epoch, disconnect_epoch);
         assert!(!connection.is_current_operation(connect_epoch));
         assert!(connection.is_current_operation(disconnect_epoch));
+    }
+
+    #[test]
+    fn local_completions_advance_the_snapshot_generation_not_the_operation_epoch() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let epoch = connection.begin_official_connect();
+        let generation = connection.epoch();
+
+        connection.connected();
+
+        assert_ne!(connection.epoch(), generation);
+        // The completion remains the current operation; only snapshots from
+        // before it are invalidated.
+        assert_eq!(connection.operation_epoch(), epoch);
+        assert!(connection.is_current_operation(epoch));
+
+        let connected_generation = connection.epoch();
+        connection.failed();
+        assert_ne!(connection.epoch(), connected_generation);
+        assert_eq!(connection.operation_epoch(), epoch);
     }
 
     #[test]

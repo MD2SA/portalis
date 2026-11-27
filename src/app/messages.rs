@@ -26,10 +26,25 @@ impl App {
                     VpnState::from_snapshot(&snapshot.status),
                     snapshot.backend == Backend::Gpclient && self.connection.has_child(),
                 );
-                if snapshot.error.is_some() {
-                    self.error = snapshot.error;
-                } else if self.state() != VpnState::Error {
-                    self.error = None;
+                // Reconcile polling errors separately from local operation
+                // errors. A successful poll clears only the error it published
+                // itself; a connect/disconnect failure stays until the user
+                // retries or a deliberate action clears it.
+                let poll_error_shown = self.connection.poll_error().is_some()
+                    && self.error.as_deref() == self.connection.poll_error();
+                match snapshot.error {
+                    Some(error) => {
+                        if self.error.is_none() || poll_error_shown {
+                            self.error = Some(error.clone());
+                        }
+                        self.connection.set_poll_error(Some(error));
+                    }
+                    None => {
+                        if poll_error_shown {
+                            self.error = None;
+                        }
+                        self.connection.set_poll_error(None);
+                    }
                 }
                 self.poll_inflight = false;
 

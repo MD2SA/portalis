@@ -161,19 +161,44 @@ impl App {
 
     pub(super) fn start_gpclient(&mut self, cookie: String) {
         self.push_log(format!(
-            "> sudo -n gpclient connect --browser=auto {}",
+            "> sudo -n gpclient connect --browser=auto --auto-gateway {}",
             self.cfg.portal().trim()
         ));
         let result = client::gpclient_start(&cookie, self.cfg.portal(), self.cfg.username());
 
         match result {
-            Ok(child) => {
+            Ok(client::GpclientStart::Running(child)) => {
                 self.connection.start_gpclient(ChildGuard::new_group(child));
                 self.gpclient_log = client::gpclient_log_path();
                 self.push_log("gpclient started in the background".to_string());
                 self.set_notice("gpclient started");
                 if let Some(path) = &self.gpclient_log {
                     self.push_log(format!("gpclient log: {}", path.display()));
+                }
+            }
+            Ok(client::GpclientStart::EarlyExit(exit)) => {
+                self.gpclient_log = client::gpclient_log_path();
+                for line in &exit.log {
+                    self.push_log(format!("gpclient: {line}"));
+                }
+                if exit.needs_sudo {
+                    // The cookie was consumed by the failed start, but this
+                    // function still owns it. Keep it with the pending sudo
+                    // request so the retry after authentication can reuse it.
+                    self.push_log(
+                        "gpclient exited immediately; sudo needs a password again".to_string(),
+                    );
+                    self.begin_sudo_connect(cookie);
+                } else {
+                    let log = self
+                        .gpclient_log
+                        .as_ref()
+                        .map(|path| format!("; see {}", path.display()))
+                        .unwrap_or_default();
+                    let message = format!("gpclient exited immediately ({}){log}", exit.status);
+                    self.push_log(message.clone());
+                    self.error = Some(message);
+                    self.connection.failed();
                 }
             }
             Err(error) => {
@@ -375,7 +400,7 @@ impl App {
             return;
         }
         self.push_log("> systemctl --user start gpa.service".to_string());
-        let epoch = self.connection.epoch();
+        let epoch = self.connection.operation_epoch();
         let tx = self.tx.clone();
         thread::spawn(move || {
             let result = client::start_gpa();
@@ -391,7 +416,7 @@ impl App {
             }
             self.log_collect_inflight = true;
             self.push_log("> reading gpclient log".to_string());
-            let epoch = self.connection.epoch();
+            let epoch = self.connection.operation_epoch();
             let tx = self.tx.clone();
             thread::spawn(move || {
                 let result = client::gpclient_log_tail(40).map(|lines| {
@@ -419,7 +444,7 @@ impl App {
         }
         self.log_collect_inflight = true;
         self.push_log("> globalprotect collect-log".to_string());
-        let epoch = self.connection.epoch();
+        let epoch = self.connection.operation_epoch();
         let tx = self.tx.clone();
         thread::spawn(move || {
             let result = client::collect_log();
@@ -462,7 +487,7 @@ impl App {
         }
         self.ssl_only_attempted = true;
         self.ssl_only_inflight = true;
-        let epoch = self.connection.epoch();
+        let epoch = self.connection.operation_epoch();
         let tx = self.tx.clone();
         thread::spawn(move || {
             let result = client::ssl_only_status();
@@ -491,7 +516,7 @@ impl App {
             return;
         }
         self.ssl_only_inflight = true;
-        let epoch = self.connection.epoch();
+        let epoch = self.connection.operation_epoch();
         let tx = self.tx.clone();
         thread::spawn(move || {
             let result = client::toggle_ssl_only(current);

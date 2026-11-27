@@ -169,20 +169,54 @@ fn official_snapshot() -> Snapshot {
     }
 }
 
-fn gpclient_snapshot() -> Snapshot {
-    let lock = std::fs::read_to_string("/var/run/gpclient.lock").ok();
-    let pid = lock.as_deref().and_then(lock_pid);
-    let pid_alive = pid
-        .map(|pid| Path::new(&format!("/proc/{pid}")).exists())
-        .unwrap_or(false);
-    let running = pid_alive || gpclient_running();
-    let ip = tun_ip();
-    let status = gpclient_status(running, ip.is_some());
+const GPCLIENT_LOCK_PATH: &str = "/var/run/gpclient.lock";
+const PROBE_TIMEOUT_SECS: u64 = 5;
 
-    // A leftover lock with a dead PID is harmless: gpclient rewrites it when
-    // the tunnel starts and its own is_running() check ignores dead PIDs. Do
-    // not present it as a problem; it clears itself on the next connect.
-    let error = None;
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RunningProbe {
+    Running,
+    NotRunning,
+    Unknown(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum IpProbe {
+    Found(String),
+    Absent,
+    Unknown(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProcessProbe {
+    Gpclient,
+    NotGpclient,
+    Missing,
+    Unknown(String),
+}
+
+fn gpclient_snapshot() -> Snapshot {
+    gpclient_snapshot_at(Path::new(GPCLIENT_LOCK_PATH))
+}
+
+fn gpclient_snapshot_at(lock_path: &Path) -> Snapshot {
+    let running = gpclient_running(lock_path);
+    let ip = tun_ip();
+
+    let (status, error, ip) = match (&running, &ip) {
+        (RunningProbe::Running, IpProbe::Found(address)) => {
+            (gpclient_status(true, true), None, Some(address.clone()))
+        }
+        (RunningProbe::Running, IpProbe::Absent) => (gpclient_status(true, false), None, None),
+        (RunningProbe::Running, IpProbe::Unknown(message)) => {
+            ("Unknown", Some(message.clone()), None)
+        }
+        (RunningProbe::NotRunning, _) => {
+            // A tun* address by itself proves nothing: another VPN client may
+            // own it. Only a verified gpclient process makes it our tunnel.
+            ("Disconnected", None, None)
+        }
+        (RunningProbe::Unknown(message), _) => ("Unknown", Some(message.clone()), None),
+    };
 
     Snapshot {
         backend: Backend::Gpclient,
@@ -199,45 +233,182 @@ fn gpclient_snapshot() -> Snapshot {
 }
 
 fn gpclient_status(running: bool, has_ip: bool) -> &'static str {
-    if running && has_ip {
-        "Connected"
-    } else if running {
-        "Connecting"
-    } else if has_ip {
-        "Unknown"
+    if running {
+        if has_ip {
+            "Connected"
+        } else {
+            "Connecting"
+        }
     } else {
         "Disconnected"
     }
 }
 
-fn gpclient_running() -> bool {
-    const TIMEOUT_SECS: u64 = 5;
-    limited("pgrep", TIMEOUT_SECS)
+/// Returns the verified state of the gpclient tunnel process.
+///
+/// The lock file is checked first because it is what gpclient itself uses. Its
+/// PID must still belong to a gpclient process; a dead PID or a PID reused by
+/// an unrelated process means the lock is stale. In that case fall back to a
+/// filtered process scan, which can still find a live tunnel whose lock was not
+/// rewritten yet.
+fn gpclient_running(lock_path: &Path) -> RunningProbe {
+    match std::fs::read_to_string(lock_path) {
+        Ok(text) => match lock_pid(&text) {
+            Some(pid) => match inspect_process(pid) {
+                ProcessProbe::Gpclient => RunningProbe::Running,
+                ProcessProbe::NotGpclient | ProcessProbe::Missing => scan_gpclient_processes(),
+                ProcessProbe::Unknown(error) => RunningProbe::Unknown(error),
+            },
+            None => scan_gpclient_processes(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => scan_gpclient_processes(),
+        Err(error) => RunningProbe::Unknown(format!("reading {}: {error}", lock_path.display())),
+    }
+}
+
+fn scan_gpclient_processes() -> RunningProbe {
+    let output = match limited("pgrep", PROBE_TIMEOUT_SECS)
         .args(["-x", "gpclient"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return RunningProbe::Unknown(
+                "pgrep not found; cannot verify the gpclient process".to_string(),
+            )
+        }
+        Err(error) => return RunningProbe::Unknown(format!("running pgrep: {error}")),
+    };
+    if let Some(error) = timed_out(&output, "pgrep -x gpclient", PROBE_TIMEOUT_SECS) {
+        return RunningProbe::Unknown(error);
+    }
+    match output.status.code() {
+        Some(0) => {}
+        // pgrep exits 1 when nothing matched; this is a definitive answer.
+        Some(1) => return RunningProbe::NotRunning,
+        _ => {
+            return RunningProbe::Unknown(error_message(
+                &combine_output(&output),
+                "pgrep -x gpclient",
+            ))
+        }
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut probe_error = None;
+    for pid in parse_pids(&text) {
+        match inspect_process(pid) {
+            ProcessProbe::Gpclient => return RunningProbe::Running,
+            ProcessProbe::NotGpclient | ProcessProbe::Missing => {}
+            ProcessProbe::Unknown(error) => probe_error = Some(error),
+        }
+    }
+    if let Some(error) = probe_error {
+        RunningProbe::Unknown(error)
+    } else {
+        RunningProbe::NotRunning
+    }
+}
+
+fn inspect_process(pid: u32) -> ProcessProbe {
+    let comm = match std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ProcessProbe::Missing,
+        Err(error) => return ProcessProbe::Unknown(format!("reading /proc/{pid}/comm: {error}")),
+    };
+    if comm.trim() != "gpclient" {
+        return ProcessProbe::NotGpclient;
+    }
+    let status = match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ProcessProbe::Missing,
+        Err(error) => return ProcessProbe::Unknown(format!("reading /proc/{pid}/status: {error}")),
+    };
+    let Some(uid) = proc_status_uid(&status) else {
+        return ProcessProbe::NotGpclient;
+    };
+    // gpclient normally runs as root through sudo; allow our own user too for
+    // manually started processes, but never an unrelated user's gpclient.
+    if !process_uid_allowed(uid, current_uid()) {
+        return ProcessProbe::NotGpclient;
+    }
+    if matches!(process_state(pid), Some('Z') | None) {
+        return ProcessProbe::Missing;
+    }
+    ProcessProbe::Gpclient
+}
+
+fn proc_status_uid(text: &str) -> Option<u32> {
+    text.lines().find_map(|line| {
+        line.strip_prefix("Uid:")?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    })
+}
+
+fn process_uid_allowed(uid: u32, self_uid: Option<u32>) -> bool {
+    uid == 0 || self_uid == Some(uid)
+}
+
+fn current_uid() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    proc_status_uid(&status)
+}
+
+fn process_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.trim_start().chars().next()
+}
+
+fn parse_pids(text: &str) -> Vec<u32> {
+    text.lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
 }
 
 fn lock_pid(text: &str) -> Option<u32> {
     text.trim().split(':').next()?.trim().parse().ok()
 }
 
-fn tun_ip() -> Option<String> {
-    const TIMEOUT_SECS: u64 = 5;
-    let output = limited("ip", TIMEOUT_SECS)
+fn tun_ip() -> IpProbe {
+    let output = match limited("ip", PROBE_TIMEOUT_SECS)
         .args(["-brief", "addr"])
         .output()
-        .ok()?;
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return IpProbe::Unknown(
+                "ip command not found; cannot verify the tunnel address".to_string(),
+            )
+        }
+        Err(error) => return IpProbe::Unknown(format!("running ip: {error}")),
+    };
+    if let Some(error) = timed_out(&output, "ip -brief addr", PROBE_TIMEOUT_SECS) {
+        return IpProbe::Unknown(error);
+    }
+    if !output.status.success() {
+        return IpProbe::Unknown(error_message(&combine_output(&output), "ip -brief addr"));
+    }
     let text = String::from_utf8_lossy(&output.stdout);
+    match parse_tun_ip(&text) {
+        Some(address) => IpProbe::Found(address),
+        None => IpProbe::Absent,
+    }
+}
+
+fn parse_tun_ip(text: &str) -> Option<String> {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let Some(interface) = parts.next() else {
             continue;
         };
-        if !interface.starts_with("tun") {
+        let Some(suffix) = interface.strip_prefix("tun") else {
+            continue;
+        };
+        if suffix.is_empty() || !suffix.chars().all(|character| character.is_ascii_digit()) {
             continue;
         }
         for part in parts {
@@ -628,11 +799,37 @@ pub fn sudo_needs_password(message: &str) -> bool {
         .contains("password is required")
 }
 
+/// Result of launching the background tunnel.
+#[derive(Debug)]
+pub enum GpclientStart {
+    /// The child survived the startup grace period and is considered running.
+    Running(Child),
+    /// The child exited immediately. The cookie has already been consumed from
+    /// stdin, so the caller still owns the original cookie and can retry it
+    /// after refreshing sudo credentials.
+    EarlyExit(GpclientEarlyExit),
+}
+
+#[derive(Debug)]
+pub struct GpclientEarlyExit {
+    pub status: ExitStatus,
+    pub log: Vec<String>,
+    /// True when a fresh `sudo -n` probe also fails. That is decided from the
+    /// probe's exit status rather than from localized sudo output, so a
+    /// password-required race is recognized in any locale.
+    pub needs_sudo: bool,
+}
+
+/// How long to watch a freshly spawned tunnel before calling it running. Only
+/// an immediate exit (expired sudo timestamp, rejected cookie, policy error)
+/// matters here; later failures are reaped by the normal tick loop.
+const GPCLIENT_START_GRACE: Duration = Duration::from_millis(500);
+
 /// Starts `sudo -n gpclient connect` in the background with its output in a log
 /// file. Sudo credentials must already be cached (see [`sudo_authenticate`]).
 /// `-n` is important: it turns an expired timestamp into an error instead of a
 /// terminal password prompt that would corrupt the TUI.
-pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Child, String> {
+pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<GpclientStart, String> {
     let log_path = gpclient_log_path().ok_or("cannot determine cache directory")?;
     if let Some(parent) = log_path.parent() {
         std::fs::create_dir_all(parent)
@@ -664,15 +861,49 @@ pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Chil
         .spawn()
         .map_err(|error| format!("failed to run sudo gpclient: {error}"))?;
 
+    // If sudo exits before gpclient reads the cookie the write can fail with
+    // EPIPE. Keep the error: an early exit is classified below, and a child
+    // that is still running without its cookie must not be treated as healthy.
+    let mut write_error = None;
     if let Some(mut stdin) = child.stdin.take() {
         if let Err(error) = stdin.write_all(cookie.as_bytes()) {
-            let mut guard = ChildGuard::new_group(child);
-            let _ = guard.terminate();
-            return Err(format!("failed to pass the cookie to gpclient: {error}"));
+            write_error = Some(error);
         }
     }
 
-    Ok(child)
+    if let Some(status) = wait_for_early_exit(&mut child, GPCLIENT_START_GRACE) {
+        let log = log_tail_from(&log_path, 20);
+        // Ask sudo again instead of parsing its (possibly localized) message.
+        let needs_sudo = !status.success() && !sudo_connect_ready();
+        return Ok(GpclientStart::EarlyExit(GpclientEarlyExit {
+            status,
+            log,
+            needs_sudo,
+        }));
+    }
+
+    if let Some(error) = write_error {
+        let mut guard = ChildGuard::new_group(child);
+        let _ = guard.terminate();
+        return Err(format!("failed to pass the cookie to gpclient: {error}"));
+    }
+
+    Ok(GpclientStart::Running(child))
+}
+
+fn wait_for_early_exit(child: &mut Child, grace: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub fn gpclient_log_path() -> Option<PathBuf> {
@@ -681,7 +912,15 @@ pub fn gpclient_log_path() -> Option<PathBuf> {
 
 pub fn gpclient_log_tail(max: usize) -> Result<Vec<String>, String> {
     let path = gpclient_log_path().ok_or("cannot determine cache directory")?;
-    let text = std::fs::read_to_string(&path)
+    read_log_tail(&path, max)
+}
+
+fn log_tail_from(path: &Path, max: usize) -> Vec<String> {
+    read_log_tail(path, max).unwrap_or_default()
+}
+
+fn read_log_tail(path: &Path, max: usize) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(path)
         .map_err(|error| format!("reading {}: {error}", path.display()))?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let start = lines.len().saturating_sub(max);
@@ -699,6 +938,11 @@ fn gpclient_args(portal: &str, username: &str) -> Vec<String> {
         // gpclient opens its own embedded WebKit window with an empty cookie
         // jar and Okta asks for credentials again.
         "--browser=auto".to_string(),
+        // gp-tui has no gateway selection UI (yet). Without this option
+        // gpclient prompts on stdin for a gateway, which can never work here
+        // because stdin already carries the auth cookie. Try gateways in the
+        // server-provided priority order instead, deterministically.
+        "--auto-gateway".to_string(),
     ];
     if !username.trim().is_empty() {
         args.push("--user".to_string());
@@ -930,8 +1174,47 @@ mod tests {
     fn gpclient_status_uses_both_process_and_tunnel_ip() {
         assert_eq!(gpclient_status(true, true), "Connected");
         assert_eq!(gpclient_status(true, false), "Connecting");
-        assert_eq!(gpclient_status(false, true), "Unknown");
+        // A tun address alone is not evidence that this gpclient owns it.
+        assert_eq!(gpclient_status(false, true), "Disconnected");
         assert_eq!(gpclient_status(false, false), "Disconnected");
+    }
+
+    #[test]
+    fn parses_tun_addresses_and_ignores_unrelated_interfaces() {
+        assert_eq!(
+            parse_tun_ip("tun0             UP             10.8.0.2/24\n").as_deref(),
+            Some("10.8.0.2")
+        );
+        assert_eq!(
+            parse_tun_ip(
+                "eth0 UP 192.168.1.20/24\nwg0 UNKNOWN 10.9.0.1/24\ntun12 UP 172.16.0.5/16\n"
+            )
+            .as_deref(),
+            Some("172.16.0.5")
+        );
+        assert_eq!(
+            parse_tun_ip("lo UNKNOWN 127.0.0.1/8\nwg0 UNKNOWN 10.9.0.1/24\n"),
+            None
+        );
+        // Not a tun interface even though the name starts with "tun".
+        assert_eq!(parse_tun_ip("tunnel0 UP 10.8.0.2/24\n"), None);
+    }
+
+    #[test]
+    fn parses_process_uid_and_pid_lists() {
+        assert_eq!(
+            proc_status_uid("Name:\tgpclient\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n"),
+            Some(0)
+        );
+        assert_eq!(
+            proc_status_uid("Uid:\t1000\t1000\t1000\t1000\n"),
+            Some(1000)
+        );
+        assert_eq!(proc_status_uid("Name:\tgpclient\n"), None);
+        assert!(process_uid_allowed(0, Some(1000)));
+        assert!(process_uid_allowed(1000, Some(1000)));
+        assert!(!process_uid_allowed(1001, Some(1000)));
+        assert_eq!(parse_pids("12\n34\n\nnot-a-pid\n"), vec![12, 34]);
     }
 
     #[test]
@@ -943,6 +1226,7 @@ mod tests {
                 "connect",
                 "--cookie-on-stdin",
                 "--browser=auto",
+                "--auto-gateway",
                 "vpn.example.com"
             ]
         );
@@ -953,6 +1237,7 @@ mod tests {
                 "connect",
                 "--cookie-on-stdin",
                 "--browser=auto",
+                "--auto-gateway",
                 "--user",
                 "user@example.com",
                 "vpn.example.com"
@@ -1100,5 +1385,252 @@ mod tests {
         assert_eq!(parse_ssl_only("SSL-only: enabled"), Some(true));
         assert_eq!(parse_ssl_only("SSL only: no"), Some(false));
         assert_eq!(parse_ssl_only("something else"), None);
+    }
+
+    static FAKE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static FAKE_ENV_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn fake_env_lock() -> std::sync::MutexGuard<'static, ()> {
+        FAKE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Prepends a temporary directory to PATH and points the cache at it. The
+    /// real PATH is kept behind the fake directory so unrelated commands in
+    /// parallel tests still resolve.
+    struct FakeEnv {
+        dir: PathBuf,
+        old_path: Option<std::ffi::OsString>,
+        old_cache: Option<std::ffi::OsString>,
+    }
+
+    impl FakeEnv {
+        fn new(tag: &str) -> Self {
+            let sequence = FAKE_ENV_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "gp-tui-client-{}-{sequence}-{tag}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create fake bin directory");
+
+            let old_path = std::env::var_os("PATH");
+            let old_cache = std::env::var_os("XDG_CACHE_HOME");
+            let mut paths = vec![dir.clone()];
+            if let Some(path) = &old_path {
+                paths.extend(std::env::split_paths(path));
+            }
+            std::env::set_var("PATH", std::env::join_paths(paths).expect("join fake PATH"));
+            std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
+
+            Self {
+                dir,
+                old_path,
+                old_cache,
+            }
+        }
+
+        fn script(&self, name: &str, body: &str) {
+            let path = self.dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fake script");
+            let mut permissions = std::fs::metadata(&path)
+                .expect("fake script metadata")
+                .permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).expect("make fake script executable");
+        }
+
+        fn fake_gpclient(&self) -> Child {
+            let path = self.dir.join("gpclient");
+            std::fs::copy("/bin/sleep", &path).expect("copy fake gpclient binary");
+            let mut permissions = std::fs::metadata(&path)
+                .expect("fake gpclient metadata")
+                .permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).expect("make fake gpclient executable");
+            Command::new(&path)
+                .arg("30")
+                .spawn()
+                .expect("spawn fake gpclient")
+        }
+    }
+
+    impl Drop for FakeEnv {
+        fn drop(&mut self) {
+            match &self.old_path {
+                Some(path) => std::env::set_var("PATH", path),
+                None => std::env::remove_var("PATH"),
+            }
+            match &self.old_cache {
+                Some(path) => std::env::set_var("XDG_CACHE_HOME", path),
+                None => std::env::remove_var("XDG_CACHE_HOME"),
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn gpclient_start_reports_an_immediate_sudo_exit_as_password_required() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("sudo-exit");
+        env.script("sudo", "echo 'sudo: a password is required' >&2\nexit 1");
+
+        match gpclient_start("cookie-value", "vpn.example.com", "") {
+            Ok(GpclientStart::EarlyExit(exit)) => {
+                assert!(!exit.status.success());
+                assert!(exit.needs_sudo);
+                assert!(
+                    exit.log
+                        .iter()
+                        .any(|line| line.contains("password is required")),
+                    "log should explain the early exit: {:?}",
+                    exit.log
+                );
+            }
+            Ok(GpclientStart::Running(child)) => {
+                let mut guard = ChildGuard::new_group(child);
+                let _ = guard.terminate();
+                panic!("sudo exited immediately but was reported as a running tunnel");
+            }
+            Err(error) => panic!("unexpected start error: {error}"),
+        }
+    }
+
+    #[test]
+    fn gpclient_start_distinguishes_a_real_early_failure_from_sudo_password() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("gpclient-exit");
+        env.script(
+            "sudo",
+            "case \"$*\" in\n  *--help*) exit 0 ;;\nesac\necho 'gpclient: cookie rejected' >&2\nexit 2",
+        );
+
+        match gpclient_start("cookie-value", "vpn.example.com", "") {
+            Ok(GpclientStart::EarlyExit(exit)) => {
+                assert_eq!(exit.status.code(), Some(2));
+                assert!(!exit.needs_sudo);
+                assert!(exit.log.iter().any(|line| line.contains("cookie rejected")));
+            }
+            Ok(GpclientStart::Running(child)) => {
+                let mut guard = ChildGuard::new_group(child);
+                let _ = guard.terminate();
+                panic!("failing gpclient was reported as a running tunnel");
+            }
+            Err(error) => panic!("unexpected start error: {error}"),
+        }
+    }
+
+    #[test]
+    fn gpclient_start_returns_a_child_that_survives_the_grace_period() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("gpclient-running");
+        env.script("sudo", "exec sleep 30");
+
+        match gpclient_start("cookie-value", "vpn.example.com", "") {
+            Ok(GpclientStart::Running(child)) => {
+                let pid = child.id();
+                {
+                    let mut guard = ChildGuard::new_group(child);
+                    let _ = guard.terminate();
+                }
+                assert!(!Path::new(&format!("/proc/{pid}")).exists());
+            }
+            Ok(GpclientStart::EarlyExit(exit)) => {
+                panic!("live tunnel reported as early exit: {exit:?}")
+            }
+            Err(error) => panic!("unexpected start error: {error}"),
+        }
+    }
+
+    #[test]
+    fn gpclient_snapshot_ignores_unrelated_tun_ip_when_the_lock_pid_is_reused() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("lock-reused");
+        env.script("ip", "printf 'tun0 UP 10.8.0.2/24\\n'");
+        env.script("pgrep", "exit 1");
+        let lock = env.dir.join("gpclient.lock");
+        std::fs::write(&lock, format!("{}:1234\n", std::process::id())).unwrap();
+
+        let snapshot = gpclient_snapshot_at(&lock);
+
+        assert_eq!(snapshot.status, "Disconnected");
+        assert!(snapshot.details.ip.is_empty());
+        assert!(snapshot.error.is_none());
+    }
+
+    #[test]
+    fn gpclient_snapshot_requires_a_verified_process_before_using_a_tun_ip() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("verified-process");
+        env.script("ip", "printf 'tun0 UP 10.8.0.2/24\\n'");
+        let mut child = env.fake_gpclient();
+        let lock = env.dir.join("gpclient.lock");
+        std::fs::write(&lock, format!("{}:1234\n", child.id())).unwrap();
+
+        let snapshot = gpclient_snapshot_at(&lock);
+
+        assert_eq!(snapshot.status, "Connected");
+        assert_eq!(snapshot.details.ip, "10.8.0.2");
+        assert!(snapshot.error.is_none());
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn gpclient_snapshot_surfaces_an_ip_probe_failure_instead_of_guessing() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("ip-timeout");
+        env.script("ip", "exit 124");
+        let mut child = env.fake_gpclient();
+        let lock = env.dir.join("gpclient.lock");
+        std::fs::write(&lock, format!("{}:1234\n", child.id())).unwrap();
+
+        let snapshot = gpclient_snapshot_at(&lock);
+
+        assert_eq!(snapshot.status, "Unknown");
+        assert!(snapshot
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("ip -brief addr timed out")));
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn gpclient_snapshot_surfaces_a_pgrep_probe_failure_when_the_lock_is_missing() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("pgrep-timeout");
+        env.script("pgrep", "exit 124");
+        env.script("ip", "printf 'eth0 UP 192.168.1.20/24\\n'");
+        let lock = env.dir.join("missing.lock");
+
+        let snapshot = gpclient_snapshot_at(&lock);
+
+        assert_eq!(snapshot.status, "Unknown");
+        assert!(snapshot
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("pgrep -x gpclient timed out")));
+    }
+
+    #[test]
+    fn gpclient_snapshot_without_a_process_or_tun_is_disconnected() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("no-tunnel");
+        env.script("pgrep", "exit 1");
+        env.script(
+            "ip",
+            "printf 'eth0 UP 192.168.1.20/24\\nwg0 UNKNOWN 10.9.0.1/24\\n'",
+        );
+        let lock = env.dir.join("missing.lock");
+
+        let snapshot = gpclient_snapshot_at(&lock);
+
+        assert_eq!(snapshot.status, "Disconnected");
+        assert!(snapshot.details.ip.is_empty());
+        assert!(snapshot.error.is_none());
     }
 }

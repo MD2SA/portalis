@@ -1575,8 +1575,16 @@ mod tests {
         let status = wait_for_early_exit(&mut guard, Duration::from_secs(2))
             .expect("leader should exit during startup grace");
         assert_eq!(status.code(), Some(17));
+        let mut stopped = false;
+        for _ in 0..100 {
+            if matches!(process_state(member_pid), None | Some('Z')) {
+                stopped = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(
-            matches!(process_state(member_pid), None | Some('Z')),
+            stopped,
             "early-exit helper is still running: state={:?}",
             process_state(member_pid)
         );

@@ -1,4 +1,4 @@
-use super::{App, Backend, Field, Modal, Page, PendingQuit, VpnState};
+use super::{App, Backend, Field, Modal, NoticeKind, Page, PendingQuit, VpnState};
 use crate::client;
 use crate::keymap::{self, Action as KeyAction};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -183,11 +183,14 @@ impl App {
             }
             KeyAction::ToggleLogWrap => {
                 self.log_wrap = !self.log_wrap;
-                self.set_notice(if self.log_wrap {
-                    "Log wrap on"
-                } else {
-                    "Log wrap off"
-                });
+                self.set_notice_kind(
+                    if self.log_wrap {
+                        "Log wrap on"
+                    } else {
+                        "Log wrap off"
+                    },
+                    NoticeKind::Info,
+                );
             }
             KeyAction::LogPageUp => self.scroll_logs(LOG_PAGE_ROWS),
             KeyAction::LogPageDown => self.scroll_logs(-LOG_PAGE_ROWS),
@@ -488,7 +491,7 @@ impl App {
             self.connection.terminate_child();
             self.should_quit = true;
         } else {
-            self.set_notice("Disconnect failed; not quitting");
+            self.set_notice_kind("Disconnect failed; not quitting", NoticeKind::Error);
         }
     }
 
@@ -514,18 +517,33 @@ impl App {
     }
 
     pub(super) fn set_notice(&mut self, message: impl Into<String>) {
-        self.notice = Some((message.into(), Instant::now() + Duration::from_secs(3)));
+        self.set_notice_kind(message, NoticeKind::Success);
+    }
+
+    pub(crate) fn set_notice_kind(&mut self, message: impl Into<String>, kind: NoticeKind) {
+        self.notice = Some((
+            message.into(),
+            kind,
+            Instant::now() + Duration::from_secs(3),
+        ));
     }
 
     pub fn notice(&self) -> Option<&str> {
         self.notice
             .as_ref()
-            .filter(|(_, until)| Instant::now() < *until)
-            .map(|(message, _)| message.as_str())
+            .filter(|(_, _, until)| Instant::now() < *until)
+            .map(|(message, _, _)| message.as_str())
+    }
+
+    pub fn notice_kind(&self) -> Option<NoticeKind> {
+        self.notice
+            .as_ref()
+            .filter(|(_, _, until)| Instant::now() < *until)
+            .map(|(_, kind, _)| *kind)
     }
 
     pub(super) fn clear_notice(&mut self) {
-        if let Some((_, until)) = &self.notice {
+        if let Some((_, _, until)) = &self.notice {
             if Instant::now() >= *until {
                 self.notice = None;
             }

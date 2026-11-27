@@ -72,6 +72,14 @@ pub enum Modal {
     Sudo(SudoPrompt),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Success,
+    Info,
+    Warning,
+    Error,
+}
+
 /// Password prompt shown inside the TUI. The password is kept as bytes so it
 /// can be overwritten before release; it is never written to disk or logs.
 pub struct SudoPrompt {
@@ -150,7 +158,7 @@ pub struct App {
     pub input: String,
     pub tick: u64,
     pub gpclient_log: Option<std::path::PathBuf>,
-    notice: Option<(String, Instant)>,
+    notice: Option<(String, NoticeKind, Instant)>,
     pending_quit: Option<PendingQuit>,
     sudo_prompt_pending: bool,
     tx: Sender<Msg>,
@@ -226,7 +234,7 @@ impl App {
 
     pub fn report_startup_warning(&mut self, warning: String) {
         self.push_log(format!("config warning: {warning}"));
-        self.set_notice("Config warning; see logs");
+        self.set_notice_kind("Config warning; see logs", NoticeKind::Warning);
     }
 
     pub fn run(&mut self, terminal: &mut DefaultTerminal, shutdown: Arc<AtomicBool>) -> Result<()> {

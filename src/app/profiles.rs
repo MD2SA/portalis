@@ -1,4 +1,4 @@
-use super::{App, Backend, BackendPreference, Details, Field, Modal, Page, VpnState};
+use super::{App, Backend, BackendPreference, Details, Field, Modal, NoticeKind, Page, VpnState};
 use crate::client;
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -48,7 +48,7 @@ impl App {
 
     pub(super) fn block_profile_change_if_active(&mut self, action: &str) -> bool {
         if self.connection.is_active() || self.log_collect_inflight || self.connection.has_child() {
-            self.set_notice(format!("Disconnect before {action}"));
+            self.set_notice_kind(format!("Disconnect before {action}"), NoticeKind::Warning);
             self.push_log(format!("cannot {action} while connected/busy"));
             return true;
         }
@@ -87,7 +87,7 @@ impl App {
         let name = self.cfg.unique_profile_name();
         let previous = self.cfg.clone();
         if let Err(error) = self.cfg.add_profile(name.clone(), String::new()) {
-            self.set_notice(error);
+            self.set_notice_kind(error, NoticeKind::Warning);
             return;
         }
         if !self.save_config() {
@@ -136,13 +136,13 @@ impl App {
                 self.error = None;
                 self.set_notice("Profile renamed");
             }
-            Err(error) => self.set_notice(error),
+            Err(error) => self.set_notice_kind(error, NoticeKind::Warning),
         }
     }
 
     pub(super) fn request_delete_profile(&mut self) {
         if self.cfg.profiles.len() <= 1 {
-            self.set_notice("At least one profile is required");
+            self.set_notice_kind("At least one profile is required", NoticeKind::Warning);
             return;
         }
         let Some(name) = self.selected_profile_name() else {

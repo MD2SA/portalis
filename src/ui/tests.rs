@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{App, Field, Modal, SudoAction, SudoPrompt};
+use crate::app::{App, Field, Modal, NoticeKind, SudoAction, SudoPrompt};
 use crate::client::Backend;
 use crate::config::{Config, Profile};
 use crate::model::{Page, VpnState};
@@ -165,6 +165,25 @@ fn footer_hints_fit_narrow_terminal_on_every_page() {
         assert!(
             footer.contains("? all keys"),
             "help hint missing on {page:?}: {footer:?}"
+        );
+    }
+}
+
+#[test]
+fn notices_show_a_symbol_matching_their_severity() {
+    let success_symbol = if ascii_mode() { "*" } else { "✓" };
+    for (kind, symbol, message) in [
+        (NoticeKind::Success, success_symbol, "Connected"),
+        (NoticeKind::Info, "i", "Authentication cancelled"),
+        (NoticeKind::Warning, "!", "Config warning"),
+        (NoticeKind::Error, "x", "Disconnect failed"),
+    ] {
+        let mut app = status_app(VpnState::Disconnected);
+        app.set_notice_kind(message, kind);
+        let footer = render_rows(&app, 80, 24).pop().unwrap();
+        assert!(
+            footer.contains(symbol) && footer.contains(message),
+            "notice {kind:?} should have {symbol:?}: {footer:?}"
         );
     }
 }

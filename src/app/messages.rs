@@ -1,4 +1,4 @@
-use super::{App, Backend, Msg, SudoAction, VpnState};
+use super::{App, Backend, Msg, NoticeKind, SudoAction, VpnState};
 use crate::client;
 use crate::connection::AuthCancelReason;
 
@@ -249,7 +249,7 @@ impl App {
                     Err(error) => {
                         self.push_log(format!("diagnostics failed: {error}"));
                         self.error = Some(error);
-                        self.set_notice("Diagnostics failed");
+                        self.set_notice_kind("Diagnostics failed", NoticeKind::Error);
                     }
                 }
             }
@@ -277,7 +277,7 @@ impl App {
                     }
                     Err(error) => {
                         self.push_log(format!("SSL-only change failed: {error}"));
-                        self.set_notice("SSL-only change failed");
+                        self.set_notice_kind("SSL-only change failed", NoticeKind::Error);
                     }
                 }
             }
@@ -298,11 +298,11 @@ impl App {
             AuthCancelReason::Timeout => {
                 self.error = Some("authentication timed out".to_string());
                 self.push_log("Authentication timed out".to_string());
-                self.set_notice("Authentication timed out");
+                self.set_notice_kind("Authentication timed out", NoticeKind::Warning);
             }
             AuthCancelReason::User => {
                 self.push_log("Authentication cancelled".to_string());
-                self.set_notice("Authentication cancelled");
+                self.set_notice_kind("Authentication cancelled", NoticeKind::Info);
             }
         }
 

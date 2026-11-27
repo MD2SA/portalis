@@ -1,4 +1,4 @@
-use super::{App, Backend, Modal, Msg, Page, SudoAction, SudoPrompt};
+use super::{App, Backend, Modal, Msg, NoticeKind, Page, SudoAction, SudoPrompt};
 use crate::client;
 use crate::connection::ChildGuard;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -101,7 +101,7 @@ impl App {
             "Cancelling authentication..."
         };
         self.push_log(message.to_string());
-        self.set_notice("Cancelling authentication");
+        self.set_notice_kind("Cancelling authentication", NoticeKind::Info);
     }
 
     pub(super) fn check_auth_timeout(&mut self) {
@@ -364,7 +364,7 @@ impl App {
         self.pending_quit = None;
         self.connection.cancel_sudo();
         self.push_log("sudo authentication cancelled".to_string());
-        self.set_notice("Sudo cancelled");
+        self.set_notice_kind("Sudo cancelled", NoticeKind::Warning);
     }
 
     pub(super) fn sudo_authenticated(&mut self) {
@@ -383,7 +383,7 @@ impl App {
                 } else {
                     self.connection.disconnected();
                     self.push_log("authentication cookie expired; reconnect".to_string());
-                    self.set_notice("Authentication expired");
+                    self.set_notice_kind("Authentication expired", NoticeKind::Warning);
                 }
             }
             SudoAction::Disconnect => self.begin_gpclient_disconnect(),

@@ -1,5 +1,5 @@
 use super::shared::*;
-use crate::app::{App, Modal, Page, VpnState};
+use crate::app::{App, Modal, NoticeKind, Page, VpnState};
 use crate::client::Backend;
 use crate::keymap;
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
@@ -290,10 +290,21 @@ pub(super) fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let width = area.width as usize;
     if matches!(&app.modal, Modal::None) {
         if let Some(notice) = app.notice() {
-            let prefix = if ascii_mode() { "* " } else { "✓ " };
+            let (prefix, color) = match app.notice_kind().unwrap_or(NoticeKind::Info) {
+                NoticeKind::Success => {
+                    if ascii_mode() {
+                        ("* ", Color::Green)
+                    } else {
+                        ("✓ ", Color::Green)
+                    }
+                }
+                NoticeKind::Info => ("i ", Color::Cyan),
+                NoticeKind::Warning => ("! ", Color::Yellow),
+                NoticeKind::Error => ("x ", Color::Red),
+            };
             let text = truncate(&format!("{prefix}{notice}"), width);
             frame.render_widget(
-                Paragraph::new(text).style(Style::default().fg(tint(Color::Green))),
+                Paragraph::new(text).style(Style::default().fg(tint(color))),
                 area,
             );
             return;

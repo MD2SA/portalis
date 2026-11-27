@@ -1,4 +1,4 @@
-use super::{normalize_portal, App, Field, Modal, Page};
+use super::{normalize_portal, App, Field, Modal, NoticeKind, Page};
 
 impl App {
     pub(super) fn save_config(&mut self) -> bool {
@@ -7,7 +7,7 @@ impl App {
             Err(error) => {
                 self.push_log(format!("could not save config: {error}"));
                 self.error = Some(format!("could not save config: {error}"));
-                self.set_notice("Config not saved; see logs");
+                self.set_notice_kind("Config not saved; see logs", NoticeKind::Error);
                 false
             }
         }
@@ -36,7 +36,7 @@ impl App {
             value = normalize_portal(&value);
             if value.is_empty() {
                 self.error = Some("Portal cannot be empty".to_string());
-                self.set_notice("Portal cannot be empty");
+                self.set_notice_kind("Portal cannot be empty", NoticeKind::Warning);
                 return;
             }
         }

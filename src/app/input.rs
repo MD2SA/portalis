@@ -7,8 +7,40 @@ use std::time::{Duration, Instant};
 const SIGNAL_QUIT_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_QUIT_TIMEOUT: Duration = Duration::from_secs(90);
 
+// The log viewport height is only known while drawing, and `App` has no
+// terminal-dimension fields. Keys therefore use a fixed page-sized fallback:
+// page keys move 20 rendered rows and Ctrl+u/Ctrl+d move half of that. The
+// renderer clamps the result to the real visual-row count.
+const LOG_PAGE_ROWS: isize = 20;
+const LOG_HALF_PAGE_ROWS: isize = 10;
+
+// The log page only has `log_follow` and `log_from_bottom` to remember its
+// scroll position. While paused, `log_from_bottom` stores an absolute anchor
+// (the number of filtered log lines before the viewport's bottom edge) plus a
+// biased visual-row delta. The anchor keeps a paused view frozen when new log
+// lines arrive; the delta lets up/down and page keys move by rendered rows.
+// Keep these constants in sync with `src/ui/logs.rs`.
+const LOG_SCROLL_DELTA_BITS: u32 = 16;
+const LOG_SCROLL_DELTA_BIAS: isize = 1 << (LOG_SCROLL_DELTA_BITS - 1);
+const LOG_SCROLL_DELTA_MASK: usize = (1 << LOG_SCROLL_DELTA_BITS) - 1;
+
+fn encode_log_scroll(anchor: usize, delta: isize) -> usize {
+    let delta = delta.clamp(
+        -LOG_SCROLL_DELTA_BIAS,
+        LOG_SCROLL_DELTA_BIAS.saturating_sub(1),
+    );
+    let biased = (delta + LOG_SCROLL_DELTA_BIAS) as usize;
+    (anchor << LOG_SCROLL_DELTA_BITS) | (biased & LOG_SCROLL_DELTA_MASK)
+}
+
+fn decode_log_scroll(value: usize) -> (usize, isize) {
+    let anchor = value >> LOG_SCROLL_DELTA_BITS;
+    let biased = (value & LOG_SCROLL_DELTA_MASK) as isize;
+    (anchor, biased - LOG_SCROLL_DELTA_BIAS)
+}
+
 impl App {
-    pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
+    pub(crate) fn handle_key(&mut self, key: KeyEvent) -> bool {
         self.sync_sudo_prompt();
         if self.sudo_prompt().is_some() {
             return self.handle_sudo_key(key);
@@ -131,15 +163,21 @@ impl App {
             KeyAction::MoveUp => self.move_up(),
             KeyAction::LogsTop => {
                 self.log_follow = false;
-                self.log_from_bottom = self.logs.len();
+                self.log_from_bottom = encode_log_scroll(0, 0);
             }
             KeyAction::LogsBottom => {
                 self.log_follow = true;
                 self.log_from_bottom = 0;
             }
             KeyAction::ToggleLogFollow => {
-                self.log_follow = !self.log_follow;
                 if self.log_follow {
+                    // Anchor the current bottom so later log lines cannot
+                    // move the paused viewport.
+                    let anchor = self.filtered_log_count();
+                    self.log_follow = false;
+                    self.log_from_bottom = encode_log_scroll(anchor, 0);
+                } else {
+                    self.log_follow = true;
                     self.log_from_bottom = 0;
                 }
             }
@@ -151,16 +189,16 @@ impl App {
                     "Log wrap off"
                 });
             }
-            KeyAction::LogPageUp => self.scroll_logs(10),
-            KeyAction::LogPageDown => self.scroll_logs(-10),
+            KeyAction::LogPageUp => self.scroll_logs(LOG_PAGE_ROWS),
+            KeyAction::LogPageDown => self.scroll_logs(-LOG_PAGE_ROWS),
             KeyAction::ConfigActivate => match self.config_index {
                 0 => self.begin_edit(Field::Portal),
                 1 => self.begin_edit(Field::Username),
                 2 => self.cycle_backend(),
                 _ => self.toggle_ssl_only(),
             },
-            KeyAction::LogHalfPageDown => self.scroll_logs(-10),
-            KeyAction::LogHalfPageUp => self.scroll_logs(10),
+            KeyAction::LogHalfPageDown => self.scroll_logs(-LOG_HALF_PAGE_ROWS),
+            KeyAction::LogHalfPageUp => self.scroll_logs(LOG_HALF_PAGE_ROWS),
         }
         false
     }
@@ -220,14 +258,59 @@ impl App {
     }
 
     pub(super) fn scroll_logs(&mut self, delta: isize) {
-        if delta > 0 {
-            self.log_follow = false;
-            self.log_from_bottom = self.log_from_bottom.saturating_add(delta as usize);
-        } else {
-            self.log_from_bottom = self.log_from_bottom.saturating_sub((-delta) as usize);
-            if self.log_from_bottom == 0 {
-                self.log_follow = true;
+        if delta == 0 {
+            return;
+        }
+        let filtered_len = self.filtered_log_count();
+        if self.log_follow {
+            // Down at the live bottom is a no-op; up freezes the current
+            // bottom edge first so later entries do not shift the view.
+            if delta < 0 {
+                return;
             }
+            self.log_follow = false;
+            self.log_from_bottom = encode_log_scroll(filtered_len, -delta);
+            return;
+        }
+
+        let (anchor, current) = decode_log_scroll(self.log_from_bottom);
+        let anchor = anchor.min(filtered_len);
+        let mut next = current.saturating_sub(delta);
+        if !self.log_wrap {
+            // Without wrapping every filtered line is exactly one rendered
+            // row, so the visual bounds are known here and overscroll can be
+            // discarded instead of accumulating at the top or bottom.
+            next = next.clamp(-(anchor as isize), filtered_len as isize - anchor as isize);
+            if next >= filtered_len as isize - anchor as isize {
+                self.log_follow = true;
+                self.log_from_bottom = 0;
+                return;
+            }
+        } else if anchor == 0 && next < 0 {
+            next = 0;
+        }
+        // Reaching or passing the bottom edge of the filtered content resumes
+        // following.
+        if delta < 0 && anchor >= filtered_len && next >= 0 {
+            self.log_follow = true;
+            self.log_from_bottom = 0;
+            return;
+        }
+        self.log_from_bottom = encode_log_scroll(anchor, next);
+    }
+
+    /// Number of log lines left after the applied search filter. `log_from_bottom`
+    /// anchors to this count so a paused view does not move when new lines arrive.
+    fn filtered_log_count(&self) -> usize {
+        match self.log_search.as_deref().filter(|query| !query.is_empty()) {
+            Some(query) => {
+                let query = query.to_lowercase();
+                self.logs
+                    .iter()
+                    .filter(|line| line.to_lowercase().contains(&query))
+                    .count()
+            }
+            None => self.logs.len(),
         }
     }
 

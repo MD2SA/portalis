@@ -7,6 +7,28 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 use ratatui::Frame;
+use std::collections::VecDeque;
+use unicode_width::UnicodeWidthChar;
+
+// Keep these in sync with `src/app/input.rs`. A paused log view stores an
+// absolute filtered-line anchor plus a biased visual-row delta so new log lines
+// cannot move it.
+const LOG_SCROLL_DELTA_BITS: u32 = 16;
+const LOG_SCROLL_DELTA_BIAS: isize = 1 << (LOG_SCROLL_DELTA_BITS - 1);
+const LOG_SCROLL_DELTA_MASK: usize = (1 << LOG_SCROLL_DELTA_BITS) - 1;
+
+fn decode_log_scroll(value: usize) -> (usize, isize) {
+    let anchor = value >> LOG_SCROLL_DELTA_BITS;
+    let biased = (value & LOG_SCROLL_DELTA_MASK) as isize;
+    (anchor, biased - LOG_SCROLL_DELTA_BIAS)
+}
+
+pub(super) struct LogView {
+    pub(super) lines: Vec<Line<'static>>,
+    pub(super) match_count: usize,
+    pub(super) offset: usize,
+    pub(super) max_offset: usize,
+}
 
 pub(super) fn draw_logs_page(frame: &mut Frame, app: &App, area: Rect) {
     let searching = matches!(&app.modal, Modal::Search);
@@ -20,51 +42,14 @@ pub(super) fn draw_logs_page(frame: &mut Frame, app: &App, area: Rect) {
         (area, None)
     };
 
-    let height = log_area.height.saturating_sub(2) as usize;
-    // While the search modal is open, filter live from the editable input so
-    // the match count and the visible rows agree with what is being typed.
-    let query = if searching {
-        Some(app.input.trim().to_lowercase())
-    } else {
-        app.log_search.as_deref().map(str::to_lowercase)
-    };
-    let mut match_count = 0;
-    let lines: Vec<Line> = if app.logs.is_empty() {
-        vec![Line::raw("(no logs yet)")]
-    } else {
-        let filtered: Vec<&String> = match query.as_deref().filter(|query| !query.is_empty()) {
-            Some(query) => app
-                .logs
-                .iter()
-                .filter(|line| line.to_lowercase().contains(query))
-                .collect(),
-            None => app.logs.iter().collect(),
-        };
-        match_count = filtered.len();
-        if filtered.is_empty() {
-            let typed = if searching {
-                app.input.as_str()
-            } else {
-                app.log_search.as_deref().unwrap_or("")
-            };
-            vec![Line::from(Span::styled(
-                format!("(no log lines match \"{typed}\")"),
-                Style::default().fg(tint(Color::DarkGray)),
-            ))]
-        } else {
-            filtered
-                .into_iter()
-                .map(|line| Line::raw(line.clone()))
-                .collect()
-        }
-    };
-
-    let max_offset = lines.len().saturating_sub(height.max(1));
-    let offset = if app.log_follow {
-        max_offset
-    } else {
-        max_offset.saturating_sub(app.log_from_bottom)
-    };
+    let view = log_view(app, log_area);
+    let LogView {
+        lines,
+        match_count,
+        offset,
+        max_offset,
+        ..
+    } = view;
 
     let title_query = if searching {
         Some(app.input.trim())
@@ -113,6 +98,163 @@ pub(super) fn draw_logs_page(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(prompt_area) = prompt_area {
         draw_search_prompt(frame, prompt_area, &app.input, match_count);
     }
+}
+
+/// Build the filtered log lines and the visual-row scroll metrics for `area`.
+/// `area` includes the paragraph block borders; wrapping and scrolling use the
+/// inner content width/height.
+pub(super) fn log_view(app: &App, area: Rect) -> LogView {
+    let searching = matches!(&app.modal, Modal::Search);
+    // While the search modal is open, filter live from the editable input so
+    // the match count and the visible rows agree with what is being typed.
+    let query = if searching {
+        Some(app.input.trim().to_lowercase())
+    } else {
+        app.log_search.as_deref().map(str::to_lowercase)
+    };
+    let mut match_count = 0;
+    let lines: Vec<Line> = if app.logs.is_empty() {
+        vec![Line::raw("(no logs yet)")]
+    } else {
+        let filtered: Vec<&String> = match query.as_deref().filter(|query| !query.is_empty()) {
+            Some(query) => app
+                .logs
+                .iter()
+                .filter(|line| line.to_lowercase().contains(query))
+                .collect(),
+            None => app.logs.iter().collect(),
+        };
+        match_count = filtered.len();
+        if filtered.is_empty() {
+            let typed = if searching {
+                app.input.as_str()
+            } else {
+                app.log_search.as_deref().unwrap_or("")
+            };
+            vec![Line::from(Span::styled(
+                format!("(no log lines match \"{typed}\")"),
+                Style::default().fg(tint(Color::DarkGray)),
+            ))]
+        } else {
+            filtered
+                .into_iter()
+                .map(|line| Line::raw(line.clone()))
+                .collect()
+        }
+    };
+
+    let content_height = area.height.saturating_sub(2) as usize;
+    let content_width = area.width.saturating_sub(2) as usize;
+    let row_counts: Vec<usize> = lines
+        .iter()
+        .map(|line| {
+            if app.log_wrap {
+                wrapped_row_count(&line.to_string(), content_width)
+            } else {
+                1
+            }
+        })
+        .collect();
+    let total_rows: usize = row_counts.iter().sum();
+    let visible_height = content_height.max(1);
+    let max_offset = total_rows.saturating_sub(visible_height);
+    let offset = if app.log_follow {
+        max_offset
+    } else {
+        let (anchor, delta) = decode_log_scroll(app.log_from_bottom);
+        let anchor = anchor.min(row_counts.len());
+        let base: usize = row_counts[..anchor].iter().sum();
+        let edge = if delta >= 0 {
+            base.saturating_add(delta as usize)
+        } else {
+            base.saturating_sub(delta.unsigned_abs())
+        };
+        edge.saturating_sub(visible_height).min(max_offset)
+    };
+
+    LogView {
+        lines,
+        match_count,
+        offset,
+        max_offset,
+    }
+}
+
+/// Count the rendered rows of one logical line for `Paragraph` word wrapping.
+/// This mirrors Ratatui's `Wrap { trim: false }` behaviour closely enough for
+/// scroll metrics without enabling its unstable `line_count` feature.
+fn wrapped_row_count(text: &str, max_width: usize) -> usize {
+    if max_width == 0 {
+        return 0;
+    }
+
+    let mut pending_word: Vec<char> = Vec::new();
+    let mut pending_whitespace: VecDeque<char> = VecDeque::new();
+    let mut pending_line: Vec<char> = Vec::new();
+    let mut line_width = 0;
+    let mut word_width = 0;
+    let mut whitespace_width = 0;
+    let mut non_whitespace_previous = false;
+    let mut wrapped = 0;
+
+    for grapheme in text.chars() {
+        let is_whitespace = grapheme.is_whitespace();
+        let symbol_width = grapheme.width().unwrap_or(0);
+        if symbol_width > max_width {
+            continue;
+        }
+
+        let word_found = non_whitespace_previous && is_whitespace;
+        let untrimmed_overflow =
+            pending_line.is_empty() && word_width + whitespace_width + symbol_width > max_width;
+        if word_found || untrimmed_overflow {
+            pending_line.extend(pending_whitespace.drain(..));
+            line_width += whitespace_width;
+            pending_line.append(&mut pending_word);
+            line_width += word_width;
+            pending_whitespace.clear();
+            whitespace_width = 0;
+            word_width = 0;
+        }
+
+        let line_full = line_width >= max_width;
+        let pending_word_overflow =
+            symbol_width > 0 && line_width + whitespace_width + word_width >= max_width;
+        if line_full || pending_word_overflow {
+            let mut remaining_width = max_width.saturating_sub(line_width);
+            wrapped += 1;
+            pending_line.clear();
+            line_width = 0;
+            while let Some(&grapheme) = pending_whitespace.front() {
+                let width = grapheme.width().unwrap_or(0);
+                if width > remaining_width {
+                    break;
+                }
+                whitespace_width = whitespace_width.saturating_sub(width);
+                remaining_width -= width;
+                pending_whitespace.pop_front();
+            }
+            if is_whitespace && pending_whitespace.is_empty() {
+                continue;
+            }
+        }
+
+        if is_whitespace {
+            whitespace_width += symbol_width;
+            pending_whitespace.push_back(grapheme);
+        } else {
+            word_width += symbol_width;
+            pending_word.push(grapheme);
+        }
+        non_whitespace_previous = !is_whitespace;
+    }
+
+    pending_line.extend(pending_whitespace.drain(..));
+    pending_line.append(&mut pending_word);
+    if !pending_line.is_empty() {
+        wrapped += 1;
+    }
+    wrapped.max(1)
 }
 
 fn draw_search_prompt(frame: &mut Frame, area: Rect, input: &str, match_count: usize) {

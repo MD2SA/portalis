@@ -3,6 +3,7 @@ use crate::app::{App, Field, Modal, SudoAction, SudoPrompt};
 use crate::client::Backend;
 use crate::config::{Config, Profile};
 use crate::model::{Page, VpnState};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 use ratatui::Terminal;
@@ -649,4 +650,186 @@ fn error_color(app: &App, width: u16, height: u16) -> Option<Color> {
         .iter()
         .find(|cell| cell.symbol() == "Z")
         .map(|cell| cell.fg)
+}
+
+fn log_app(lines: &[String]) -> App {
+    let mut app = test_app();
+    app.page = Page::Logs;
+    app.logs.clear();
+    for line in lines {
+        app.logs.push_back(line.clone());
+    }
+    app.log_follow = true;
+    app.log_wrap = false;
+    app.log_from_bottom = 0;
+    app
+}
+
+fn numbered_logs(count: usize) -> Vec<String> {
+    (0..count).map(|index| format!("line {index:02}")).collect()
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    let _ = app.handle_key(KeyEvent::from(code));
+}
+
+fn press_ctrl(app: &mut App, character: char) {
+    let _ = app.handle_key(KeyEvent::new(
+        KeyCode::Char(character),
+        KeyModifiers::CONTROL,
+    ));
+}
+
+fn log_view(app: &App, width: u16, height: u16) -> logs::LogView {
+    // The app reserves four header rows and one footer row.
+    logs::log_view(
+        app,
+        ratatui::layout::Rect::new(0, 0, width, height.saturating_sub(5)),
+    )
+}
+
+#[test]
+fn pausing_follow_with_f_freezes_visible_logs_when_new_lines_arrive() {
+    let lines = numbered_logs(30);
+    let mut app = log_app(&lines);
+    let following = render_rows(&app, 80, 24);
+    assert!(following.concat().contains("Logs (following)"));
+
+    press(&mut app, KeyCode::Char('f'));
+    assert!(!app.log_follow);
+    let paused = render_rows(&app, 80, 24);
+    assert!(paused.concat().contains("Logs (paused)"));
+    assert!(paused.concat().contains("line 29"));
+
+    app.logs.push_back("line 30".to_string());
+    app.logs.push_back("line 31".to_string());
+    let after = render_rows(&app, 80, 24);
+    let paused_content: Vec<String> = paused
+        .iter()
+        .skip(5)
+        .take(17)
+        .map(|row| row.chars().take(79).collect())
+        .collect();
+    let after_content: Vec<String> = after
+        .iter()
+        .skip(5)
+        .take(17)
+        .map(|row| row.chars().take(79).collect())
+        .collect();
+    assert_eq!(
+        paused_content, after_content,
+        "a paused log view must not move when new entries arrive"
+    );
+    assert!(!after.concat().contains("line 30"));
+
+    press(&mut app, KeyCode::Char('f'));
+    assert!(app.log_follow);
+    assert!(render(&app, 80, 24).contains("line 31"));
+}
+
+#[test]
+fn home_and_end_move_to_the_visual_extremes_and_clamp() {
+    let lines = numbered_logs(50);
+    let mut app = log_app(&lines);
+    let bottom = log_view(&app, 80, 24);
+    assert_eq!(bottom.offset, bottom.max_offset);
+
+    press(&mut app, KeyCode::Home);
+    assert!(!app.log_follow);
+    let top = log_view(&app, 80, 24);
+    assert_eq!(top.offset, 0);
+    let text = render(&app, 80, 24);
+    assert!(text.contains("line 00"));
+    assert!(!text.contains("line 49"));
+
+    press(&mut app, KeyCode::Up);
+    assert_eq!(log_view(&app, 80, 24).offset, 0);
+
+    press(&mut app, KeyCode::End);
+    assert!(app.log_follow);
+    let end = log_view(&app, 80, 24);
+    assert_eq!(end.offset, end.max_offset);
+    assert!(render(&app, 80, 24).contains("line 49"));
+
+    press(&mut app, KeyCode::Down);
+    assert!(app.log_follow);
+    assert_eq!(log_view(&app, 80, 24).offset, end.max_offset);
+}
+
+#[test]
+fn page_keys_move_a_full_page_and_ctrl_keys_move_half_a_page() {
+    let lines = numbered_logs(100);
+    let mut app = log_app(&lines);
+    let max_offset = log_view(&app, 80, 24).max_offset;
+    assert_eq!(max_offset, 83);
+
+    press(&mut app, KeyCode::PageUp);
+    assert!(!app.log_follow);
+    let page_up = log_view(&app, 80, 24);
+    assert_eq!(page_up.offset, max_offset - 20);
+
+    press(&mut app, KeyCode::PageDown);
+    assert!(app.log_follow);
+    assert_eq!(log_view(&app, 80, 24).offset, max_offset);
+
+    press_ctrl(&mut app, 'u');
+    assert!(!app.log_follow);
+    let half_up = log_view(&app, 80, 24);
+    assert_eq!(half_up.offset, max_offset - 10);
+    assert!(
+        page_up.offset < half_up.offset,
+        "page scrolling must move further than half-page scrolling"
+    );
+
+    press_ctrl(&mut app, 'd');
+    assert!(app.log_follow);
+    assert_eq!(log_view(&app, 80, 24).offset, max_offset);
+}
+
+#[test]
+fn wrapped_logs_follow_and_scroll_by_visual_rows() {
+    let lines: Vec<String> = (0..30)
+        .map(|index| format!("line{index:02}-{}-END{index:02}", "x".repeat(80)))
+        .collect();
+    let mut app = log_app(&lines);
+    app.log_wrap = true;
+
+    let view = log_view(&app, 80, 24);
+    assert_eq!(view.max_offset, 43);
+    assert_eq!(view.offset, 43);
+    assert!(render(&app, 80, 24).contains("END29"));
+
+    press(&mut app, KeyCode::Up);
+    assert!(!app.log_follow);
+    let scrolled = log_view(&app, 80, 24);
+    assert_eq!(scrolled.offset, 42);
+    let text = render(&app, 80, 24);
+    assert!(
+        text.contains("line29"),
+        "one Up must move exactly one visual row, not a whole logical line"
+    );
+    assert!(
+        !text.contains("END29"),
+        "the wrapped tail should have scrolled off"
+    );
+}
+
+#[test]
+fn wrapped_scroll_metrics_use_filtered_visual_rows() {
+    let lines: Vec<String> = (0..20)
+        .map(|index| {
+            let marker = if index % 2 == 0 { "keep" } else { "drop" };
+            format!("{marker}-{index:02}-{}", "x".repeat(80))
+        })
+        .collect();
+    let mut app = log_app(&lines);
+    app.log_wrap = true;
+    app.log_search = Some("keep".to_string());
+
+    let view = log_view(&app, 80, 24);
+    assert_eq!(view.max_offset, 3);
+    assert_eq!(view.offset, 3);
+    let text = render(&app, 80, 24);
+    assert!(text.contains("Logs — search: keep"));
+    assert!(text.contains("keep-18"));
 }

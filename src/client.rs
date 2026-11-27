@@ -871,7 +871,8 @@ pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Gpcl
         }
     }
 
-    if let Some(status) = wait_for_early_exit(&mut child, GPCLIENT_START_GRACE) {
+    let mut guard = ChildGuard::new_group(child);
+    if let Some(status) = wait_for_early_exit(&mut guard, GPCLIENT_START_GRACE) {
         let log = log_tail_from(&log_path, 20);
         // Ask sudo again instead of parsing its (possibly localized) message.
         let needs_sudo = !status.success() && !sudo_connect_ready();
@@ -883,15 +884,17 @@ pub fn gpclient_start(cookie: &str, portal: &str, username: &str) -> Result<Gpcl
     }
 
     if let Some(error) = write_error {
-        let mut guard = ChildGuard::new_group(child);
         let _ = guard.terminate();
         return Err(format!("failed to pass the cookie to gpclient: {error}"));
     }
 
+    let child = guard
+        .into_child()
+        .ok_or_else(|| "gpclient exited before it was ready".to_string())?;
     Ok(GpclientStart::Running(child))
 }
 
-fn wait_for_early_exit(child: &mut Child, grace: Duration) -> Option<ExitStatus> {
+fn wait_for_early_exit(child: &mut ChildGuard, grace: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + grace;
     loop {
         match child.try_wait() {
@@ -1541,6 +1544,43 @@ mod tests {
             }
             Err(error) => panic!("unexpected start error: {error}"),
         }
+    }
+
+    #[test]
+    fn early_start_exit_kills_surviving_process_group_members() {
+        use std::os::unix::process::CommandExt;
+
+        let pid_file =
+            std::env::temp_dir().join(format!("gp-tui-early-exit-member-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let script = format!(
+            "sh -c 'trap \"\" TERM; sleep 30' & echo $! > {}; exit 17",
+            pid_file.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .expect("spawn early-exit test process");
+        let mut guard = ChildGuard::new_group(child);
+        let member_pid = loop {
+            if let Ok(value) = std::fs::read_to_string(&pid_file) {
+                if let Ok(pid) = value.trim().parse::<u32>() {
+                    break pid;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+
+        let status = wait_for_early_exit(&mut guard, Duration::from_secs(2))
+            .expect("leader should exit during startup grace");
+        assert_eq!(status.code(), Some(17));
+        assert!(
+            matches!(process_state(member_pid), None | Some('Z')),
+            "early-exit helper is still running: state={:?}",
+            process_state(member_pid)
+        );
+        let _ = std::fs::remove_file(pid_file);
     }
 
     #[test]

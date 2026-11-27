@@ -124,6 +124,11 @@ impl ChildGuard {
         Ok(status)
     }
 
+    /// Transfers the process back to the caller without terminating it.
+    pub fn into_child(mut self) -> Option<Child> {
+        self.child.take()
+    }
+
     /// Stops the process (and its process group when it owns one) and waits for
     /// it, returning its exit status when it was still tracked.
     ///

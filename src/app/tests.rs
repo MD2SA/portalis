@@ -717,3 +717,78 @@ fn quit_anyway_from_a_snapshot_only_browser_phase_is_immediate() {
     assert!(app.should_quit);
     assert!(app.pending_quit.is_none());
 }
+
+#[test]
+fn space_toggles_connect_and_disconnect_without_changing_c_and_d() {
+    assert_eq!(
+        VpnState::Connected.toggle_action(),
+        crate::model::ToggleAction::Disconnect
+    );
+    for state in [
+        VpnState::Disconnected,
+        VpnState::Error,
+        VpnState::Unknown,
+        VpnState::NoBackend,
+    ] {
+        assert_eq!(
+            state.toggle_action(),
+            crate::model::ToggleAction::Connect,
+            "Space should connect from {state:?}"
+        );
+    }
+    for state in [
+        VpnState::WaitingBrowser,
+        VpnState::WaitingSudo,
+        VpnState::Connecting,
+        VpnState::Disconnecting,
+    ] {
+        assert_eq!(
+            state.toggle_action(),
+            crate::model::ToggleAction::Wait,
+            "Space must not start a second operation from {state:?}"
+        );
+    }
+
+    assert_eq!(
+        crate::keymap::action_for(
+            KeyEvent::from(KeyCode::Char(' ')),
+            crate::model::Page::Status
+        ),
+        Some(crate::keymap::Action::ToggleConnect)
+    );
+    assert_eq!(
+        crate::keymap::action_for(
+            KeyEvent::from(KeyCode::Char('c')),
+            crate::model::Page::Status
+        ),
+        Some(crate::keymap::Action::Connect)
+    );
+    assert_eq!(
+        crate::keymap::action_for(
+            KeyEvent::from(KeyCode::Char('d')),
+            crate::model::Page::Status
+        ),
+        Some(crate::keymap::Action::Disconnect)
+    );
+}
+
+#[test]
+fn escape_on_the_status_page_never_quits() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+    app.page = Page::Status;
+    app.modal = Modal::None;
+
+    assert!(!app.handle_key(KeyEvent::from(KeyCode::Esc)));
+    assert!(!app.should_quit);
+    assert_eq!(app.page, Page::Status);
+}
+
+#[test]
+fn escape_from_settings_returns_to_profiles() {
+    let mut app = test_app();
+    app.page = Page::Config;
+
+    assert!(!app.handle_key(KeyEvent::from(KeyCode::Esc)));
+    assert_eq!(app.page, Page::Profiles);
+}

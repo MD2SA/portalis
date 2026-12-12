@@ -15,6 +15,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+pub(crate) use shared::ascii_mode;
 use shared::*;
 
 pub fn draw(frame: &mut Frame, app: &App) {

@@ -136,6 +136,7 @@ impl App {
             KeyAction::ActivateProfile => self.activate_selected_profile(),
             KeyAction::Connect => self.connect_active_backend(),
             KeyAction::Disconnect => self.disconnect_active_backend(),
+            KeyAction::ToggleConnect => self.toggle_connection(),
             KeyAction::Refresh => self.spawn_refresh(),
             KeyAction::Diagnostics => self.write_diagnostics(),
             KeyAction::CycleBackend => self.cycle_backend(),
@@ -233,10 +234,23 @@ impl App {
             self.log_from_bottom = 0;
         } else if self.page == Page::Config {
             self.page = Page::Profiles;
-        } else if self.page == Page::Status {
-            self.should_quit = self.request_quit();
-        } else {
+        } else if self.page != Page::Status {
             self.page = Page::Status;
+        }
+        // On the Status page with nothing to close, Esc does nothing: quitting
+        // is `q`/Ctrl+C so a stray Esc never drops the tunnel.
+    }
+
+    /// `Space` is the single "toggle" key: connect when idle, disconnect when
+    /// connected. `c` and `d` keep their explicit meanings and never invert.
+    pub(super) fn toggle_connection(&mut self) {
+        match self.state().toggle_action() {
+            crate::model::ToggleAction::Connect => self.connect_active_backend(),
+            crate::model::ToggleAction::Disconnect => self.disconnect_active_backend(),
+            crate::model::ToggleAction::Wait => self.set_notice_kind(
+                format!("Busy: {} (wait or press Esc)", self.state().label()),
+                NoticeKind::Info,
+            ),
         }
     }
 

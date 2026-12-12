@@ -22,10 +22,13 @@ Usage:
   gp-tui [options]
 
 Options:
-  --status             print status as JSON (for Waybar/scripts)
+  --status             print status as JSON (for scripts)
+  --format <json|waybar>
+                       output format for --status (default: json)
+  --waybar             shorthand for --format waybar
   --gateway [HOST]     connect directly to the gateway (one SAML on many VPNs)
   --gateway=HOST       same, with an explicit gateway host
-  --portal             force the portal -> gateway flow for this launch
+  --portal             force the portal → gateway flow for this launch
   --version            print version
   --help               show this help
 
@@ -37,12 +40,31 @@ Environment:
   NO_COLOR=1          disable colours
 ";
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    #[default]
+    Json,
+    Waybar,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Cli {
     status: bool,
+    format: OutputFormat,
+    format_seen: bool,
     options: LaunchOptions,
     gateway_seen: bool,
     portal_seen: bool,
+}
+
+fn parse_format(value: &str) -> Result<OutputFormat, String> {
+    match value {
+        "json" => Ok(OutputFormat::Json),
+        "waybar" => Ok(OutputFormat::Waybar),
+        other => Err(format!(
+            "unknown --format: {other} (expected json or waybar)"
+        )),
+    }
 }
 
 enum CliAction {
@@ -66,6 +88,18 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
         let arg = args[index].as_str();
         match arg {
             "--status" => cli.status = true,
+            "--waybar" => {
+                cli.format = OutputFormat::Waybar;
+                cli.format_seen = true;
+            }
+            "--format" => {
+                let Some(value) = args.get(index + 1) else {
+                    return Err("--format needs a value: json or waybar".to_string());
+                };
+                cli.format = parse_format(value)?;
+                cli.format_seen = true;
+                index += 1;
+            }
             "--portal" => {
                 if cli.gateway_seen {
                     return Err("cannot combine --portal and --gateway".to_string());
@@ -87,21 +121,29 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                 }
             }
             _ => {
-                let Some(host) = arg.strip_prefix("--gateway=") else {
-                    return Err(format!("unknown argument: {arg} (try --help)"));
-                };
-                if cli.portal_seen {
-                    return Err("cannot combine --portal and --gateway".to_string());
+                if let Some(value) = arg.strip_prefix("--format=") {
+                    cli.format = parse_format(value)?;
+                    cli.format_seen = true;
+                } else {
+                    let Some(host) = arg.strip_prefix("--gateway=") else {
+                        return Err(format!("unknown argument: {arg} (try --help)"));
+                    };
+                    if cli.portal_seen {
+                        return Err("cannot combine --portal and --gateway".to_string());
+                    }
+                    if host.trim().is_empty() {
+                        return Err("gateway host cannot be empty".to_string());
+                    }
+                    cli.gateway_seen = true;
+                    cli.options.mode = Some(ConnectMode::Gateway);
+                    cli.options.gateway = Some(host.to_string());
                 }
-                if host.trim().is_empty() {
-                    return Err("gateway host cannot be empty".to_string());
-                }
-                cli.gateway_seen = true;
-                cli.options.mode = Some(ConnectMode::Gateway);
-                cli.options.gateway = Some(host.to_string());
             }
         }
         index += 1;
+    }
+    if cli.format_seen && !cli.status {
+        return Err("--format and --waybar require --status".to_string());
     }
     Ok(CliAction::Run(cli))
 }
@@ -117,11 +159,21 @@ fn print_status(cli: &Cli) -> Result<()> {
     }
     let preference = BackendPreference::parse(config.backend());
     let snapshot = client::snapshot(preference);
-    let state = VpnState::from_snapshot(&snapshot.status).label();
+    let state = VpnState::from_snapshot(&snapshot.status);
     let profile = config.active_profile();
     let mode = config.effective_mode(cli.options.mode);
+    if cli.format == OutputFormat::Waybar {
+        let name = if config.active.is_empty() {
+            profile.map(|p| p.portal.clone()).unwrap_or_default()
+        } else {
+            config.active.clone()
+        };
+        let value = waybar_payload(state, &name, &snapshot, mode);
+        println!("{}", serde_json::to_string(&value)?);
+        return Ok(());
+    }
     let value = serde_json::json!({
-        "state": state,
+        "state": state.label(),
         "installed": snapshot.installed,
         "backend": snapshot.backend.label(),
         "profile": config.active,
@@ -139,6 +191,51 @@ fn print_status(cli: &Cli) -> Result<()> {
     });
     println!("{}", serde_json::to_string(&value)?);
     Ok(())
+}
+
+/// Waybar module output: `text` is the icon plus the profile name, `class` is
+/// a stable slug for CSS, and the tooltip carries the live connection details.
+fn waybar_payload(
+    state: VpnState,
+    name: &str,
+    snapshot: &client::Snapshot,
+    mode: ConnectMode,
+) -> serde_json::Value {
+    let icon = if crate::ui::ascii_mode() {
+        state.ascii_dot()
+    } else {
+        state.dot()
+    };
+    let text = if name.is_empty() {
+        format!("{icon} {}", state.label())
+    } else {
+        format!("{icon} {name}")
+    };
+    let mut tooltip: Vec<String> = Vec::new();
+    if !name.is_empty() {
+        tooltip.push(name.to_string());
+    }
+    tooltip.push(state.label().to_string());
+    for part in [
+        &snapshot.details.ip,
+        &snapshot.details.gateway,
+        &snapshot.details.protocol,
+        &snapshot.details.uptime,
+    ] {
+        if !part.is_empty() {
+            tooltip.push(part.clone());
+        }
+    }
+    tooltip.push(format!("mode: {}", mode.label()));
+    if let Some(error) = &snapshot.error {
+        tooltip.push(format!("error: {error}"));
+    }
+    serde_json::json!({
+        "text": text,
+        "alt": state.status_class(),
+        "class": state.status_class(),
+        "tooltip": tooltip.join(" · "),
+    })
 }
 
 fn main() -> Result<()> {
@@ -225,5 +322,61 @@ mod tests {
         assert!(parse_args(&args(&["--gateway", "--portal"])).is_err());
         assert!(parse_args(&args(&["--gateway="])).is_err());
         assert!(parse_args(&args(&["--nope"])).is_err());
+    }
+
+    #[test]
+    fn parses_status_output_formats() {
+        let CliAction::Run(cli) = parse_args(&args(&["--status", "--format", "waybar"])).unwrap()
+        else {
+            panic!("expected a run action");
+        };
+        assert!(cli.status);
+        assert_eq!(cli.format, OutputFormat::Waybar);
+
+        let CliAction::Run(cli) = parse_args(&args(&["--status", "--format=json"])).unwrap() else {
+            panic!("expected a run action");
+        };
+        assert_eq!(cli.format, OutputFormat::Json);
+
+        let CliAction::Run(cli) = parse_args(&args(&["--status", "--waybar"])).unwrap() else {
+            panic!("expected a run action");
+        };
+        assert_eq!(cli.format, OutputFormat::Waybar);
+    }
+
+    #[test]
+    fn rejects_bad_or_stranded_output_formats() {
+        assert!(parse_args(&args(&["--status", "--format", "xml"])).is_err());
+        assert!(parse_args(&args(&["--status", "--format"])).is_err());
+        assert!(parse_args(&args(&["--format", "waybar"])).is_err());
+        assert!(parse_args(&args(&["--format", "json"])).is_err());
+        assert!(parse_args(&args(&["--status", "--format="])).is_err());
+    }
+
+    #[test]
+    fn waybar_payload_has_text_class_and_tooltip() {
+        let snapshot = client::Snapshot {
+            backend: client::Backend::Gpclient,
+            installed: true,
+            status: "Connected".to_string(),
+            details: client::Details {
+                ip: "10.0.0.5".to_string(),
+                gateway: "vpn.example.com".to_string(),
+                gateway_ip: String::new(),
+                protocol: "ESP".to_string(),
+                uptime: "01:02:03".to_string(),
+            },
+            gpa_active: false,
+            error: None,
+        };
+        let value = waybar_payload(VpnState::Connected, "work", &snapshot, ConnectMode::Portal);
+        assert_eq!(value["class"], "connected");
+        assert_eq!(value["alt"], "connected");
+        let text = value["text"].as_str().unwrap();
+        assert!(text.ends_with("work"), "{text}");
+        let tooltip = value["tooltip"].as_str().unwrap();
+        assert!(tooltip.contains("10.0.0.5"), "{tooltip}");
+        assert!(tooltip.contains("01:02:03"), "{tooltip}");
+        assert!(tooltip.contains("mode: portal"), "{tooltip}");
     }
 }

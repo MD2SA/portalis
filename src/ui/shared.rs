@@ -7,7 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(super) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 pub(super) const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
-pub(super) fn ascii_mode() -> bool {
+pub(crate) fn ascii_mode() -> bool {
     std::env::var_os("GP_TUI_ASCII").is_some()
         || std::env::var("TERM")
             .map(|term| term == "linux" || term == "dumb")
@@ -89,28 +89,9 @@ pub(super) fn display(value: &str) -> String {
 
 pub(super) fn state_dot(state: VpnState) -> &'static str {
     if ascii_mode() {
-        return match state {
-            VpnState::Connected => "*",
-            VpnState::WaitingBrowser
-            | VpnState::WaitingSudo
-            | VpnState::Connecting
-            | VpnState::Disconnecting => "~",
-            VpnState::Disconnected => "o",
-            VpnState::Error => "x",
-            VpnState::NoBackend => "!",
-            VpnState::Unknown => "?",
-        };
-    }
-    match state {
-        VpnState::Connected => "●",
-        VpnState::WaitingBrowser
-        | VpnState::WaitingSudo
-        | VpnState::Connecting
-        | VpnState::Disconnecting => "◐",
-        VpnState::Disconnected => "○",
-        VpnState::Error => "✗",
-        VpnState::NoBackend => "!",
-        VpnState::Unknown => "?",
+        state.ascii_dot()
+    } else {
+        state.dot()
     }
 }
 

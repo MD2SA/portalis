@@ -1,6 +1,7 @@
 //! Application state, event handling and backend actions.
 
 use crate::client::{self, Backend, BackendPreference, Details, Snapshot};
+use crate::clock;
 use crate::config::{normalize_server, ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::Connection;
 pub use crate::connection::SudoAction;
@@ -143,6 +144,7 @@ pub struct App {
     pub installed: bool,
     pub error: Option<String>,
     pub logs: VecDeque<String>,
+    pub last_snapshot: Option<Instant>,
     pub log_collect_inflight: bool,
     pub poll_inflight: bool,
     poll_epoch: u64,
@@ -196,6 +198,7 @@ impl App {
             installed: backend != Backend::None,
             error: None,
             logs: VecDeque::new(),
+            last_snapshot: None,
             log_collect_inflight: false,
             poll_inflight: false,
             poll_epoch: 0,
@@ -435,16 +438,24 @@ impl App {
 
     pub(super) fn push_log(&mut self, message: impl Into<String>) {
         let message = message.into();
+        // Stamp on arrival: lines read from gpclient.log have no reliable time
+        // of their own, and the user watches the TUI in real time.
+        let stamp = clock::timestamp();
         for line in message.lines() {
             let line = line.trim();
             if line.is_empty() {
                 continue;
             }
-            self.logs.push_back(line.to_string());
+            self.logs.push_back(format!("{stamp} {line}"));
             while self.logs.len() > MAX_LOGS {
                 self.logs.pop_front();
             }
         }
+    }
+
+    /// Time since the last status snapshot was applied, if any.
+    pub fn refresh_age(&self) -> Option<Duration> {
+        self.last_snapshot.map(|at| at.elapsed())
     }
 
     fn track_page_change(&mut self) {

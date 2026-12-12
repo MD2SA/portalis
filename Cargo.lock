@@ -498,6 +498,7 @@ dependencies = [
  "anyhow",
  "crossterm 0.28.1",
  "dirs",
+ "libc",
  "ratatui",
  "serde",
  "serde_json",

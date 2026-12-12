@@ -6,6 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
+use std::time::Duration;
 
 pub(super) fn draw_status_page(frame: &mut Frame, app: &App, area: Rect) {
     if !app.installed {
@@ -90,15 +91,7 @@ fn draw_status_wide(frame: &mut Frame, app: &App, area: Rect) {
     if !app.cfg.active.is_empty() {
         left.push(field_line("Profile", &app.cfg.active));
     }
-    left.push(field_line(
-        "Backend",
-        &format!(
-            "{} (pref: {})",
-            app.backend.label(),
-            app.preference.as_str()
-        ),
-    ));
-    left.extend(backend_aux_lines(app));
+    left.push(backend_line(app));
 
     frame.render_widget(
         Paragraph::new(Text::from(left))
@@ -145,15 +138,7 @@ fn draw_status_narrow(frame: &mut Frame, app: &App, area: Rect) {
     if !app.cfg.active.is_empty() {
         lines.push(field_line("Profile", &app.cfg.active));
     }
-    lines.push(field_line(
-        "Backend",
-        &format!(
-            "{} (pref: {})",
-            app.backend.label(),
-            app.preference.as_str()
-        ),
-    ));
-    lines.extend(backend_aux_lines(app));
+    lines.push(backend_line(app));
     if roomy {
         lines.push(Line::raw(""));
     }
@@ -205,7 +190,23 @@ fn state_hint(app: &App) -> Option<Line<'static>> {
         VpnState::Disconnecting => ("Stopping the tunnel...", Color::Yellow),
         VpnState::Error => ("Something failed. Check the logs, then retry.", Color::Red),
         VpnState::NoBackend => ("Install a client or choose another backend.", Color::Yellow),
-        VpnState::Unknown => ("Status is stale. Press r to refresh.", Color::Gray),
+        VpnState::Unknown => {
+            let text = match app.refresh_age() {
+                Some(age) if age >= Duration::from_secs(12) => format!(
+                    "Status is stale (last update {} ago). Press r to refresh.",
+                    age_label(age)
+                ),
+                Some(age) => format!(
+                    "Status unavailable (last update {} ago). Press r to refresh.",
+                    age_label(age)
+                ),
+                None => "Status unavailable. Press r to refresh.".to_string(),
+            };
+            return Some(Line::from(Span::styled(
+                text,
+                Style::default().fg(tint(Color::Gray)),
+            )));
+        }
         VpnState::Disconnected | VpnState::Connected => return None,
     };
     Some(Line::from(Span::styled(
@@ -241,85 +242,126 @@ fn detail_lines(app: &App) -> Vec<Line<'static>> {
             Style::default().fg(tint(Color::Gray)),
         )));
     }
+    if let Some(age) = app.refresh_age() {
+        // Quiet while polling normally; surface the age once it stops being
+        // fresh, so a stale state is never presented as live. Unknown already
+        // reports its age in the hint above.
+        if app.state() != VpnState::Unknown && age >= Duration::from_secs(10) {
+            lines.push(Line::from(Span::styled(
+                format!("Updated {} ago", age_label(age)),
+                Style::default()
+                    .fg(tint(Color::Gray))
+                    .add_modifier(Modifier::DIM),
+            )));
+        }
+    }
     lines
 }
 
-fn backend_aux_lines(app: &App) -> Vec<Line<'static>> {
+/// Backend, preference and helper state are diagnostics, not primary content:
+/// one dim line instead of competing with the connection state.
+fn backend_line(app: &App) -> Line<'static> {
+    let dim = Style::default()
+        .fg(tint(Color::Gray))
+        .add_modifier(Modifier::DIM);
+    let name = match app.backend {
+        Backend::Official => "official",
+        Backend::Gpclient => "gpclient",
+        Backend::None => "none",
+    };
+    let mut spans = vec![Span::styled(
+        format!("{name}{}pref {}", separator(), app.preference.as_str()),
+        dim,
+    )];
     match app.backend {
         Backend::Official => {
-            let agent = if app.gpa_active {
-                Span::styled("active", Style::default().fg(tint(Color::Green)))
+            spans.push(Span::styled(separator(), dim));
+            if app.gpa_active {
+                spans.push(Span::styled("agent active", dim));
             } else {
-                Span::styled(
-                    "inactive (press g to start)",
+                spans.push(Span::styled(
+                    "agent inactive (g)",
                     Style::default().fg(tint(Color::Yellow)),
-                )
-            };
-            vec![Line::from(vec![
-                Span::styled("Agent: ", Style::default().add_modifier(Modifier::BOLD)),
-                agent,
-            ])]
+                ));
+            }
         }
-        Backend::Gpclient => vec![field_line("Helper", "gpauth + sudo gpclient")],
-        Backend::None => Vec::new(),
+        Backend::Gpclient => spans.push(Span::styled(
+            format!("{}helper gpauth + sudo gpclient", separator()),
+            dim,
+        )),
+        Backend::None => {}
     }
+    Line::from(spans)
 }
 
 fn action_line(app: &App) -> Line<'static> {
     let mut spans = Vec::new();
     match app.state() {
         VpnState::Connected => {
-            push_action(&mut spans, "d", "Disconnect", true);
-            push_action(&mut spans, "2", "Profiles", false);
-            push_action(&mut spans, "r", "Refresh", false);
+            push_primary(&mut spans, "d", "Disconnect");
+            push_secondary(&mut spans, "2 profiles");
+            push_secondary(&mut spans, "r refresh");
         }
         VpnState::Disconnected => {
-            push_action(&mut spans, "c", "Connect", true);
-            push_action(&mut spans, "2", "Profiles", false);
-            push_action(&mut spans, "r", "Refresh", false);
+            push_primary(&mut spans, "c", "Connect");
+            push_secondary(&mut spans, "2 profiles");
+            push_secondary(&mut spans, "r refresh");
         }
         VpnState::Unknown => {
-            push_action(&mut spans, "r", "Refresh", true);
-            push_action(&mut spans, "c", "Connect", false);
-            push_action(&mut spans, "2", "Profiles", false);
+            push_primary(&mut spans, "r", "Refresh");
+            push_secondary(&mut spans, "c connect");
+            push_secondary(&mut spans, "2 profiles");
         }
         VpnState::Error => {
-            push_action(&mut spans, "c", "Retry", true);
-            push_action(&mut spans, "3", "Logs", false);
-            push_action(&mut spans, "2", "Profiles", false);
+            push_primary(&mut spans, "c", "Retry");
+            push_secondary(&mut spans, "3 logs");
+            push_secondary(&mut spans, "2 profiles");
         }
         VpnState::NoBackend => {
-            push_action(&mut spans, "2", "Profiles", true);
-            push_action(&mut spans, "?", "Help", false);
+            push_primary(&mut spans, "2", "Profiles");
+            push_secondary(&mut spans, "? help");
         }
         VpnState::WaitingBrowser => {
-            push_action(&mut spans, "Esc", "Cancel auth", true);
-            push_action(&mut spans, "?", "Help", false);
+            push_primary(&mut spans, "Esc", "Cancel auth");
+            push_secondary(&mut spans, "? help");
         }
         VpnState::WaitingSudo | VpnState::Connecting | VpnState::Disconnecting => {
             spans.push(Span::styled(
-                "Please wait...",
+                format!("{} {}", spinner(app.tick), working()),
                 Style::default()
                     .fg(tint(Color::Yellow))
                     .add_modifier(Modifier::BOLD),
             ));
-            push_action(&mut spans, "3", "Logs", false);
-            push_action(&mut spans, "?", "Help", false);
+            push_secondary(&mut spans, "3 logs");
+            push_secondary(&mut spans, "? help");
         }
     }
     Line::from(spans)
 }
 
-fn push_action(spans: &mut Vec<Span<'static>>, key: &str, label: &str, primary: bool) {
+/// The one action worth pressing now, rendered as a filled button so the eye
+/// lands on it before the secondary shortcuts.
+fn push_primary(spans: &mut Vec<Span<'static>>, key: &str, label: &str) {
     if !spans.is_empty() {
         spans.push(Span::raw("   "));
     }
-    let style = if primary {
+    spans.push(Span::styled(
+        format!("[{key}] {label}"),
         Style::default()
-            .fg(tint(Color::Cyan))
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(tint(Color::Gray))
-    };
-    spans.push(Span::styled(format!("[{key}] {label}"), style));
+            .fg(tint(Color::Black))
+            .bg(tint(Color::Cyan))
+            .add_modifier(Modifier::BOLD),
+    ));
+}
+
+fn push_secondary(spans: &mut Vec<Span<'static>>, text: &str) {
+    if !spans.is_empty() {
+        spans.push(Span::raw("   "));
+    }
+    spans.push(Span::styled(
+        text.to_string(),
+        Style::default()
+            .fg(tint(Color::Gray))
+            .add_modifier(Modifier::DIM),
+    ));
 }

@@ -90,7 +90,10 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     let description = match app.config_index {
         0 => "Portal host, e.g. vpn.example.com (https:// is stripped)".to_string(),
         1 => "Optional. SSO usually identifies you; leave empty if unsure.".to_string(),
-        2 => "m: portal -> gateway (default) or gateway only (one SAML).".to_string(),
+        2 => format!(
+            "m: {} (default) or gateway only (one SAML).",
+            crate::config::ConnectMode::Portal.label()
+        ),
         3 => "Gateway host for direct mode; empty uses the portal host.".to_string(),
         4 => "o: Windows/Mac can be needed when the server hides SAML for Linux.".to_string(),
         5 => "Press b to cycle; availability is checked when a backend is selected.".to_string(),

@@ -95,6 +95,27 @@ pub(super) fn state_dot(state: VpnState) -> &'static str {
     }
 }
 
+/// Label for an operation that is in progress, with an ASCII fallback.
+pub(super) fn working() -> &'static str {
+    if ascii_mode() {
+        "Working..."
+    } else {
+        "Working…"
+    }
+}
+
+/// Compact age such as `4s`, `2m 05s` or `1h 12m`.
+pub(super) fn age_label(age: std::time::Duration) -> String {
+    let seconds = age.as_secs();
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if seconds < 3600 {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{}h {:02}m", seconds / 3600, (seconds % 3600) / 60)
+    }
+}
+
 pub(super) fn state_hue(state: VpnState) -> Color {
     match state {
         VpnState::Connected => Color::Green,

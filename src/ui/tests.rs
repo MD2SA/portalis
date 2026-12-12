@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 use ratatui::Terminal;
+use std::time::{Duration, Instant};
 
 fn test_app() -> App {
     let mut config = Config::default();
@@ -83,9 +84,15 @@ fn keeps_state_action_and_footer_visible_at_supported_sizes() {
         );
         let footer = rows.last().unwrap();
         assert!(
-            footer.contains("1/2/3 pages") && footer.contains("? all keys"),
-            "footer hints missing at {width}x{height}: {footer:?}"
+            footer.contains("? all keys") || footer.contains("? more"),
+            "help hint missing at {width}x{height}: {footer:?}"
         );
+        if width >= 80 {
+            assert!(
+                footer.contains("1/2/3 pages"),
+                "page hint missing at {width}x{height}: {footer:?}"
+            );
+        }
         assert!(
             display_width(footer) <= width as usize,
             "footer overflows at {width}x{height}"
@@ -98,7 +105,8 @@ fn error_action_uses_direct_logs_key() {
     let mut app = status_app(VpnState::Error);
     app.error = Some("gpclient exited with status 2".to_string());
     let text = render(&app, 100, 32);
-    assert!(text.contains("[3] Logs"));
+    assert!(text.contains("[c] Retry"));
+    assert!(text.contains("3 logs"));
     assert!(!text.contains("[l] Logs"));
 }
 
@@ -162,8 +170,10 @@ fn footer_hints_fit_narrow_terminal_on_every_page() {
             display_width(footer) <= 60,
             "footer overflows on {page:?}: {footer:?}"
         );
+        // Some pages cannot fit every hint at 60 columns; the overflow marker
+        // must still point at the help overlay.
         assert!(
-            footer.contains("? all keys"),
+            footer.contains("? all keys") || footer.contains("? more"),
             "help hint missing on {page:?}: {footer:?}"
         );
     }
@@ -471,9 +481,9 @@ fn status_footer_primary_hint_tracks_the_current_state() {
         (VpnState::Connected, "d disconnect"),
         (VpnState::Error, "c retry"),
         (VpnState::Unknown, "r refresh"),
-        (VpnState::NoBackend, "2 Profiles"),
+        (VpnState::NoBackend, "2 profiles"),
         (VpnState::WaitingBrowser, "Esc cancel auth"),
-        (VpnState::WaitingSudo, "3 Logs"),
+        (VpnState::WaitingSudo, "3 logs"),
     ] {
         let app = status_app(state);
         assert_eq!(
@@ -870,4 +880,64 @@ fn wrapped_scroll_metrics_use_filtered_visual_rows() {
     let text = render(&app, 80, 24);
     assert!(text.contains("Logs — search: keep"));
     assert!(text.contains("keep-18"));
+}
+
+#[test]
+fn status_shows_one_filled_primary_action() {
+    let text = render(&status_app(VpnState::Disconnected), 80, 24);
+    assert!(text.contains("[c] Connect"));
+    assert!(text.contains("2 profiles"));
+    assert!(text.contains("r refresh"));
+    assert!(
+        !text.contains("[2] Profiles") && !text.contains("[r] Refresh"),
+        "secondary actions must not look like buttons"
+    );
+}
+
+#[test]
+fn backend_details_are_a_single_secondary_line() {
+    let text = render(&status_app(VpnState::Disconnected), 120, 40);
+    let expected = format!("official{}pref auto", separator());
+    assert!(text.contains(&expected), "{text}");
+    assert!(!text.contains("Backend:"));
+    assert!(!text.contains("Helper:"));
+    assert!(!text.contains("Agent:"));
+}
+
+#[test]
+fn unknown_state_reports_the_age_of_the_last_update() {
+    let mut app = status_app(VpnState::Unknown);
+    app.last_snapshot = Some(Instant::now() - Duration::from_secs(12));
+    let text = render(&app, 80, 24);
+    assert!(text.contains("last update 12s ago"), "{text}");
+}
+
+#[test]
+fn narrow_footer_marks_hints_that_do_not_fit() {
+    let mut app = status_app(VpnState::Disconnected);
+    app.page = Page::Profiles;
+    let footer = render_rows(&app, 60, 16).pop().unwrap();
+    assert!(footer.contains("? more"), "{footer:?}");
+    assert!(display_width(&footer) <= 60, "{footer:?}");
+}
+
+#[test]
+fn wide_footer_does_not_show_the_overflow_marker() {
+    for page in [Page::Status, Page::Profiles, Page::Config, Page::Logs] {
+        let mut app = status_app(VpnState::Disconnected);
+        app.page = page;
+        let footer = render_rows(&app, 120, 40).pop().unwrap();
+        assert!(
+            !footer.contains("more"),
+            "unexpected marker on {page:?}: {footer:?}"
+        );
+    }
+}
+
+#[test]
+fn busy_states_show_a_spinner_instead_of_please_wait() {
+    let app = status_app(VpnState::Connecting);
+    let text = render(&app, 80, 24);
+    assert!(text.contains("Working"), "{text}");
+    assert!(!text.contains("Please wait"));
 }

@@ -340,12 +340,12 @@ fn page_footer_hints(app: &App) -> Vec<&'static str> {
 
 fn status_footer_hints(app: &App) -> Vec<&'static str> {
     match app.state() {
-        VpnState::NoBackend => return vec!["2 Profiles", "? all keys", "1/2/3 pages", "q quit"],
+        VpnState::NoBackend => return vec!["2 profiles", "? all keys", "1/2/3 pages", "q quit"],
         VpnState::WaitingBrowser => {
-            return vec!["Esc cancel auth", "3 Logs", "y diagnostics", "? all keys"]
+            return vec!["Esc cancel auth", "3 logs", "y diagnostics", "? all keys"]
         }
         VpnState::WaitingSudo | VpnState::Connecting | VpnState::Disconnecting => {
-            return vec!["3 Logs", "? all keys", "q quit"]
+            return vec!["3 logs", "? all keys", "q quit"]
         }
         _ => {}
     }
@@ -390,19 +390,66 @@ fn promote(hints: &mut Vec<&'static str>, primary: &'static str) {
 }
 
 fn fit_hints(hints: &[&str], width: usize) -> String {
-    let mut text = String::new();
+    let more = if ascii_mode() {
+        "... ? more"
+    } else {
+        "… ? more"
+    };
+    let mut chosen = 0;
+    let mut used = 0;
     for hint in hints {
-        let joiner = if text.is_empty() { "" } else { separator() };
-        let next_len = display_width(&text) + display_width(joiner) + display_width(hint);
-        if next_len > width {
+        let joiner = if chosen == 0 {
+            0
+        } else {
+            display_width(separator())
+        };
+        let next = used + joiner + display_width(hint);
+        if next > width {
             break;
         }
-        text.push_str(joiner);
+        used = next;
+        chosen += 1;
+    }
+
+    if chosen == hints.len() {
+        return join_hints(&hints[..chosen]);
+    }
+    if chosen == 0 {
+        return truncate(hints.first().copied().unwrap_or(""), width);
+    }
+
+    // Some hints did not fit. Reserve room for a marker that still points at
+    // `?`, so a narrow footer never silently drops every shortcut.
+    let reserve = display_width(separator()) + display_width(more);
+    let mut marked = 0;
+    let mut marked_width = 0;
+    for hint in hints.iter().take(chosen) {
+        let joiner = if marked == 0 {
+            0
+        } else {
+            display_width(separator())
+        };
+        let next = marked_width + joiner + display_width(hint);
+        if next + reserve > width {
+            break;
+        }
+        marked_width = next;
+        marked += 1;
+    }
+    if marked == 0 {
+        // No room for the marker: show the hints that fit without it.
+        return join_hints(&hints[..chosen]);
+    }
+    format!("{}{}{more}", join_hints(&hints[..marked]), separator())
+}
+
+fn join_hints(hints: &[&str]) -> String {
+    let mut text = String::new();
+    for hint in hints {
+        if !text.is_empty() {
+            text.push_str(separator());
+        }
         text.push_str(hint);
     }
-    if text.is_empty() {
-        truncate(hints.first().copied().unwrap_or(""), width)
-    } else {
-        text
-    }
+    text
 }

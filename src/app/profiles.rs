@@ -46,9 +46,9 @@ impl App {
         self.spawn_refresh();
     }
 
-    pub(super) fn block_profile_change_if_active(&mut self, action: &str) -> bool {
+    pub(super) fn block_profile_change_if_active(&mut self, notice: &str, action: &str) -> bool {
         if self.connection.is_active() || self.log_collect_inflight || self.connection.has_child() {
-            self.set_notice_kind(format!("Disconnect before {action}"), NoticeKind::Warning);
+            self.set_notice_kind(format!("Disconnect before {notice}"), NoticeKind::Warning);
             self.push_log(format!("cannot {action} while connected/busy"));
             return true;
         }
@@ -63,7 +63,7 @@ impl App {
             self.set_notice(format!("Profile '{name}' is already active"));
             return;
         }
-        if self.block_profile_change_if_active("switch profiles") {
+        if self.block_profile_change_if_active("switching profiles", "switch profiles") {
             return;
         }
         let previous = self.cfg.clone();
@@ -81,7 +81,7 @@ impl App {
     }
 
     pub(super) fn new_profile(&mut self) {
-        if self.block_profile_change_if_active("create a profile") {
+        if self.block_profile_change_if_active("creating a profile", "create a profile") {
             return;
         }
         let name = self.cfg.unique_profile_name();
@@ -149,7 +149,10 @@ impl App {
             return;
         };
         if self.cfg.active == name
-            && self.block_profile_change_if_active("delete the active profile")
+            && self.block_profile_change_if_active(
+                "deleting the active profile",
+                "delete the active profile",
+            )
         {
             return;
         }

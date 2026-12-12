@@ -792,3 +792,38 @@ fn escape_from_settings_returns_to_profiles() {
     assert!(!app.handle_key(KeyEvent::from(KeyCode::Esc)));
     assert_eq!(app.page, Page::Profiles);
 }
+
+#[test]
+fn log_lines_are_stamped_with_local_time() {
+    let mut app = test_app();
+    app.logs.clear();
+    app.push_log("hello world");
+
+    let line = app.logs.back().expect("log line");
+    assert!(line.ends_with(" hello world"), "{line:?}");
+    let stamp = &line[..8];
+    assert_eq!(stamp.as_bytes()[2], b':', "{line:?}");
+    assert_eq!(stamp.as_bytes()[5], b':', "{line:?}");
+    assert!(
+        stamp
+            .chars()
+            .enumerate()
+            .all(|(index, character)| index == 2 || index == 5 || character.is_ascii_digit()),
+        "{line:?}"
+    );
+}
+
+#[test]
+fn a_snapshot_records_when_the_status_was_last_refreshed() {
+    let mut app = test_app();
+    assert!(app.refresh_age().is_none());
+
+    app.connection.reset(VpnState::Disconnected);
+    app.handle_msg(Msg::Snapshot(
+        app.poll_epoch,
+        app.connection.epoch(),
+        snapshot("Disconnected", None),
+    ));
+
+    assert!(app.refresh_age().is_some());
+}

@@ -1,6 +1,7 @@
 use super::{App, Backend, Msg, NoticeKind, SudoAction, VpnState};
 use crate::client;
 use crate::connection::AuthCancelReason;
+use std::time::Instant;
 
 impl App {
     pub(super) fn handle_msg(&mut self, message: Msg) {
@@ -22,6 +23,7 @@ impl App {
                 self.installed = snapshot.installed;
                 self.details = snapshot.details;
                 self.gpa_active = snapshot.gpa_active;
+                self.last_snapshot = Some(Instant::now());
                 self.connection.reconcile(
                     VpnState::from_snapshot(&snapshot.status),
                     snapshot.backend == Backend::Gpclient && self.connection.has_child(),

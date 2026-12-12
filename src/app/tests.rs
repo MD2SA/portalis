@@ -827,3 +827,139 @@ fn a_snapshot_records_when_the_status_was_last_refreshed() {
 
     assert!(app.refresh_age().is_some());
 }
+
+#[test]
+fn poll_interval_covers_every_state_on_the_status_and_other_pages() {
+    assert_eq!(POLL_ACTIVE, std::time::Duration::from_secs(2));
+    assert_eq!(POLL_IDLE_STATUS, std::time::Duration::from_secs(5));
+    assert_eq!(POLL_IDLE, std::time::Duration::from_secs(15));
+
+    // (state, interval on Status, interval on every other page)
+    let cases = [
+        (VpnState::NoBackend, POLL_IDLE_STATUS, POLL_IDLE),
+        (VpnState::Disconnected, POLL_IDLE_STATUS, POLL_IDLE),
+        (VpnState::WaitingBrowser, POLL_ACTIVE, POLL_ACTIVE),
+        (VpnState::WaitingSudo, POLL_ACTIVE, POLL_ACTIVE),
+        (VpnState::Connecting, POLL_ACTIVE, POLL_ACTIVE),
+        (VpnState::Connected, POLL_ACTIVE, POLL_ACTIVE),
+        (VpnState::Disconnecting, POLL_ACTIVE, POLL_ACTIVE),
+        (VpnState::Error, POLL_IDLE_STATUS, POLL_IDLE),
+        (VpnState::Unknown, POLL_IDLE_STATUS, POLL_IDLE),
+    ];
+    for (state, on_status, elsewhere) in cases {
+        assert_eq!(
+            poll_interval(state, Page::Status),
+            on_status,
+            "{state:?} on the status page"
+        );
+        for page in [Page::Profiles, Page::Config, Page::Logs] {
+            assert_eq!(
+                poll_interval(state, page),
+                elsewhere,
+                "{state:?} on {page:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn entering_the_status_page_requests_an_immediate_poll() {
+    let mut app = test_app();
+    app.poll_now = false;
+    app.last_poll = std::time::Instant::now();
+
+    app.page = Page::Profiles;
+    app.track_page_change();
+    assert!(!app.poll_now);
+
+    app.page = Page::Logs;
+    app.track_page_change();
+    assert!(!app.poll_now);
+
+    app.page = Page::Config;
+    app.track_page_change();
+    assert!(!app.poll_now);
+
+    app.page = Page::Status;
+    app.track_page_change();
+    assert!(app.poll_now);
+}
+
+#[test]
+fn the_first_config_page_visit_keeps_the_initial_poll_request() {
+    let mut app = App::new(Config::default());
+    assert_eq!(app.page, Page::Config);
+    assert!(app.poll_now, "startup fetches a snapshot immediately");
+
+    app.poll_now = false;
+    app.track_page_change();
+
+    assert!(!app.poll_now, "navigating to Config queues no extra poll");
+}
+
+#[test]
+fn idle_polling_is_faster_on_the_status_page() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+    app.poll_now = false;
+    let six_seconds_ago = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(6))
+        .expect("instant in the past");
+    app.last_poll = six_seconds_ago;
+
+    app.page = Page::Status;
+    assert!(app.poll_due(true));
+
+    app.page = Page::Profiles;
+    assert!(!app.poll_due(true));
+}
+
+#[test]
+fn entering_status_with_a_stale_interval_starts_only_one_poll() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+    app.poll_now = false;
+    app.page = Page::Profiles;
+    app.last_page = Page::Profiles;
+    app.last_poll = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(20))
+        .expect("instant in the past");
+
+    // A key handler changes the page, then the run loop checks again before
+    // scheduling. The queued request must be consumed by the first poll.
+    app.page = Page::Status;
+    app.track_page_change();
+    assert!(app.poll_now);
+    assert!(app.poll_due(true));
+
+    // spawn_refresh() clears the request and advances the cadence anchor.
+    app.poll_now = false;
+    app.poll_inflight = true;
+    app.last_poll = std::time::Instant::now();
+    assert!(!app.poll_due(true));
+
+    app.poll_inflight = false;
+    assert!(
+        !app.poll_due(true),
+        "no second poll after the immediate one"
+    );
+}
+
+#[test]
+fn an_in_flight_poll_is_not_duplicated_and_the_request_waits() {
+    let mut app = test_app();
+    app.connection.reset(VpnState::Disconnected);
+    app.poll_now = true;
+    app.poll_inflight = true;
+    app.last_poll = std::time::Instant::now();
+
+    assert!(!app.poll_due(true));
+    assert!(app.poll_now, "the immediate request is kept for later");
+
+    app.poll_inflight = false;
+    assert!(!app.poll_due(false));
+    assert!(app.poll_now, "the request waits out a pending quit");
+
+    assert!(app.poll_due(true));
+    assert!(!app.poll_now);
+}

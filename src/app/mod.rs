@@ -19,6 +19,25 @@ use std::time::{Duration, Instant};
 
 const MAX_LOGS: usize = 300;
 
+/// Poll cadence while a tunnel is up or a connection change is in progress.
+const POLL_ACTIVE: Duration = Duration::from_secs(2);
+/// Poll cadence for an idle status screen, which shows a live snapshot age.
+const POLL_IDLE_STATUS: Duration = Duration::from_secs(5);
+/// Poll cadence for everything else; the other pages do not show snapshot
+/// age or connection details.
+const POLL_IDLE: Duration = Duration::from_secs(15);
+
+/// How often the run loop should refresh the status snapshot.
+fn poll_interval(state: VpnState, page: Page) -> Duration {
+    if state.is_active() {
+        POLL_ACTIVE
+    } else if page == Page::Status {
+        POLL_IDLE_STATUS
+    } else {
+        POLL_IDLE
+    }
+}
+
 mod actions;
 mod config;
 mod input;
@@ -148,6 +167,8 @@ pub struct App {
     pub log_collect_inflight: bool,
     pub poll_inflight: bool,
     poll_epoch: u64,
+    poll_now: bool,
+    last_poll: Instant,
     pub modal: Modal,
     pub page: Page,
     pub config_index: usize,
@@ -202,6 +223,10 @@ impl App {
             log_collect_inflight: false,
             poll_inflight: false,
             poll_epoch: 0,
+            // The first snapshot is fetched immediately, regardless of the
+            // current page or how recently the machine booted.
+            poll_now: true,
+            last_poll: Instant::now(),
             modal: Modal::None,
             page: Page::Status,
             config_index: 0,
@@ -307,9 +332,6 @@ impl App {
     }
 
     pub fn run(&mut self, terminal: &mut DefaultTerminal, shutdown: Arc<AtomicBool>) -> Result<()> {
-        let mut last_poll = Instant::now()
-            .checked_sub(Duration::from_secs(60))
-            .unwrap_or_else(Instant::now);
         let mut terminal_usable = true;
 
         loop {
@@ -382,13 +404,13 @@ impl App {
                 thread::sleep(Duration::from_millis(50));
             }
 
-            if terminal_usable
-                && self.pending_quit.is_none()
-                && !self.poll_inflight
-                && last_poll.elapsed() >= Duration::from_secs(2)
-            {
+            // A key can change the page after the top-of-loop check. Notice it
+            // before scheduling so entering Status produces one poll, not one
+            // on the new page plus a queued immediate one.
+            self.track_page_change();
+            let can_poll = terminal_usable && self.pending_quit.is_none();
+            if self.poll_due(can_poll) {
                 self.spawn_refresh();
-                last_poll = Instant::now();
             }
 
             self.tick = self.tick.wrapping_add(1);
@@ -463,9 +485,24 @@ impl App {
             return;
         }
         self.last_page = self.page;
+        if self.page == Page::Status {
+            // The status screen may have aged while the user was elsewhere.
+            self.poll_now = true;
+        }
         if self.page == Page::Config {
             self.ssl_only_attempted = false;
         }
+    }
+
+    /// Whether the run loop should start a poll now. An immediate request is
+    /// only consumed once a poll can actually start, so a navigation refresh
+    /// is not lost while a poll is in flight or a quit is pending.
+    fn poll_due(&mut self, can_poll: bool) -> bool {
+        if !can_poll || self.poll_inflight {
+            return false;
+        }
+        std::mem::take(&mut self.poll_now)
+            || self.last_poll.elapsed() >= poll_interval(self.state(), self.page)
     }
 
     pub(super) fn spawn_refresh(&mut self) {
@@ -473,6 +510,10 @@ impl App {
             return;
         }
         self.poll_inflight = true;
+        // A started poll satisfies any queued immediate request and becomes
+        // the new cadence anchor, including polls started by actions or `r`.
+        self.poll_now = false;
+        self.last_poll = Instant::now();
         self.poll_epoch = self.poll_epoch.wrapping_add(1);
         let epoch = self.poll_epoch;
         let connection_epoch = self.connection.epoch();

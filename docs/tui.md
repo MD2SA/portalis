@@ -131,7 +131,8 @@ The TUI has three pages plus a Settings detail view and a help overlay:
 - **Profiles** — saved configurations; choose the active profile and press `e`
   to edit it.
 - **Logs** — followed or paused TUI/gpclient logs with scrollbar, search and
-  line wrapping.
+  line wrapping. Each line is prefixed with its receipt time (`HH:MM:SS`,
+  local time) rather than the time inside `gpclient.log`.
 
 | Key | Action |
 |---|---|
@@ -145,6 +146,7 @@ The TUI has three pages plus a Settings detail view and a help overlay:
 | `?` | Help overlay |
 | `c` | Connect |
 | `d` | Disconnect |
+| `Space` | Toggle: connect when idle, disconnect when connected |
 | `r` | Refresh status |
 | `g` | Status: start `gpa.service` (official only); Settings: edit gateway |
 | `m` | Settings: toggle portal/gateway-direct mode |
@@ -161,19 +163,22 @@ The TUI has three pages plus a Settings detail view and a help overlay:
 | `/` | Search/filter logs (`Enter` apply, `Esc` cancel) |
 | `y` | Write diagnostics to `~/.cache/gp-tui/diagnostics.txt` |
 | `q` / `Ctrl+C` | Quit (confirmation when active) |
-| `Esc` | Back, close a modal, cancel edit/search or browser auth |
+| `Esc` | Back, close a modal, cancel edit/search or browser auth; on Status it does nothing (never quits) |
 
 In edit mode, `Enter` saves and `Esc` cancels. The footer shows the most useful
-shortcuts for the current page; press `?` for the full inventory.
+shortcuts for the current page, ending in `… ? more` when some do not fit; press
+`?` for the full inventory.
 
 ## CLI helpers
 
 ```bash
-gp-tui --status                         # JSON for Waybar/scripts
+gp-tui --status                         # JSON for scripts
+gp-tui --status --waybar                # Waybar module object
+gp-tui --status --format waybar         # same, explicit format
 gp-tui --gateway                        # direct gateway, configured gateway/portal host
 gp-tui --gateway vpn.iscte-iul.pt       # direct gateway, explicit host
 gp-tui --gateway=vpn.iscte-iul.pt       # same
-gp-tui --portal                         # force portal -> gateway for this launch
+gp-tui --portal                         # force portal → gateway for this launch
 gp-tui --version
 gp-tui --help
 ```
@@ -182,7 +187,10 @@ gp-tui --help
 launch and are never written to `config.toml`. The TUI marks overridden fields
 with `(CLI override)`. `--status` prints the current state, active profile,
 portal, configured connect mode/gateway, backend, IP, live gateway, protocol
-and errors as JSON. It works without starting the TUI.
+and errors as JSON. It works without starting the TUI. The JSON shape is frozen
+for existing scripts; `--waybar` (or `--format waybar`) prints the same data as
+a Waybar module object (`text`, `alt`, `class`, `tooltip`) instead, and both
+format flags require `--status`.
 
 ## Environment
 

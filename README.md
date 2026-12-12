@@ -33,8 +33,9 @@ sudo install -Dm755 ~/.local/bin/gp-tui /usr/local/bin/gp-tui
 gp-tui
 ```
 
-On first launch, enter your VPN portal. Press `c`, finish SSO/MFA in the browser,
-and enter your sudo password in the TUI prompt. Press `d` to disconnect.
+On first launch, enter your VPN portal. Press `c` (or `Space`), finish SSO/MFA in
+the browser, and enter your sudo password in the TUI prompt. Press `d` (or
+`Space`) to disconnect.
 
 To build from source instead of downloading the binary:
 

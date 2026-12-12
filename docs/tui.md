@@ -165,6 +165,10 @@ The TUI has three pages plus a Settings detail view and a help overlay:
 | `q` / `Ctrl+C` | Quit (confirmation when active) |
 | `Esc` | Back, close a modal, cancel edit/search or browser auth; on Status it does nothing (never quits) |
 
+Status is polled adaptively: every 2 s while a connection is active or
+changing (on any page), every 5 s in the non-active states on the Status page,
+and every 15 s on the other pages. Returning to Status refreshes immediately.
+
 In edit mode, `Enter` saves and `Esc` cancels. The footer shows the most useful
 shortcuts for the current page, ending in `… ? more` when some do not fit; press
 `?` for the full inventory.

@@ -574,7 +574,8 @@ Free backend (`gpclient`, the common case):
    `sudo -n gpclient connect … --cookie-on-stdin` runs with the password fed on
    stdin.
 3. On success: `Connected` (green) with a `Connected` notice and details
-   (IP, gateway, gateway IP, protocol, uptime) polled roughly every 2 s.
+   (IP, gateway, gateway IP, protocol, uptime) polled every 2 s while the
+   connection is active.
 4. `d` → `Disconnecting`, then `Disconnected` with notice. A sudo prompt may
    appear if the sudo timestamp expired ("Root is needed to tear down the VPN
    tunnel.").
@@ -583,9 +584,11 @@ Official backend: no sudo; `globalprotect connect --portal …` opens the browse
 the same way; `globalprotect show` supplies state/details. `g` starts
 `gpa.service` when the agent is inactive.
 
-Status is refreshed automatically every ~2 s while the app runs. State changes
-are appended to the log (`state: Connected`, etc.). In gateway mode the portal
-step is skipped and only one SAML login happens.
+Status is polled adaptively: every 2 s while a connection is active or
+changing (on any page), every 5 s in the non-active states on the Status page,
+and every 15 s on the other pages. Returning to Status triggers an immediate
+refresh. State changes are appended to the log (`state: Connected`, etc.). In
+gateway mode the portal step is skipped and only one SAML login happens.
 
 ---
 

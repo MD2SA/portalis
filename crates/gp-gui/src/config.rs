@@ -1,15 +1,21 @@
 //! Shared config store and read/write view for the GPUI shell.
 //!
 //! One [`ConfigStore`] entity is created at startup and handed to every window.
-//! Settings edits the connection fields of the active profile and Servers makes
-//! another saved profile active; saving goes through `Config::save`, the same
-//! atomic writer the TUI uses. Home observes the store and pushes each new
-//! revision to its worker. Passwords and session material are never stored here.
+//! Settings edits the connection fields of the active profile, Servers creates,
+//! renames, deletes and activates saved profiles; saving goes through
+//! `Config::save`, the same atomic writer the TUI uses. Home observes the store
+//! and pushes each new revision to its worker. Passwords and session material
+//! are never stored here.
 
 use std::sync::Arc;
 
 use gp_tui::client::BackendPreference;
 use gp_tui::config::{normalize_server, ClientOs, Config, ConnectMode};
+
+/// Refusal shared by [`ConfigStore::delete_profile`] and the Servers window, so
+/// the pre-check and the store cannot drift apart.
+pub(crate) const LAST_PROFILE_ERROR: &str =
+    "At least one server is required; add another server before deleting this one.";
 
 /// Owned snapshot of the active profile, refreshed after every successful
 /// save or reload.
@@ -207,12 +213,7 @@ impl ConfigStore {
     pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         let mut next = self.view.config().clone();
         apply_connection(&mut next, draft)?;
-        self.backend.save(&next)?;
-
-        let notice = self.view.notice.clone();
-        self.view = ConfigView::from_owned_config(next, notice);
-        self.revision += 1;
-        Ok(())
+        self.commit(next)
     }
 
     /// Make an already saved profile the active one and persist the choice.
@@ -230,12 +231,48 @@ impl ConfigStore {
         if !next.select_profile(name) {
             return Err(format!("Server '{name}' not found."));
         }
-        self.backend.save(&next)?;
+        self.commit(next)
+    }
 
-        let notice = self.view.notice.clone();
-        self.view = ConfigView::from_owned_config(next, notice);
-        self.revision += 1;
-        Ok(())
+    /// Add a profile through the core `Config::add_profile` rules.
+    ///
+    /// The name is trimmed and must be non-empty and unique; the portal is
+    /// optional and normalized like the TUI does. The new profile becomes
+    /// active, matching the TUI's Servers page. Nothing is written and the
+    /// revision stays unchanged when validation or the save fails.
+    pub fn add_profile(&mut self, name: &str, portal: &str) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        next.add_profile(name.trim().to_string(), normalize_server(portal))
+            .map_err(profile_error)?;
+        self.commit(next)
+    }
+
+    /// Rename a saved profile through the core `Config::rename_profile` rules.
+    ///
+    /// The new name is trimmed, must be non-empty and unique, and renaming the
+    /// active profile updates the active name as well. Nothing is written and
+    /// the revision stays unchanged when validation or the save fails.
+    pub fn rename_profile(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        next.rename_profile(old, new).map_err(profile_error)?;
+        self.commit(next)
+    }
+
+    /// Delete a saved profile, refusing the last remaining one.
+    ///
+    /// The core `Config::delete_profile` selects the first remaining profile
+    /// when the deleted one was active. The in-memory snapshot and revision only
+    /// change after a successful write.
+    pub fn delete_profile(&mut self, name: &str) -> Result<(), String> {
+        if self.view.config().profiles.len() <= 1 {
+            return Err(LAST_PROFILE_ERROR.to_string());
+        }
+
+        let mut next = self.view.config().clone();
+        if !next.delete_profile(name) {
+            return Err(format!("Server '{name}' not found."));
+        }
+        self.commit(next)
     }
 
     /// Re-read the TUI config from disk, replacing any uncommitted form state.
@@ -243,6 +280,20 @@ impl ConfigStore {
         let (config, notice) = self.backend.load();
         self.view = ConfigView::from_owned_config(config, notice);
         self.revision += 1;
+    }
+
+    /// Persist a fully validated config and only then replace the snapshot.
+    ///
+    /// Every mutating wrapper goes through here so the revision, load notice and
+    /// in-memory view follow the same rule: only a successful write is visible
+    /// to observers.
+    fn commit(&mut self, next: Config) -> Result<(), String> {
+        self.backend.save(&next)?;
+
+        let notice = self.view.notice.clone();
+        self.view = ConfigView::from_owned_config(next, notice);
+        self.revision += 1;
+        Ok(())
     }
 }
 
@@ -261,6 +312,27 @@ fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), 
     config.set_client_os(draft.client_os);
     config.set_backend(draft.backend.as_str().to_string());
     Ok(())
+}
+
+/// Present a core profile validation error as a sentence in the GUI.
+///
+/// The core keeps its messages lowercase because the TUI composes them into
+/// notices; the desktop form shows them standalone, so capitalize the first
+/// character and add a final period without changing the meaning.
+fn profile_error(error: String) -> String {
+    let trimmed = error.trim();
+    if trimmed.is_empty() {
+        return "Could not update the server.".to_string();
+    }
+
+    let mut chars = trimmed.chars();
+    let first = chars.next().expect("checked non-empty message");
+    let mut message: String = first.to_uppercase().collect();
+    message.push_str(chars.as_str());
+    if !message.ends_with('.') {
+        message.push('.');
+    }
+    message
 }
 
 #[cfg(test)]
@@ -297,6 +369,7 @@ mod tests {
         config: Config,
         notice: Option<String>,
         saves: usize,
+        fail_saves: bool,
     }
 
     #[derive(Clone, Default)]
@@ -308,6 +381,7 @@ mod tests {
                 config,
                 notice,
                 saves: 0,
+                fail_saves: false,
             })))
         }
 
@@ -326,6 +400,10 @@ mod tests {
         fn set_notice(&self, notice: Option<String>) {
             self.0.lock().unwrap().notice = notice;
         }
+
+        fn set_fail_saves(&self, fail: bool) {
+            self.0.lock().unwrap().fail_saves = fail;
+        }
     }
 
     impl ConfigBackend for MemoryBackend {
@@ -336,6 +414,9 @@ mod tests {
 
         fn save(&self, config: &Config) -> Result<(), String> {
             let mut state = self.0.lock().unwrap();
+            if state.fail_saves {
+                return Err("Could not save config: disk is full".to_string());
+            }
             state.config = config.clone();
             state.saves += 1;
             Ok(())
@@ -550,6 +631,196 @@ mod tests {
         assert_eq!(store.connection().portal, "other.example.com");
         assert_eq!(backend.config().active, "other");
         assert_eq!(backend.saves(), 2);
+    }
+
+    #[test]
+    fn add_profile_normalizes_persists_and_activates_the_new_profile() {
+        let (mut store, backend) = store(profile_config());
+
+        store
+            .add_profile(" lab ", " https://lab.example.com/ ")
+            .unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.profile_display(), "lab");
+        assert_eq!(store.connection().portal, "lab.example.com");
+        assert_eq!(store.connection().backend, BackendPreference::Auto);
+
+        let saved = backend.config();
+        assert_eq!(saved.active, "lab");
+        assert_eq!(saved.profiles.len(), 2);
+        let added = saved.active_profile().unwrap();
+        assert_eq!(added.name, "lab");
+        assert_eq!(added.portal, "lab.example.com");
+        assert_eq!(added.mode, ConnectMode::Portal);
+        assert_eq!(backend.saves(), 1);
+    }
+
+    #[test]
+    fn add_profile_allows_an_empty_portal() {
+        let (mut store, backend) = store(profile_config());
+
+        store.add_profile("new", "").unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.profile_display(), "new");
+        assert_eq!(store.connection().portal, "");
+        assert_eq!(backend.config().active_profile().unwrap().portal, "");
+    }
+
+    #[test]
+    fn add_profile_rejects_invalid_names_without_writing() {
+        let (mut store, backend) = store(profile_config());
+
+        for name in ["", "   "] {
+            let error = store.add_profile(name, "vpn.example.com").unwrap_err();
+            assert!(error.contains("Server name cannot be empty"), "{error}");
+        }
+
+        let error = store.add_profile(" work ", "vpn.example.com").unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().profiles.len(), 1);
+    }
+
+    #[test]
+    fn rename_profile_updates_the_active_name_and_persists_it() {
+        let (mut store, backend) = store(profile_config());
+
+        store.rename_profile("work", " office ").unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.profile_display(), "office");
+        assert_eq!(store.connection().portal, "vpn.example.com");
+        assert_eq!(backend.config().active, "office");
+        assert_eq!(backend.config().profiles[0].name, "office");
+        assert_eq!(backend.saves(), 1);
+    }
+
+    #[test]
+    fn rename_profile_rejects_invalid_names_without_writing() {
+        let (mut store, backend) = store(profile_config());
+
+        let error = store.rename_profile("work", "  ").unwrap_err();
+        assert!(error.contains("Server name cannot be empty"), "{error}");
+
+        let error = store.rename_profile("missing", "other").unwrap_err();
+        assert!(error.contains("not found"), "{error}");
+
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().profiles.len(), 1);
+    }
+
+    #[test]
+    fn rename_profile_rejects_a_duplicate_name_without_writing() {
+        let mut config = profile_config();
+        config
+            .add_profile("other".to_string(), "other.example.com".to_string())
+            .unwrap();
+        let (mut store, backend) = store(config);
+
+        let error = store.rename_profile("work", "other").unwrap_err();
+
+        assert!(error.contains("already exists"), "{error}");
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "other");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().profiles.len(), 2);
+    }
+
+    #[test]
+    fn delete_profile_refuses_the_last_profile_without_writing() {
+        let (mut store, backend) = store(profile_config());
+
+        let error = store.delete_profile("work").unwrap_err();
+
+        assert_eq!(error, LAST_PROFILE_ERROR);
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().profiles.len(), 1);
+    }
+
+    #[test]
+    fn delete_profile_removes_a_profile_and_selects_the_first_remaining() {
+        let mut config = profile_config();
+        config
+            .add_profile("home".to_string(), "home.example.com".to_string())
+            .unwrap();
+        let (mut store, backend) = store(config);
+        assert_eq!(store.profile_display(), "home");
+
+        store.delete_profile("home").unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(store.connection().portal, "vpn.example.com");
+        assert_eq!(backend.config().active, "work");
+        assert_eq!(backend.config().profiles.len(), 1);
+        assert_eq!(backend.saves(), 1);
+    }
+
+    #[test]
+    fn delete_profile_rejects_an_unknown_name_without_writing() {
+        let mut config = profile_config();
+        config
+            .add_profile("home".to_string(), "home.example.com".to_string())
+            .unwrap();
+        let (mut store, backend) = store(config);
+
+        let error = store.delete_profile("missing").unwrap_err();
+
+        assert!(error.contains("not found"), "{error}");
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "home");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().profiles.len(), 2);
+    }
+
+    #[test]
+    fn failed_profile_writes_keep_the_snapshot_and_revision() {
+        let mut config = profile_config();
+        config
+            .add_profile("home".to_string(), "home.example.com".to_string())
+            .unwrap();
+        let (mut store, backend) = store(config);
+        backend.set_fail_saves(true);
+
+        for error in [
+            store.add_profile("lab", "lab.example.com").unwrap_err(),
+            store.rename_profile("work", "office").unwrap_err(),
+            store.delete_profile("home").unwrap_err(),
+        ] {
+            assert!(error.contains("Could not save config"), "{error}");
+        }
+
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "home");
+        assert_eq!(store.connection().portal, "home.example.com");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().profiles.len(), 2);
+        assert_eq!(backend.config().active, "home");
+    }
+
+    #[test]
+    fn profile_errors_are_presented_as_sentences() {
+        assert_eq!(
+            profile_error("server name cannot be empty".to_string()),
+            "Server name cannot be empty."
+        );
+        assert_eq!(
+            profile_error("server 'work' already exists".to_string()),
+            "Server 'work' already exists."
+        );
+        assert_eq!(
+            profile_error("already punctuated.".to_string()),
+            "Already punctuated."
+        );
     }
 
     #[test]

@@ -1542,10 +1542,19 @@ mod tests {
                 .permissions();
             permissions.set_mode(0o755);
             std::fs::set_permissions(&path, permissions).expect("make fake gpclient executable");
-            Command::new(&path)
-                .arg("30")
-                .spawn()
-                .expect("spawn fake gpclient")
+            // Copying a freshly written binary can briefly race with exec on
+            // Linux (ETXTBSY). Retry the spawn instead of failing the suite.
+            let mut attempts = 0;
+            loop {
+                match Command::new(&path).arg("30").spawn() {
+                    Ok(child) => return child,
+                    Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) && attempts < 20 => {
+                        attempts += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("spawn fake gpclient: {error}"),
+                }
+            }
         }
     }
 

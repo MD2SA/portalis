@@ -124,16 +124,21 @@ timestamp (typically 15 minutes).
 
 ## Pages and keys
 
-The TUI has three tabs — Home, Servers and Logs — plus a Server settings detail
-view, a help overlay and an About dialog:
+The TUI has a standalone Home card, a Server settings window, and tabs for
+Servers and Logs, plus a help overlay and an About dialog:
 
-- **Home** — connection state, next action, active server, IP/gateway details
-  and connect/disconnect.
+- **Home** — a centered dark card with the state orb, server address, type,
+  gateway/uptime chip, one full-width Connect/Disconnect button and a Details
+  card on tall terminals. It has no tab header.
 - **Servers** — saved servers; choose the active server and press `e` to edit
-  it.
+  it. This page keeps the compact tab header.
+- **Server settings** — a two-pane window at ≥90×22 (sidebar plus Connection /
+  Identity / Backend cards); narrow terminals get the compact grouped card.
+  It has no tab header.
 - **Logs** — followed or paused TUI/gpclient logs with scrollbar, search and
   line wrapping. Each line is prefixed with its receipt time (`HH:MM:SS`,
-  local time) rather than the time inside `gpclient.log`.
+  local time) rather than the time inside `gpclient.log`. This page keeps the
+  compact tab header.
 
 | Key | Action |
 |---|---|

@@ -7,6 +7,20 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(super) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 pub(super) const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
+// Dark desktop-card palette used by the Home and Settings surfaces. These
+// are only ever rendered through `tint`, so NO_COLOR keeps the terminal's own
+// colors rather than forcing a dark theme.
+pub(super) const CARD_BG: Color = Color::Rgb(24, 24, 27);
+pub(super) const CARD_SURFACE: Color = Color::Rgb(32, 32, 36);
+pub(super) const CARD_ALT: Color = Color::Rgb(39, 39, 42);
+pub(super) const CARD_BORDER: Color = Color::Rgb(63, 63, 70);
+pub(super) const CARD_TEXT: Color = Color::Rgb(244, 244, 245);
+pub(super) const CARD_MUTED: Color = Color::Rgb(161, 161, 170);
+pub(super) const CARD_BLUE: Color = Color::Rgb(59, 130, 246);
+pub(super) const CARD_GREEN: Color = Color::Rgb(34, 197, 94);
+pub(super) const CARD_RED: Color = Color::Red;
+pub(super) const CARD_YELLOW: Color = Color::Rgb(234, 179, 8);
+
 pub(crate) fn ascii_mode() -> bool {
     std::env::var_os("GP_TUI_ASCII").is_some()
         || std::env::var("TERM")

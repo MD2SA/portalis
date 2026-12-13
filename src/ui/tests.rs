@@ -52,12 +52,21 @@ fn render_rows(app: &App, width: u16, height: u16) -> Vec<String> {
 
 #[test]
 fn renders_tabs_at_80x24() {
-    let app = test_app();
+    let mut app = test_app();
+    app.page = Page::Profiles;
     let text = render(&app, 80, 24);
     assert!(text.contains("Home"));
     assert!(text.contains("Servers"));
     assert!(text.contains("Logs"));
     assert!(!text.contains("Profiles"));
+}
+
+#[test]
+fn home_is_a_standalone_card_without_the_tab_header() {
+    let text = render(&test_app(), 80, 24);
+    assert!(!text.contains("? help"), "{text}");
+    assert!(text.contains("gp-tui"), "{text}");
+    assert!(text.contains("Server address"), "{text}");
 }
 
 #[test]
@@ -80,7 +89,7 @@ fn keeps_state_action_and_footer_visible_at_supported_sizes() {
             "state missing at {width}x{height}"
         );
         assert!(
-            text.contains("[c] Connect"),
+            text.contains("Connect"),
             "primary action missing at {width}x{height}"
         );
         let footer = rows.last().unwrap();
@@ -106,7 +115,7 @@ fn error_action_uses_direct_logs_key() {
     let mut app = status_app(VpnState::Error);
     app.error = Some("gpclient exited with status 2".to_string());
     let text = render(&app, 100, 32);
-    assert!(text.contains("[c] Retry"));
+    assert!(text.contains("Retry"));
     assert!(text.contains("3 logs"));
     assert!(!text.contains("[l] Logs"));
 }
@@ -1074,13 +1083,10 @@ fn wrapped_scroll_metrics_use_filtered_visual_rows() {
 #[test]
 fn status_shows_one_filled_primary_action() {
     let text = render(&status_app(VpnState::Disconnected), 80, 24);
-    assert!(text.contains("[c] Connect"));
-    assert!(text.contains("2 servers"));
-    assert!(text.contains("r refresh"));
-    assert!(
-        !text.contains("[2] Servers") && !text.contains("[r] Refresh"),
-        "secondary actions must not look like buttons"
-    );
+    assert!(text.contains("Connect"));
+    assert!(text.contains("2 Servers"));
+    assert!(!text.contains("[2] Servers"));
+    assert!(!text.contains("[r] Refresh"));
 }
 
 #[test]

@@ -8,8 +8,8 @@ installed client; it is not a VPN implementation.
   backend.
 - Complete SSO/MFA in your browser; the TUI never stores passwords or session
   cookies.
-- Home, Servers and Logs tabs with connection status, saved servers and client
-  logs. Press `a` for About.
+- A centered Home card with connection status, a Server settings window, and
+  Servers/Logs tabs with saved servers and client logs. Press `a` for About.
 
 ## Quick start: free backend
 

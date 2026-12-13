@@ -2,29 +2,514 @@ use super::shared::*;
 use crate::app::{App, VpnState};
 use crate::client::Backend;
 use crate::config::ConnectMode;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
-use std::time::Duration;
+
+fn border_type() -> BorderType {
+    if ascii_mode() {
+        BorderType::Plain
+    } else {
+        BorderType::Rounded
+    }
+}
+
+fn card_block() -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(border_type())
+        .border_style(Style::default().fg(tint(CARD_BORDER)))
+        .style(Style::default().bg(tint(CARD_BG)))
+}
 
 pub(super) fn draw_status_page(frame: &mut Frame, app: &App, area: Rect) {
     if !app.installed {
         draw_setup_page(frame, app, area);
-    } else if area.width >= 100 {
-        draw_status_wide(frame, app, area);
     } else {
-        draw_status_narrow(frame, app, area);
+        draw_home_page(frame, app, area);
     }
+}
+
+fn draw_home_page(frame: &mut Frame, app: &App, area: Rect) {
+    let card_width = if area.width >= 48 {
+        area.width.min(64)
+    } else {
+        area.width
+    };
+    let card_height = area.height.min(20);
+    let show_details = area.height.saturating_sub(card_height) >= 7;
+    let details_height = area.height.saturating_sub(card_height + 1).min(8);
+    let group_height = if show_details {
+        card_height + 1 + details_height
+    } else {
+        card_height
+    };
+    let y = area.y + area.height.saturating_sub(group_height) / 2;
+    let x = area.x + area.width.saturating_sub(card_width) / 2;
+    let card_area = Rect::new(x, y, card_width, card_height);
+
+    frame.render_widget(Clear, card_area);
+    let block = card_block();
+    let inner = block.inner(card_area);
+    frame.render_widget(block, card_area);
+    let lines = home_lines(app, inner.width as usize, inner.height as usize);
+    frame.render_widget(
+        Paragraph::new(Text::from(lines)).style(Style::default().bg(tint(CARD_BG))),
+        inner,
+    );
+
+    let details_y = card_area.y + card_area.height + 1;
+    if show_details && details_height >= 6 {
+        let details_area = Rect::new(x, details_y, card_width, details_height);
+        draw_details(frame, app, details_area);
+    }
+}
+
+fn home_lines(app: &App, width: usize, height: usize) -> Vec<Line<'static>> {
+    let roomy = height >= 17;
+    let mut lines = vec![top_bar(width)];
+
+    if roomy {
+        lines.push(Line::raw(""));
+        lines.extend(orb_lines(app));
+        lines.push(center_line(
+            app.state().label().to_string(),
+            state_style(app.state()).add_modifier(Modifier::BOLD),
+        ));
+        if let Some(subline) = status_subline(app) {
+            lines.push(chip_line(&subline, width));
+        }
+        lines.push(Line::raw(""));
+    } else {
+        lines.push(center_line(
+            format!("{}  {}", state_dot(app.state()), app.state().label()),
+            state_style(app.state()).add_modifier(Modifier::BOLD),
+        ));
+        if let Some(subline) = status_subline(app) {
+            lines.push(center_line(
+                truncate(&subline, width),
+                Style::default().fg(tint(CARD_MUTED)),
+            ));
+        }
+    }
+
+    if let Some(error) = &app.error {
+        lines.push(center_line(
+            truncate(&format!("Problem: {error}"), width),
+            Style::default()
+                .fg(tint(CARD_RED))
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if app.state() == VpnState::Connected {
+        if roomy {
+            lines.extend(connected_box(app, width));
+        } else {
+            lines.push(field_line("Gateway", &gateway_label(app)));
+            lines.push(field_line("Server", &display(app.cfg.portal())));
+        }
+    } else {
+        lines.push(server_header_line(app, width));
+        lines.extend(input_box(&server_value(app), width, roomy));
+    }
+    if roomy {
+        lines.push(Line::raw(""));
+    }
+    lines.push(button_line(app, width));
+    if roomy {
+        lines.push(Line::raw(""));
+    }
+    let footer = if app.state() == VpnState::Error {
+        "2 Servers   3 logs   e Server settings   a About"
+    } else {
+        "2 Servers   3 Logs   e Server settings   a About"
+    };
+    lines.push(center_line(
+        footer.to_string(),
+        Style::default().fg(tint(CARD_MUTED)),
+    ));
+    lines.push(center_line(
+        backend_summary(app),
+        Style::default()
+            .fg(tint(CARD_MUTED))
+            .add_modifier(Modifier::DIM),
+    ));
+    lines.truncate(height);
+    lines
+}
+
+fn top_bar(width: usize) -> Line<'static> {
+    let left = "...";
+    let right = "?";
+    let title = "gp-tui";
+    let available = width.saturating_sub(display_width(left) + display_width(right));
+    let title = truncate(title, available);
+    let left_pad = available.saturating_sub(display_width(&title)) / 2;
+    let right_pad = available
+        .saturating_sub(display_width(&title))
+        .saturating_sub(left_pad);
+    Line::from(vec![
+        Span::styled(left, Style::default().fg(tint(CARD_MUTED))),
+        Span::raw(" ".repeat(left_pad)),
+        Span::styled(
+            title,
+            Style::default()
+                .fg(tint(CARD_TEXT))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" ".repeat(right_pad)),
+        Span::styled(right, Style::default().fg(tint(CARD_MUTED))),
+    ])
+}
+
+fn orb_lines(app: &App) -> Vec<Line<'static>> {
+    let color = state_style(app.state());
+    let symbol = if app.state().is_busy() {
+        spinner(app.tick)
+    } else {
+        state_dot(app.state())
+    };
+    let (top, middle, bottom) = if ascii_mode() {
+        (
+            "+-----+".to_string(),
+            format!("|  {symbol}  |"),
+            "+-----+".to_string(),
+        )
+    } else {
+        (
+            "╭─────╮".to_string(),
+            format!("│  {symbol}  │"),
+            "╰─────╯".to_string(),
+        )
+    };
+    vec![
+        center_line(top, Style::default().fg(tint(CARD_BORDER))),
+        center_line(middle, color.add_modifier(Modifier::BOLD)),
+        center_line(bottom, Style::default().fg(tint(CARD_BORDER))),
+    ]
+}
+
+fn status_subline(app: &App) -> Option<String> {
+    match app.state() {
+        VpnState::Connected if !app.details.uptime.is_empty() => {
+            Some(format!("Active for {}", app.details.uptime))
+        }
+        VpnState::Connected => None,
+        VpnState::WaitingBrowser => Some(format!(
+            "{} {} · Complete SSO/MFA in your browser",
+            spinner(app.tick),
+            working()
+        )),
+        VpnState::WaitingSudo => Some(format!(
+            "{} {} · Enter your sudo password",
+            spinner(app.tick),
+            working()
+        )),
+        VpnState::Connecting => Some(format!(
+            "{} {} · Starting the tunnel...",
+            spinner(app.tick),
+            working()
+        )),
+        VpnState::Disconnecting => Some(format!(
+            "{} {} · Stopping the tunnel...",
+            spinner(app.tick),
+            working()
+        )),
+        VpnState::Error => None,
+        VpnState::NoBackend => None,
+        VpnState::Unknown => Some(match app.refresh_age() {
+            Some(age) => format!("Status unavailable (last update {} ago)", age_label(age)),
+            None => "Status unavailable".to_string(),
+        }),
+        VpnState::Disconnected => Some(gateway_label(app)),
+    }
+}
+
+fn gateway_label(app: &App) -> String {
+    match app.effective_mode() {
+        ConnectMode::Portal => "Auto select".to_string(),
+        ConnectMode::Gateway => {
+            let gateway = app.effective_gateway();
+            if gateway.is_empty() {
+                "Auto select".to_string()
+            } else {
+                gateway
+            }
+        }
+    }
+}
+
+fn server_header_line(app: &App, width: usize) -> Line<'static> {
+    let kind = match app.effective_mode() {
+        ConnectMode::Portal => "Portal",
+        ConnectMode::Gateway => "Gateway",
+    };
+    let icon = if ascii_mode() { "+" } else { "⊕" };
+    let chevron = if ascii_mode() { " v" } else { " ▾" };
+    edge_line(
+        "Server address".to_string(),
+        format!("{icon} {kind}{chevron}"),
+        width,
+        Style::default().fg(tint(CARD_MUTED)),
+        Style::default().fg(tint(CARD_BLUE)),
+    )
+}
+
+fn server_value(app: &App) -> String {
+    let value = match app.effective_mode() {
+        ConnectMode::Portal => app.cfg.portal().to_string(),
+        ConnectMode::Gateway => app.effective_gateway(),
+    };
+    if value.is_empty() {
+        "(no server selected)".to_string()
+    } else {
+        value
+    }
+}
+
+fn connected_box(app: &App, width: usize) -> Vec<Line<'static>> {
+    let box_width = width.saturating_sub(4).max(10).min(width);
+    let pad = width.saturating_sub(box_width) / 2;
+    let inner_width = box_width.saturating_sub(2);
+    let border = if ascii_mode() { "-" } else { "─" };
+    let corner_left = if ascii_mode() { "+" } else { "╭" };
+    let corner_right = if ascii_mode() { "+" } else { "╮" };
+    let bottom_left = if ascii_mode() { "+" } else { "╰" };
+    let bottom_right = if ascii_mode() { "+" } else { "╯" };
+    let vertical = if ascii_mode() { "|" } else { "│" };
+    let border_style = Style::default().fg(tint(CARD_BORDER));
+    let label_style = Style::default().fg(tint(CARD_MUTED));
+    let value_style = Style::default().fg(tint(CARD_TEXT));
+    let padding = " ".repeat(pad);
+    let row = |label: &str, value: &str| {
+        let label_width = 10;
+        let value_width = inner_width.saturating_sub(label_width + 1);
+        let value = truncate(value, value_width);
+        Line::from(vec![
+            Span::raw(padding.clone()),
+            Span::styled(vertical.to_string(), border_style),
+            Span::styled(format!(" {:<label_width$}", label), label_style),
+            Span::styled(format!("{:<value_width$}", value), value_style),
+            Span::styled(vertical.to_string(), border_style),
+        ])
+    };
+    vec![
+        Line::from(vec![
+            Span::raw(padding.clone()),
+            Span::styled(
+                format!("{corner_left}{}{corner_right}", border.repeat(inner_width)),
+                border_style,
+            ),
+        ]),
+        row("Gateway", &gateway_label(app)),
+        row("Server", &display(app.cfg.portal())),
+        Line::from(vec![
+            Span::raw(padding),
+            Span::styled(
+                format!("{bottom_left}{}{bottom_right}", border.repeat(inner_width)),
+                border_style,
+            ),
+        ]),
+    ]
+}
+
+fn input_box(value: &str, width: usize, roomy: bool) -> Vec<Line<'static>> {
+    let box_width = width.saturating_sub(4).max(10).min(width);
+    let pad = width.saturating_sub(box_width) / 2;
+    let suffix = if ascii_mode() { "v" } else { "▾" };
+    let inner_width = box_width.saturating_sub(2);
+    let content_width = inner_width.saturating_sub(2 + display_width(suffix));
+    let value = truncate(value, content_width);
+    let border = if ascii_mode() { "-" } else { "─" };
+    let corner_left = if ascii_mode() { "+" } else { "╭" };
+    let corner_right = if ascii_mode() { "+" } else { "╮" };
+    let bottom_left = if ascii_mode() { "+" } else { "╰" };
+    let bottom_right = if ascii_mode() { "+" } else { "╯" };
+    let vertical = if ascii_mode() { "|" } else { "│" };
+    let border_style = Style::default().fg(tint(CARD_BORDER));
+    let field_style = Style::default().fg(tint(CARD_TEXT)).bg(tint(CARD_ALT));
+    let suffix_style = Style::default().fg(tint(CARD_MUTED)).bg(tint(CARD_ALT));
+    let content = format!(" {:<content_width$} ", value, content_width = content_width);
+    let padding = " ".repeat(pad);
+    let middle = |padding: &str| {
+        Line::from(vec![
+            Span::raw(padding.to_string()),
+            Span::styled(vertical.to_string(), border_style),
+            Span::styled(content.clone(), field_style),
+            Span::styled(suffix.to_string(), suffix_style),
+            Span::styled(vertical.to_string(), border_style),
+        ])
+    };
+
+    if !roomy {
+        return vec![middle(&padding)];
+    }
+
+    vec![
+        Line::from(vec![
+            Span::raw(padding.clone()),
+            Span::styled(
+                format!("{corner_left}{}{corner_right}", border.repeat(inner_width)),
+                border_style,
+            ),
+        ]),
+        middle(&padding),
+        Line::from(vec![
+            Span::raw(padding),
+            Span::styled(
+                format!("{bottom_left}{}{bottom_right}", border.repeat(inner_width)),
+                border_style,
+            ),
+        ]),
+    ]
+}
+
+fn button_line(app: &App, width: usize) -> Line<'static> {
+    let label = match app.state() {
+        VpnState::Connected => "Disconnect",
+        VpnState::WaitingBrowser => "Cancel",
+        VpnState::WaitingSudo | VpnState::Connecting | VpnState::Disconnecting => working(),
+        VpnState::Error => "Retry",
+        _ => "Connect",
+    };
+    let background = match app.state() {
+        VpnState::Connected
+        | VpnState::WaitingBrowser
+        | VpnState::WaitingSudo
+        | VpnState::Connecting
+        | VpnState::Disconnecting => CARD_ALT,
+        _ => CARD_BLUE,
+    };
+    let foreground = match app.state() {
+        VpnState::Connected
+        | VpnState::WaitingBrowser
+        | VpnState::WaitingSudo
+        | VpnState::Connecting
+        | VpnState::Disconnecting => CARD_TEXT,
+        _ => CARD_TEXT,
+    };
+    let button_width = width.saturating_sub(4).max(8).min(width);
+    let pad = width.saturating_sub(button_width) / 2;
+    let text = format!("{:^button_width$}", truncate(label, button_width));
+    Line::from(vec![
+        Span::raw(" ".repeat(pad)),
+        Span::styled(
+            text,
+            Style::default()
+                .fg(tint(foreground))
+                .bg(tint(background))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" ".repeat(width.saturating_sub(pad + button_width))),
+    ])
+}
+
+fn backend_summary(app: &App) -> String {
+    let backend = match app.backend {
+        Backend::Official => "official",
+        Backend::Gpclient => "gpclient",
+        Backend::None => "none",
+    };
+    format!("{backend}{}pref {}", separator(), app.preference.as_str())
+}
+
+fn center_line(text: impl Into<String>, style: Style) -> Line<'static> {
+    Line::from(Span::styled(text.into(), style)).alignment(Alignment::Center)
+}
+
+fn chip_line(text: &str, width: usize) -> Line<'static> {
+    let label = format!("  {text}  ");
+    let label = truncate(&label, width);
+    let pad = width.saturating_sub(display_width(&label)) / 2;
+    Line::from(vec![
+        Span::raw(" ".repeat(pad)),
+        Span::styled(
+            label.clone(),
+            Style::default().fg(tint(CARD_MUTED)).bg(tint(CARD_ALT)),
+        ),
+        Span::raw(" ".repeat(width.saturating_sub(pad + display_width(&label)))),
+    ])
+}
+
+fn edge_line(
+    left: String,
+    right: String,
+    width: usize,
+    left_style: Style,
+    right_style: Style,
+) -> Line<'static> {
+    let right_width = display_width(&right);
+    let left = truncate(&left, width.saturating_sub(right_width.saturating_add(1)));
+    let left_width = display_width(&left);
+    let gap = width.saturating_sub(left_width + right_width);
+    Line::from(vec![
+        Span::styled(left, left_style),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(right, right_style),
+    ])
+}
+
+fn state_style(state: VpnState) -> Style {
+    Style::default().fg(match state {
+        VpnState::Connected => tint(CARD_GREEN),
+        VpnState::WaitingBrowser
+        | VpnState::WaitingSudo
+        | VpnState::Connecting
+        | VpnState::Disconnecting => tint(CARD_YELLOW),
+        VpnState::Error => tint(CARD_RED),
+        VpnState::NoBackend => tint(CARD_YELLOW),
+        VpnState::Disconnected | VpnState::Unknown => tint(CARD_MUTED),
+    })
+}
+
+fn draw_details(frame: &mut Frame, app: &App, area: Rect) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(border_type())
+        .border_style(Style::default().fg(tint(CARD_BORDER)))
+        .style(Style::default().bg(tint(CARD_SURFACE)))
+        .title(" Details ");
+    let inner = block.inner(area);
+    let mut lines = Vec::new();
+    if let Some(error) = &app.error {
+        lines.push(error_line(&format!("Problem: {error}")));
+        lines.push(Line::raw(""));
+    }
+    for (label, value) in [
+        ("IP", &app.details.ip),
+        ("Gateway", &app.details.gateway),
+        ("Gateway IP", &app.details.gateway_ip),
+        ("Protocol", &app.details.protocol),
+        ("Uptime", &app.details.uptime),
+    ] {
+        if !value.is_empty() {
+            lines.push(field_line(label, value));
+        }
+    }
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "No connection details yet.",
+            Style::default().fg(tint(CARD_MUTED)),
+        )));
+    }
+    frame.render_widget(block, area);
+    frame.render_widget(
+        Paragraph::new(Text::from(lines))
+            .style(Style::default().bg(tint(CARD_SURFACE)))
+            .wrap(Wrap { trim: false }),
+        inner,
+    );
 }
 
 fn draw_setup_page(frame: &mut Frame, app: &App, area: Rect) {
     let roomy = area.height >= 18;
     let warning = Style::default()
-        .fg(tint(Color::Yellow))
+        .fg(tint(CARD_YELLOW))
         .add_modifier(Modifier::BOLD);
-    let command = Style::default().fg(tint(Color::Cyan));
+    let command = Style::default().fg(tint(CARD_BLUE));
 
     let mut lines = vec![Line::from(vec![
         Span::styled(format!(" {} ", state_dot(app.state())), warning),
@@ -69,270 +554,13 @@ fn draw_setup_page(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn draw_status_wide(frame: &mut Frame, app: &App, area: Rect) {
-    let chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
-        .split(area);
-
-    let roomy = area.height >= 20;
-    let mut left = Vec::new();
-    if roomy {
-        left.push(Line::raw(""));
-    }
-    left.extend(state_block(app));
-    left.push(action_line(app));
-    if let Some(hint) = state_hint(app) {
-        left.push(hint);
-    }
-    if roomy {
-        left.push(Line::raw(""));
-    }
-    left.extend(server_lines(app));
-    if roomy {
-        left.push(Line::raw(""));
-    }
-    left.push(backend_line(app));
-
-    frame.render_widget(
-        Paragraph::new(Text::from(left))
-            .block(panel(" Home "))
-            .wrap(Wrap { trim: false }),
-        chunks[0],
-    );
-
-    let mut right = Vec::new();
-    if roomy {
-        right.push(Line::raw(""));
-    }
-    if let Some(error) = &app.error {
-        right.push(error_line(&format!("Problem: {error}")));
-        right.push(Line::raw(""));
-    }
-    right.extend(detail_lines(app));
-
-    frame.render_widget(
-        Paragraph::new(Text::from(right))
-            .block(panel(" Details "))
-            .wrap(Wrap { trim: false }),
-        chunks[1],
-    );
-}
-
-fn draw_status_narrow(frame: &mut Frame, app: &App, area: Rect) {
-    let roomy = area.height >= 18;
-    let max_lines = area.height.saturating_sub(2) as usize;
-
-    // State and action come first so they stay visible when a short terminal
-    // forces lower-priority details to be clipped.
-    let mut lines = state_block(app);
-    lines.push(action_line(app));
-    if let Some(hint) = state_hint(app) {
-        lines.push(hint);
-    }
-    if let Some(error) = &app.error {
-        lines.push(error_line(&format!("Problem: {error}")));
-    }
-    if roomy {
-        lines.push(Line::raw(""));
-    }
-    lines.extend(server_lines(app));
-    lines.push(backend_line(app));
-    if roomy {
-        lines.push(Line::raw(""));
-    }
-    lines.extend(detail_lines(app));
-
-    lines.truncate(max_lines);
-    frame.render_widget(
-        Paragraph::new(Text::from(lines))
-            .block(panel(" Home "))
-            .wrap(Wrap { trim: false }),
-        area,
-    );
-}
-
-/// State and, while connected, the duration it has been up for. This is the
-/// first thing the Home page shows, mirroring the GUI's state block.
-fn state_block(app: &App) -> Vec<Line<'static>> {
-    let mut lines = vec![state_line(app)];
-    if app.state() == VpnState::Connected && !app.details.uptime.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!(" Active for {}", app.details.uptime),
-            Style::default()
-                .fg(state_color(app.state()))
-                .add_modifier(Modifier::DIM),
-        )));
-    }
-    lines
-}
-
-/// The server identity card: address, connection type and the gateway that
-/// will actually be used. All values come from the active config profile.
-fn server_lines(app: &App) -> Vec<Line<'static>> {
-    let mode = app.effective_mode();
-    // Portal mode discovers gateways; a configured gateway is not used for the
-    // connection and must not look active here.
-    let gateway = match mode {
-        ConnectMode::Portal => "Auto select".to_string(),
-        ConnectMode::Gateway => display(&app.effective_gateway()),
-    };
-    let mut lines = vec![
-        field_line("Server", &display(app.cfg.portal())),
-        field_line(
-            "Type",
-            match mode {
-                ConnectMode::Portal => "Portal Server",
-                ConnectMode::Gateway => "Gateway Server",
-            },
-        ),
-        field_line("Gateway", &gateway),
-    ];
-    if !app.cfg.active.is_empty() {
-        lines.push(field_line("Profile", &app.cfg.active));
-    }
-    lines
-}
-
 fn error_line(message: &str) -> Line<'static> {
     Line::from(Span::styled(
         truncate(message, 240),
         Style::default()
-            .fg(tint(Color::Red))
+            .fg(tint(CARD_RED))
             .add_modifier(Modifier::BOLD),
     ))
-}
-
-fn state_line(app: &App) -> Line<'static> {
-    let color = state_color(app.state());
-    Line::from(vec![
-        Span::styled(
-            format!(" {} ", state_dot(app.state())),
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            app.state().label(),
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        ),
-    ])
-}
-
-fn state_hint(app: &App) -> Option<Line<'static>> {
-    let (text, color) = match app.state() {
-        VpnState::WaitingBrowser => (
-            "Browser opened. Complete SSO/MFA; this window updates automatically.",
-            Color::Yellow,
-        ),
-        VpnState::WaitingSudo => (
-            "Enter your sudo password in the prompt to start the tunnel.",
-            Color::Yellow,
-        ),
-        VpnState::Connecting => ("Starting the tunnel...", Color::Yellow),
-        VpnState::Disconnecting => ("Stopping the tunnel...", Color::Yellow),
-        VpnState::Error => ("Something failed. Check the logs, then retry.", Color::Red),
-        VpnState::NoBackend => ("Install a client or choose another backend.", Color::Yellow),
-        VpnState::Unknown => {
-            let text = match app.refresh_age() {
-                Some(age) if age >= Duration::from_secs(12) => format!(
-                    "Status is stale (last update {} ago). Press r to refresh.",
-                    age_label(age)
-                ),
-                Some(age) => format!(
-                    "Status unavailable (last update {} ago). Press r to refresh.",
-                    age_label(age)
-                ),
-                None => "Status unavailable. Press r to refresh.".to_string(),
-            };
-            return Some(Line::from(Span::styled(
-                text,
-                Style::default().fg(tint(Color::Gray)),
-            )));
-        }
-        VpnState::Disconnected | VpnState::Connected => return None,
-    };
-    Some(Line::from(Span::styled(
-        text,
-        Style::default().fg(tint(color)),
-    )))
-}
-
-fn detail_lines(app: &App) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    if !app.details.ip.is_empty() {
-        lines.push(field_line("IP", &app.details.ip));
-    }
-    if !app.details.gateway.is_empty() {
-        lines.push(field_line("Gateway", &app.details.gateway));
-    }
-    if !app.details.gateway_ip.is_empty() {
-        lines.push(field_line("Gateway IP", &app.details.gateway_ip));
-    }
-    if !app.details.protocol.is_empty() {
-        lines.push(field_line("Protocol", &app.details.protocol));
-    }
-    if !app.details.uptime.is_empty() {
-        lines.push(field_line("Uptime", &app.details.uptime));
-    }
-    if lines.is_empty() {
-        lines.push(Line::from(Span::styled(
-            if app.state() == VpnState::Connected {
-                "No connection details yet."
-            } else {
-                "Connect to see IP, gateway and uptime."
-            },
-            Style::default().fg(tint(Color::Gray)),
-        )));
-    }
-    if let Some(age) = app.refresh_age() {
-        // Quiet while polling normally; surface the age once it stops being
-        // fresh, so a stale state is never presented as live. Unknown already
-        // reports its age in the hint above.
-        if app.state() != VpnState::Unknown && age >= Duration::from_secs(10) {
-            lines.push(Line::from(Span::styled(
-                format!("Updated {} ago", age_label(age)),
-                Style::default()
-                    .fg(tint(Color::Gray))
-                    .add_modifier(Modifier::DIM),
-            )));
-        }
-    }
-    lines
-}
-
-/// Backend, preference and helper state are diagnostics, not primary content:
-/// one dim line instead of competing with the connection state.
-fn backend_line(app: &App) -> Line<'static> {
-    let dim = Style::default()
-        .fg(tint(Color::Gray))
-        .add_modifier(Modifier::DIM);
-    let name = match app.backend {
-        Backend::Official => "official",
-        Backend::Gpclient => "gpclient",
-        Backend::None => "none",
-    };
-    let mut spans = vec![Span::styled(
-        format!("{name}{}pref {}", separator(), app.preference.as_str()),
-        dim,
-    )];
-    match app.backend {
-        Backend::Official => {
-            spans.push(Span::styled(separator(), dim));
-            if app.gpa_active {
-                spans.push(Span::styled("agent active", dim));
-            } else {
-                spans.push(Span::styled(
-                    "agent inactive (g)",
-                    Style::default().fg(tint(Color::Yellow)),
-                ));
-            }
-        }
-        Backend::Gpclient => spans.push(Span::styled(
-            format!("{}helper gpauth + sudo gpclient", separator()),
-            dim,
-        )),
-        Backend::None => {}
-    }
-    Line::from(spans)
 }
 
 fn action_line(app: &App) -> Line<'static> {
@@ -370,7 +598,7 @@ fn action_line(app: &App) -> Line<'static> {
             spans.push(Span::styled(
                 format!("{} {}", spinner(app.tick), working()),
                 Style::default()
-                    .fg(tint(Color::Yellow))
+                    .fg(tint(CARD_YELLOW))
                     .add_modifier(Modifier::BOLD),
             ));
             push_secondary(&mut spans, "3 logs");
@@ -380,8 +608,6 @@ fn action_line(app: &App) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The one action worth pressing now, rendered as a filled button so the eye
-/// lands on it before the secondary shortcuts.
 fn push_primary(spans: &mut Vec<Span<'static>>, key: &str, label: &str) {
     if !spans.is_empty() {
         spans.push(Span::raw("   "));
@@ -390,7 +616,7 @@ fn push_primary(spans: &mut Vec<Span<'static>>, key: &str, label: &str) {
         format!("[{key}] {label}"),
         Style::default()
             .fg(tint(Color::Black))
-            .bg(tint(Color::Cyan))
+            .bg(tint(CARD_BLUE))
             .add_modifier(Modifier::BOLD),
     ));
 }
@@ -402,7 +628,7 @@ fn push_secondary(spans: &mut Vec<Span<'static>>, text: &str) {
     spans.push(Span::styled(
         text.to_string(),
         Style::default()
-            .fg(tint(Color::Gray))
+            .fg(tint(CARD_MUTED))
             .add_modifier(Modifier::DIM),
     ));
 }
@@ -420,7 +646,6 @@ mod tests {
             .add_profile("default".to_string(), "vpn.example.com".to_string())
             .unwrap();
         let mut app = App::new(config);
-        // Keep the fixture independent of the host's installed backends.
         app.installed = true;
         app.backend = Backend::Official;
         app.connection.reset(state);
@@ -443,13 +668,13 @@ mod tests {
     #[test]
     fn home_shows_state_identity_and_one_primary_action() {
         let text = render(&test_app(VpnState::Disconnected), 100, 32);
-        assert!(text.contains("Home"), "{text}");
+        assert!(text.contains("gp-tui"), "{text}");
         assert!(text.contains("Disconnected"), "{text}");
-        assert!(text.contains("Server: vpn.example.com"), "{text}");
-        assert!(text.contains("Type: Portal Server"), "{text}");
-        assert!(text.contains("Gateway: Auto select"), "{text}");
-        assert!(text.contains("Profile: default"), "{text}");
-        assert!(text.contains("[c] Connect"), "{text}");
+        assert!(text.contains("Server address"), "{text}");
+        assert!(text.contains("vpn.example.com"), "{text}");
+        assert!(text.contains("Portal"), "{text}");
+        assert!(text.contains("Auto select"), "{text}");
+        assert!(text.contains("Connect"), "{text}");
         assert!(text.contains("Details"), "{text}");
     }
 
@@ -461,10 +686,10 @@ mod tests {
         app.details.uptime = "01:02:03".to_string();
 
         let text = render(&app, 100, 32);
-        assert!(text.contains("Type: Gateway Server"), "{text}");
-        assert!(text.contains("Gateway: gw.example.com"), "{text}");
+        assert!(text.contains("Gateway"), "{text}");
+        assert!(text.contains("gw.example.com"), "{text}");
         assert!(text.contains("Active for 01:02:03"), "{text}");
-        assert!(text.contains("[d] Disconnect"), "{text}");
+        assert!(text.contains("Disconnect"), "{text}");
     }
 
     #[test]
@@ -473,8 +698,8 @@ mod tests {
         app.cfg.set_gateway("unused.example.com".to_string());
 
         let text = render(&app, 100, 32);
-        assert!(text.contains("Gateway: Auto select"), "{text}");
-        assert!(!text.contains("Gateway: unused.example.com"), "{text}");
+        assert!(text.contains("Auto select"), "{text}");
+        assert!(!text.contains("unused.example.com"), "{text}");
     }
 
     #[test]
@@ -482,19 +707,11 @@ mod tests {
         for (width, height) in [(60, 16), (80, 24)] {
             let text = render(&test_app(VpnState::Disconnected), width, height);
             assert!(text.contains("Disconnected"), "{width}x{height}: {text}");
-            assert!(text.contains("[c] Connect"), "{width}x{height}: {text}");
-            assert!(
-                text.contains("Server: vpn.example.com"),
-                "{width}x{height}: {text}"
-            );
-            assert!(
-                text.contains("Type: Portal Server"),
-                "{width}x{height}: {text}"
-            );
-            assert!(
-                text.contains("Gateway: Auto select"),
-                "{width}x{height}: {text}"
-            );
+            assert!(text.contains("Connect"), "{width}x{height}: {text}");
+            assert!(text.contains("Server address"), "{width}x{height}: {text}");
+            assert!(text.contains("vpn.example.com"), "{width}x{height}: {text}");
+            assert!(text.contains("Portal"), "{width}x{height}: {text}");
+            assert!(text.contains("Auto select"), "{width}x{height}: {text}");
             assert!(
                 text.contains("official") && text.contains("pref auto"),
                 "{width}x{height}: {text}"

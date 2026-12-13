@@ -29,15 +29,17 @@ Colors (disabled by `NO_COLOR=1`, which maps them all to the terminal default):
 
 | Meaning | Color |
 |---|---|
-| Primary action, selection, focused editor, active tab | Cyan (with bold) |
+| Primary action, selected row, focused editor | Blue (with bold) |
+| Active tab | Cyan (with bold) |
 | Connected / active server / success | Green |
 | In progress (waiting, connecting), warning, "no backend" | Yellow |
 | Failure / error text | Red |
 | Secondary info, inactive tabs, hints | Gray |
 | Captions, "Saved in …" | Dark gray |
 
-Borders are rounded (`╭ ╮ ╰ ╯ ─ │`) with a title embedded in the top border
-(e.g. `╭ Home ────╮`). A borderless/full-ASCII mode is used when
+Home and Server settings use a dark card surface with rounded borders; other
+surfaces are rounded panels (`╭ ╮ ╰ ╯ ─ │`) with a title in the top border
+(e.g. `╭ Server settings ────╮`). A borderless/full-ASCII mode is used when
 `GP_TUI_ASCII=1`, or when `TERM` is `linux` or `dumb`: then borders are plain
 `+ - |`, separators are `" | "` instead of `" · "`, and the symbols below switch
 to their ASCII column.
@@ -64,22 +66,18 @@ while the app is busy or collecting logs. The text cursor in inline editors is
 
 ## 2. Global frame
 
-Every page uses the same three-band vertical layout:
+The TUI uses two layouts:
 
-1. **Header — 4 rows**, a bordered panel titled
-   `gp-tui v0.12.2  GlobalProtect`.
-   - Line 1: empty on the Home page (the Home page itself owns the
-     prominent state). On all other pages: ` <state symbol> <State label>` in
-     the state color, then two spaces and the spinner (or a blank).
-   - Line 2: page tabs and help hint:
-     ` Home   Servers   Logs    ? help`
-     The current tab is rendered as black text on a cyan background with bold
-     (e.g. ` Home `). `Servers` is the active tab for both the Servers page and
-     the Server settings detail view. `? help` is gray.
-2. **Body — remaining rows (minimum 8)**: one of the pages below.
-3. **Footer — exactly 1 row**: either a transient notice or context key hints
-   (see §9). When hints do not fit, the last visible hint is followed by
-   `· … ? more` (ASCII `... ? more`) instead of silently dropping the rest.
+- **Home and Server settings** are standalone dark cards. They have no tab
+  header; the card/window owns the title area and the global footer remains at
+  the bottom.
+- **Servers and Logs** use a compact four-row header titled
+  `gp-tui v0.12.2  GlobalProtect`:
+  - line 1: ` <state symbol> <State label>` and the spinner (or blank);
+  - line 2: ` Home   Servers   Logs    ? help`, with the current tab highlighted.
+- The body takes the remaining rows (minimum 8).
+- The footer is exactly one row: a transient notice or context key hints.
+  Hints that do not fit end with `· … ? more` (ASCII `... ? more`).
 
 If the terminal is smaller than 60×16, the whole screen is replaced by a
 single bordered panel titled ` gp-tui ` containing:
@@ -89,75 +87,71 @@ Terminal too small (WxH).
 Minimum: 60x16.
 ```
 
-Pages reachable with number keys: `1` Home, `2` Servers, `3` Logs. Server
-settings is a detail view opened with `e` from Servers (there is no tab for it;
-the Servers tab stays highlighted). Navigation keys `Tab`/`Shift+Tab` and
-`l`/`h` cycle Home → Servers → Logs → Home; from Server settings, `h` goes back
-to Servers and `l` goes on to Logs.
+Pages are reachable with `1` Home, `2` Servers, `3` Logs. Server settings is a
+detail view opened with `e` from Servers; `Esc` returns to Servers.
 
 ---
 
 ## 3. Home page
 
-The Home page shows the connection state, the next action, the active server
-and connection details. It has three variants.
+Home is a single centered card on a dark background, at most 64 columns wide.
+It deliberately resembles the GP Connect desktop window: rounded borders,
+a large state glyph, a pill-like status line, a boxed server field and one
+full-width primary button.
 
-### 3.1 Wide layout (body width ≥ 100 columns)
+Top to bottom inside the card:
 
-Two bordered panels side by side, left 46% titled ` Home `, right 54% titled
-` Details `.
+- Top bar: `...` on the left, `gp-tui` centered, `?` on the right.
+- A three-line rounded state orb (`╭─────╮ / │  ●  │ / ╰─────╯`) containing the
+  state symbol, or the spinner while busy. At compact heights the orb collapses
+  to one line.
+- Centered state label (`Disconnected`, `Connected`, `Waiting for browser`, …).
+- A centered chip: `Active for <uptime>` when connected, otherwise the gateway
+  choice (`Auto select` in portal mode, the configured gateway in direct mode)
+  or the busy hint.
+- `Server address` on the left and the type selector (`⊕ Portal ▾` or
+  `⊕ Gateway ▾`) on the right.
+- A boxed server field showing the active portal (or the effective gateway in
+  direct mode), with a dropdown chevron. This is a read-only presentation of the
+  active server; `p` opens Server settings.
+- When connected, the field is replaced by a two-row card:
+  `Gateway` / value and `Server` / portal.
+- One full-width filled button: blue `Connect`, gray `Disconnect`, gray
+  `Cancel` while busy, or blue `Retry` after an error.
+- A dim line: `2 Servers   3 Logs   e Server settings   a About`.
+- A dim backend line, e.g. `official · pref auto`.
 
-Left panel, top to bottom:
+When the body is at least 7 rows taller than the card, a `Details` card is
+rendered below it with `Problem: …` (if any), `IP`, `Gateway`, `Gateway IP`,
+`Protocol` and `Uptime`. If no connection details exist, it shows
+`No connection details yet.`
 
-- Blank line when the body has ≥ 20 rows.
-- **State block**: ` <symbol> <State label>` in the state color, bold. While
-  connected with a known uptime, a dim ` Active for <uptime>` line follows in
-  the same color.
-- **Action line**: exactly one filled primary button (`[c] Connect` — black
-  text on a cyan background, bold) followed by secondary shortcuts in plain
-  dim gray text without brackets (`2 servers   r refresh`). Buttons depend on
-  the state (table in §3.4).
-- **State hint** (only for busy/error/unknown/no-backend states; see §3.4),
-  yellow or red, word-wrapped.
-- Blank line when roomy.
-- `Server: <host>` or `Server: (not set)` (label bold, value plain).
-- `Type: Portal Server` when the connection uses portal → gateway mode, or
-  `Type: Gateway Server` when it connects directly to a gateway.
-- `Gateway: Auto select` in portal mode (the portal discovers the gateway);
-  in gateway mode the configured/effective gateway, or `Gateway: (not set)`.
-- `Profile: <name>` only if an active server is selected. This label names the
-  saved server; the Servers page is the user-facing list.
-- Blank line when roomy.
-- One dim secondary line for backend diagnostics, e.g.
-  `official · pref auto · agent inactive (g)` or
-  `gpclient · pref auto · helper gpauth + sudo gpclient`. The backend and
-  preference are dim gray; `agent active` is dim too, `agent inactive (g)` is
-  yellow, and `(g)` means "press g on Home to start gpa.service".
+At compact sizes (60×16 through roughly 80×24) the card uses one-line state and
+input rows; state and the primary button stay visible. `GP_TUI_ASCII=1` swaps
+the rounded corners, orb and chevron for `+`, `-`, `|` and `v`.
 
-Right panel (`Details`):
+### 3.1 State variants
 
-- If an error exists: a red bold line `Problem: <error>` followed by a blank
-  line. This is persistent (not a transient notice).
-- One line per non-empty detail: `IP: …`, `Gateway: …`, `Gateway IP: …`,
-  `Protocol: …`, `Uptime: …`.
-- If no details exist: gray `Connect to see IP, gateway and uptime.`, or
-  `No connection details yet.` when the state is Connected.
-- A dim `Updated <age> ago` line appears only when the last successful status
-  snapshot is at least 10 s old (the Unknown state reports the age in its hint
-  instead).
+| State | Card state block | Primary button | Subline | Footer hints (120 columns) |
+|---|---|---|---|---|
+| Disconnected | `○ Disconnected` | `Connect` (blue) | `Auto select` / configured gateway | `c connect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
+| Connected | `● Connected` | `Disconnect` (gray) | `Active for <uptime>`; Gateway/Server card | same, primary `d disconnect`; no `c connect` |
+| Waiting for browser | `◐ Waiting for browser` | `Cancel` | `⠋ Working… · Complete SSO/MFA in your browser` | `Esc cancel auth · 3 logs · y diagnostics · ? all keys · a about` |
+| Waiting for sudo | `◐ Waiting for sudo` | `Working…` (gray) | `⠋ Working… · Enter your sudo password` | `3 logs · ? all keys · q quit · a about` |
+| Connecting | `◐ Connecting` | `Working…` (gray) | `⠋ Working… · Starting the tunnel...` | same |
+| Disconnecting | `◐ Disconnecting` | `Working…` (gray) | `⠋ Working… · Stopping the tunnel...` | same |
+| Error | `✗ Error` | `Retry` (blue) | `Problem: <error>` | `c retry · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
+| No backend | `! No backend` | `[2] Servers` | setup page instead of the card | `2 servers · ? all keys · 1/2/3 pages · q quit · a about` |
+| Unknown | `? Unknown` | `Connect` (blue) | `Status unavailable (last update Ns ago)` | `r refresh · c connect · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
 
-### 3.2 Narrow layout (body width < 100)
+`g gpa` is omitted when the active backend is not the official CLI. At 80
+columns the footer keeps the primary action, page hints and About and usually
+ends with `… ? more`; at 60 fewer hints survive. After a state change the log
+receives `state: <label>`.
 
-One full-width panel titled ` Home ` with a single vertical list. Order: state
-block, action line, hint (if any), error line `Problem: …` (if any), blank line
-(only if body ≥ 18 rows), the server identity lines, the dim backend line,
-blank line (if roomy), then detail lines. Lines beyond the available height are
-cut from the bottom, so state and action always remain visible.
+### 3.2 Setup page (no backend installed)
 
-### 3.3 Setup page (no backend installed)
-
-If neither backend is installed, the Home page is replaced by a panel titled
-` Setup ` containing:
+If neither backend is installed, Home is replaced by a panel titled ` Setup `:
 
 ```
  ! No GlobalProtect backend installed.
@@ -173,30 +167,7 @@ Portal: <host or (not set)>
 ```
 
 (`!` is the No-backend state symbol; the warning line is yellow bold; the two
-commands are cyan. The blank lines only appear when the body has ≥ 18 rows.
-An error, if present, is appended as `Problem: …` in red.)
-
-### 3.4 State variants
-
-| State | State block | Action line (one filled primary + dim secondaries) | Extra hint line | Footer hints (120 columns) |
-|---|---|---|---|---|
-| Disconnected | `○ Disconnected` | `[c] Connect   2 servers   r refresh` | — | `c connect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
-| Connected | `● Connected` + `Active for <uptime>` | `[d] Disconnect   2 servers   r refresh` | — | same, primary `d disconnect`; no `c connect` |
-| Waiting for browser | `◐ Waiting for browser` | `[Esc] Cancel auth   ? help` | `Browser opened. Complete SSO/MFA; this window updates automatically.` | `Esc cancel auth · 3 logs · y diagnostics · ? all keys · a about` |
-| Waiting for sudo | `◐ Waiting for sudo` | `⠋ Working…   3 logs   ? help` | `Enter your sudo password in the prompt to start the tunnel.` | `3 logs · ? all keys · q quit · a about` |
-| Connecting | `◐ Connecting` | same as waiting for sudo | `Starting the tunnel...` | same |
-| Disconnecting | `◐ Disconnecting` | same | `Stopping the tunnel...` | same |
-| Error | `✗ Error` | `[c] Retry   3 logs   2 servers` | `Something failed. Check the logs, then retry.` (red) | `c retry · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
-| No backend | `! No backend` | `[2] Servers   ? help` | `Install a client or choose another backend.` | `2 servers · ? all keys · 1/2/3 pages · q quit · a about` (Setup page instead of the normal content) |
-| Unknown | `? Unknown` | `[r] Refresh   c connect   2 servers` | `Status unavailable (last update Ns ago). Press r to refresh.`, or `Status is stale (last update Ns ago). Press r to refresh.` once the age reaches 12 s | `r refresh · c connect · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
-
-`⠋ Working…` (an ASCII spinner when `GP_TUI_ASCII=1`) is yellow bold and acts
-as the action line: connect and disconnect are not offered while an operation
-is in flight. `g gpa` is omitted when the active backend is not the official
-CLI. Footers above are the full set at 120 columns; at 80 columns they end with
-`· … ? more`, and at 60 fewer hints survive.
-
-After a state change the log receives `state: <label>`.
+commands are blue. The blank lines only appear when the body has ≥ 18 rows.)
 
 ---
 
@@ -261,94 +232,39 @@ Footer at 120 columns:
 
 ## 5. Server settings page (opened with `e`, page state "Config")
 
-A bordered panel titled ` Server settings — <active server> ` (ASCII:
-` Server settings - <active server> `; plain ` Server settings ` when no
-active server is set).
+At **≥ 90×22** this is a standalone dark window (no tab header) titled
+` Server settings — <name> ` (ASCII ` Server settings - <name> `). It has:
 
-The seven fields are grouped visually into sections. The selection moves in
-the displayed order; each row keeps its canonical `config_index` value, so
-shortcuts and behaviour are unchanged.
+- a left sidebar: `◈ Connection`, `◉ Identity`, `⚙ Backend`, plus `a About` and
+  `Esc Back` hints. The section containing the selected row is highlighted;
+- three bordered cards on the right: `Connection`, `Identity`, `Backend`;
+- one row per setting inside its card, with the selected row highlighted:
+  `› Portal: vpn.example.com`, `  Mode: portal → gateway`, …;
+- below the cards: the selected row's description, the
+  `Enter edit/cycle · b backend · a About · Esc Back` hint, and
+  `Saved in ~/.config/gp-tui/config.toml`.
 
-Display order and possible values:
+At narrow sizes (or heights below 22) the page falls back to one compact
+bordered card with the same grouped rows, section headings when they fit, the
+selected row highlighted, the description and the config path.
 
-**Connection**
+Rows, canonical indices and keys are unchanged:
 
-1. `Portal:` — portal host, or `(not set)`. (A CLI `--gateway` override never
-   changes this row.)
-2. `Mode:` — `portal → gateway` (default) or `gateway only`; appended
-   ` (CLI override)` when `--portal`/`--gateway` was passed this launch.
-3. `Gateway:` — `(not set)`, a host, `<host> (same as portal)` when it falls
-   back to the portal host, and/or ` (CLI override)`.
-4. `Client OS:` — `Linux`, `Windows` or `Mac` (sent to the free backend).
+| Row | Field | Action |
+|---|---|---|
+| 0 | Portal | edit portal |
+| 1 | User (optional) | edit username |
+| 2 | Mode | toggle portal/direct gateway |
+| 3 | Gateway | edit gateway |
+| 4 | Client OS | cycle Linux/Windows/Mac |
+| 5 | Backend | cycle auto/official/gpclient |
+| 6 | SSL-only | toggle (official backend) |
 
-**Identity**
-
-5. `User (optional):` — username, or `(not set)`.
-
-**Backend**
-
-6. `Backend:` — `<preference> (active: <backend label>)`, e.g.
-   `auto (active: gpclient (openconnect))`. Preference is `auto`, `official`
-   or `gpclient`.
-7. `SSL-only:` — Official backend only: `on`, `off`, `loading...` or
-   `unavailable`; for the free backend `n/a (official only)`.
-
-Exactly one row is selected, marked by a cyan bold `› ` prefix; its value is
-cyan+bold. The other rows show two spaces and a default-styled value. Labels
-are bold and end with `: `. Section headings (`Connection`, `Identity`,
-`Backend`) are gray bold.
-
-Headings appear only when the panel has enough rows (inner height ≥ 12).
-Section gaps need a little more room. At 60×16 the headings and gaps are
-dropped so all seven rows, the selected description and the config path still
-fit.
-
-Canonical row indices (used by `config_index` and by the shortcuts) are Portal
-0, User 1, Mode 2, Gateway 3, Client OS 4, Backend 5, SSL-only 6. Grouping
-changes the navigation order to Portal, Mode, Gateway, Client OS, User,
-Backend, SSL-only.
-
-Below the list: a blank line (when it fits), then a one-line gray description
-of the selected row, then a dark-gray `Saved in ~/.config/gp-tui/config.toml`,
-then a blank line and a red error line if there is an error.
-
-Exact description texts by canonical row index:
-
-| Row | Description |
-|---|---|
-| 0 Portal | `Portal host, e.g. vpn.example.com (https:// is stripped)` |
-| 1 User | `Optional. SSO usually identifies you; leave empty if unsure.` |
-| 2 Mode | `m: portal → gateway (default) or gateway only (one SAML).` |
-| 3 Gateway | `Gateway host for direct mode; empty uses the portal host.` |
-| 4 Client OS | `o: Windows/Mac can be needed when the server hides SAML for Linux.` |
-| 5 Backend | `Press b to cycle; availability is checked when a backend is selected.` |
-| 6 SSL-only | `Force SSL when IPSec/UDP 4501 is blocked (official backend).` |
-
-Interaction:
-
-- `j`/`k` or `↑`/`↓`: move the selection in the grouped order (wraps at the
-  ends).
-- `Enter`: edit Portal (row 0), edit User (row 1), toggle Mode (2), edit
-  Gateway (3), cycle Client OS (4), cycle Backend (5), toggle SSL-only (6).
-  The action follows the selected row, not its position on screen.
-- Direct shortcuts: `b` cycles the backend from any page without leaving it;
-  `p`/`u` edit the portal/username and jump to this page; `m`/`o` work on this
-  page only; `g` edits the gateway here (on Home it starts `gpa.service`).
-  Shortcuts that open a row position the selection on that row.
-- Inline edit mode: the value is replaced by a single-line editor showing the
-  input with a block cursor at the end and a leading `…` when it scrolls.
-  `Enter` saves to config (atomically), `Esc` cancels. Portals are normalized
-  (`https://` is stripped).
-- `Esc` on this page returns to Servers.
-
-Footer at 120 columns:
-`Enter edit/cycle · b backend · ? all keys · j/k move/scroll · 1/2/3 pages · q quit · a about · g gateway`
-(the full set fits at 120 columns; `g gateway`, `m mode` and `o OS` appear
-when they fit).
-
-Side effects are reported as notices: `Backend: <pref>`,
-`Connect mode: <label>`, `Client OS: <arg>`, `SSL-only on/off`,
-`CLI override updated (not saved)`.
+The visible order follows the sections: Portal, Mode, Gateway, Client OS, User,
+Backend, SSL-only. `j`/`k` follows that order; `Enter`, `p`, `u`, `g`, `m`, `o`,
+`b` and the `config_index` mapping keep their old meaning. `Esc` returns to
+Servers. The footer at 120 columns is
+`Enter edit/cycle · b backend · ? all keys · j/k move/scroll · 1/2/3 pages · q quit · a about · g gateway`.
 
 ---
 
@@ -740,70 +656,59 @@ trimmed here.
 ### Home, 80×24, disconnected
 
 ```
-╭ gp-tui v0.12.2  GlobalProtect ───────────────────────────────────────────────╮
-│                                                                              │
-│ Home   Servers   Logs    ? help                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭ Home ────────────────────────────────────────────────────────────────────────╮
-│ ○ Disconnected                                                               │
-│[c] Connect   2 servers   r refresh                                           │
-│                                                                              │
-│Server: vpn.iscte-iul.pt                                                      │
-│Type: Portal Server                                                           │
-│Gateway: Auto select                                                          │
-│Profile: work                                                                 │
-│official · pref auto · agent inactive (g)                                     │
-│                                                                              │
-│Connect to see IP, gateway and uptime.                                        │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+        ╭──────────────────────────────────────────────────────────────╮
+        │...                          gp-tui                          ?│
+        │                                                              │
+        │                            ╭─────╮                           │
+        │                            │  ○  │                           │
+        │                            ╰─────╯                           │
+        │                         Disconnected                         │
+        │                         Auto select                          │
+        │                                                              │
+        │Server address                                      ⊕ Portal ▾│
+        │  ╭────────────────────────────────────────────────────────╮  │
+        │  │ vpn.iscte-iul.pt                                      ▾│  │
+        │  ╰────────────────────────────────────────────────────────╯  │
+        │                                                              │
+        │                           Connect                            │
+        │                                                              │
+        │       2 Servers   3 Logs   e Server settings   a About       │
+        │                     official · pref auto                     │
+        ╰──────────────────────────────────────────────────────────────╯
 c connect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · … ? more
 ```
 
-### Home, 120×32, connected (wide layout)
+### Home, 120×32, connected
 
 ```
-╭ gp-tui v0.12.2  GlobalProtect ───────────────────────────────────────────────────────────────────────────────────────╮
-│                                                                                                                      │
-│ Home   Servers   Logs    ? help                                                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ Home ───────────────────────────────────────────────╮╭ Details ──────────────────────────────────────────────────────╮
-│                                                     ││                                                               │
-│ ● Connected                                         ││IP: 10.22.32.92                                                │
-│ Active for 01:23:45                                 ││Gateway: vpn.iscte-iul.pt                                      │
-│[d] Disconnect   2 servers   r refresh               ││Gateway IP: 10.22.32.91                                        │
-│                                                     ││Protocol: IPSec                                                │
-│Server: vpn.iscte-iul.pt                             ││Uptime: 01:23:45                                               │
-│Type: Portal Server                                  ││                                                               │
-│Gateway: Auto select                                 ││                                                               │
-│Profile: work                                        ││                                                               │
-│                                                     ││                                                               │
-│official · pref auto · agent inactive (g)            ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-╰─────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────╯
+                            ╭──────────────────────────────────────────────────────────────╮
+                            │...                          gp-tui                          ?│
+                            │                                                              │
+                            │                            ╭─────╮                           │
+                            │                            │  ●  │                           │
+                            │                            ╰─────╯                           │
+                            │                           Connected                          │
+                            │                     Active for 01:23:45                      │
+                            │                                                              │
+                            │  ╭────────────────────────────────────────────────────────╮  │
+                            │  │ Gateway        Auto select                             │  │
+                            │  │ Server         vpn.iscte-iul.pt                        │  │
+                            │  ╰────────────────────────────────────────────────────────╯  │
+                            │                                                              │
+                            │                          Disconnect                          │
+                            │                                                              │
+                            │       2 Servers   3 Logs   e Server settings   a About       │
+                            │                     official · pref auto                     │
+                            ╰──────────────────────────────────────────────────────────────╯
+                            ╭ Details ─────────────────────────────────────────────────────╮
+                            │IP: 10.22.32.92                                                │
+                            │Gateway: vpn.iscte-iul.pt                                      │
+                            │Gateway IP: 10.22.32.91                                        │
+                            │Protocol: IPSec                                                │
+                            │Uptime: 01:23:45                                               │
+                            ╰──────────────────────────────────────────────────────────────╯
 d disconnect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle
 ```
-
-(The left/right split is 46%/54%; long lines wrap inside each panel.)
 
 ### Servers, 100×26
 
@@ -839,32 +744,30 @@ Enter activate · n/R/D servers · e settings · ? all keys · j/k move/scroll �
 ### Server settings, 100×28
 
 ```
-╭ gp-tui v0.12.2  GlobalProtect ───────────────────────────────────────────────────────────────────╮
-│ ○ Disconnected                                                                                   │
-│ Home   Servers   Logs    ? help                                                                  │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Server settings — work ──────────────────────────────────────────────────────────────────────────╮
-│Connection                                                                                        │
-│  Portal: vpn.iscte-iul.pt                                                                        │
-│› Mode: gateway only                                                                              │
-│  Gateway: vpn.iscte-iul.pt                                                                       │
-│  Client OS: Windows                                                                              │
-│                                                                                                  │
-│Identity                                                                                          │
-│  User (optional): user@example.com                                                               │
-│                                                                                                  │
-│Backend                                                                                           │
-│  Backend: auto (active: gpclient (openconnect))                                                  │
-│  SSL-only: n/a (official only)                                                                   │
-│                                                                                                  │
-│m: portal → gateway (default) or gateway only (one SAML).                                         │
-│Saved in ~/.config/gp-tui/config.toml                                                             │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
+│ ◈ Connection         │╭ Connection ───────────────────────────────────────────────────────────╮│
+│ ◉ Identity           ││› Portal: vpn.iscte-iul.pt                                              ││
+│ ⚙ Backend            ││  Mode: gateway only                                                    ││
+│                      ││  Gateway: vpn.iscte-iul.pt                                             ││
+│ a About              ││  Client OS: Windows                                                    ││
+│ Esc Back             │╰─────────────────────────────────────────────────────────────────────────╯│
+│                      │                                                                           │
+│                      │╭ Identity ─────────────────────────────────────────────────────────────╮│
+│                      ││  User (optional): user@example.com                                    ││
+│                      │╰─────────────────────────────────────────────────────────────────────────╯│
+│                      │                                                                           │
+│                      │╭ Backend ──────────────────────────────────────────────────────────────╮│
+│                      ││  Backend: auto (active: gpclient (openconnect))                       ││
+│                      ││  SSL-only: n/a (official only)                                        ││
+│                      │╰─────────────────────────────────────────────────────────────────────────╯│
+│                      │m: portal → gateway (default) or gateway only (one SAML).                  │
+│                      │Enter edit/cycle · b backend · a About · Esc Back                          │
+│                      │Saved in ~/.config/gp-tui/config.toml                                      │
+│                      │                                                                           │
+│                      │                                                                           │
+│                      │                                                                           │
+│                      │                                                                           │
+│                      │                                                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 Enter edit/cycle · b backend · ? all keys · j/k move/scroll · 1/2/3 pages · q quit · … ? more
 ```

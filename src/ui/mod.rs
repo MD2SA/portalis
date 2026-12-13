@@ -29,16 +29,21 @@ pub fn draw(frame: &mut Frame, app: &App) {
         return;
     }
 
+    // Home and Server settings are standalone cards, like the desktop windows.
+    // The list pages keep the compact tab header for navigation.
+    let show_header = !matches!(app.page, Page::Status | Page::Config);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(4),
+            Constraint::Length(if show_header { 4 } else { 0 }),
             Constraint::Min(8),
             Constraint::Length(1),
         ])
         .split(frame.area());
 
-    draw_header(frame, app, chunks[0]);
+    if show_header {
+        draw_header(frame, app, chunks[0]);
+    }
     match app.page {
         Page::Status => status::draw_status_page(frame, app, chunks[1]),
         Page::Profiles => profiles::draw_profiles_page(frame, app, chunks[1]),

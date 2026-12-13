@@ -1,18 +1,19 @@
 //! Settings window: visual sidebar plus the real config page.
 //!
-//! Connection edits the active gp-tui profile and saves through
-//! [`ConfigView::save_connection`]. The other categories are deliberately
-//! marked as planned rather than showing mock toggles or buttons.
+//! Connection edits the active gp-tui profile through the shared
+//! [`ConfigStore`]; Home observes the same store and reloads its worker after a
+//! successful save. The other categories are deliberately marked as planned
+//! rather than showing mock toggles or buttons.
 
 use gp_tui::client::BackendPreference;
 use gp_tui::config::{ClientOs, ConnectMode};
 use gpui::prelude::*;
 use gpui::{
-    div, px, App, BoxShadow, Context, CursorStyle, Div, FocusHandle, Hsla, KeyDownEvent,
+    div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
     MouseButton, Render, Stateful, Window,
 };
 
-use crate::config::{ConfigView, ConnectionDraft};
+use crate::config::{ConfigStore, ConnectionDraft};
 use crate::theme;
 use crate::ui;
 
@@ -225,8 +226,8 @@ struct ConnectionForm {
 }
 
 impl ConnectionForm {
-    fn new(view: &ConfigView) -> Self {
-        let draft = view.connection();
+    fn new(store: &ConfigStore) -> Self {
+        let draft = store.connection();
         Self {
             portal: TextField::new(draft.portal),
             username: TextField::new(draft.username),
@@ -237,8 +238,8 @@ impl ConnectionForm {
         }
     }
 
-    fn reset_from(&mut self, view: &ConfigView) {
-        let draft = view.connection();
+    fn reset_from(&mut self, store: &ConfigStore) {
+        let draft = store.connection();
         self.portal.set(draft.portal);
         self.username.set(draft.username);
         self.gateway.set(draft.gateway);
@@ -326,17 +327,18 @@ impl Feedback {
 
 pub struct SettingsView {
     section: Section,
-    config: ConfigView,
+    /// Shared with Home; never a private copy.
+    store: Entity<ConfigStore>,
     form: ConnectionForm,
     feedback: Option<Feedback>,
 }
 
 impl SettingsView {
-    pub fn new(config: ConfigView) -> Self {
-        let form = ConnectionForm::new(&config);
+    pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
+        let form = ConnectionForm::new(store.read(cx));
         Self {
             section: Section::General,
-            config,
+            store,
             form,
             feedback: None,
         }
@@ -584,7 +586,7 @@ impl SettingsView {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
-        let (tone, message) = self.footer_status();
+        let (tone, message) = self.footer_status(cx);
         let mut actions = div().flex().items_center().gap(px(8.0));
 
         if self.section == Section::Connection {
@@ -626,16 +628,17 @@ impl SettingsView {
             .child(actions)
     }
 
-    fn footer_status(&self) -> (Hsla, String) {
+    fn footer_status(&self, cx: &Context<Self>) -> (Hsla, String) {
         if let Some(feedback) = &self.feedback {
             return (feedback.tone(), feedback.message.clone());
         }
 
         if self.section == Section::Connection {
-            if let Some(notice) = &self.config.notice {
+            let store = self.store.read(cx);
+            if let Some(notice) = store.notice() {
                 return (theme::warning(), format!("Loaded with a warning: {notice}"));
             }
-            let message = if self.config.profile.is_some() {
+            let message = if store.view().profile.is_some() {
                 "Connection fields save to the gp-tui config file"
             } else {
                 "No profile yet; saving creates the 'default' profile"
@@ -734,12 +737,23 @@ impl SettingsView {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let draft = self.form.draft();
-        match self.config.save_connection(&draft) {
+        let result = self.store.update(cx, |store, cx| {
+            let result = store.save_connection(&draft);
+            if result.is_ok() {
+                // Notify Home's observer with the new revision.
+                cx.notify();
+            }
+            result
+        });
+        match result {
             Ok(()) => {
-                let profile = self.config.profile_display().to_string();
-                self.form.reset_from(&self.config);
+                let profile = {
+                    let store = self.store.read(cx);
+                    self.form.reset_from(store);
+                    store.profile_display().to_string()
+                };
                 self.feedback = Some(Feedback::success(format!(
-                    "Saved profile '{profile}' to the gp-tui config"
+                    "Saved profile '{profile}' to the gp-tui config; Home reloaded it"
                 )));
             }
             Err(message) => {
@@ -752,9 +766,17 @@ impl SettingsView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.config.reload();
-        self.form.reset_from(&self.config);
-        self.feedback = Some(Feedback::info("Reloaded the active profile from disk"));
+        self.store.update(cx, |store, cx| {
+            store.reload();
+            cx.notify();
+        });
+        {
+            let store = self.store.read(cx);
+            self.form.reset_from(store);
+        }
+        self.feedback = Some(Feedback::info(
+            "Reloaded the active profile from disk; Home updated",
+        ));
         cx.notify();
     }
 
@@ -900,7 +922,13 @@ impl SettingsView {
     }
 
     fn connection_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let profile = self.config.profile_display().to_string();
+        let (profile, notice) = {
+            let store = self.store.read(cx);
+            (
+                store.profile_display().to_string(),
+                store.notice().map(str::to_string),
+            )
+        };
         let mode = self.form.mode;
         let client_os = self.form.client_os;
         let backend = self.form.backend;
@@ -909,7 +937,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(22.0))
-            .when_some(self.config.notice.clone(), |this, notice| {
+            .when_some(notice, |this, notice| {
                 this.child(self.notice_banner(notice))
             })
             .child(
@@ -1030,7 +1058,7 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "Save changes updates Portal, User, Gateway, Mode, Client OS and Backend on the active profile. Passwords and session data are never stored here, and the running tunnel is not changed. Home reloads the new values in a later wave.",
+                                        "Save changes updates Portal, User, Gateway, Mode, Client OS and Backend on the active profile. Passwords and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
                                     ),
                             ),
                     ),

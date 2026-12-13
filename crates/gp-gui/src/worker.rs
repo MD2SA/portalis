@@ -14,6 +14,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use gp_tui::config::Config;
 use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
 
@@ -47,12 +48,15 @@ fn event_interval(state: VpnState) -> Duration {
 /// Everything the GUI can ask the engine to do.
 ///
 /// Deliberately not `Debug`: the sudo variant carries the password bytes.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum HomeCommand {
     Connect,
     Disconnect,
     CancelAuth,
     SubmitSudo(Vec<u8>),
+    /// Swap in the config saved or reloaded by Settings. The engine keeps any
+    /// live tunnel and rebuilds the config-derived snapshot around it.
+    ReplaceConfig(Config),
     Refresh,
     Stop,
 }
@@ -123,6 +127,11 @@ impl WorkerHandle {
 
     pub fn refresh(&self) {
         self.send(HomeCommand::Refresh);
+    }
+
+    /// Replace the engine's config after a save or reload in Settings.
+    pub fn replace_config(&self, config: Config) {
+        self.send(HomeCommand::ReplaceConfig(config));
     }
 
     pub fn try_recv(&self) -> Option<WorkerMessage> {
@@ -202,6 +211,10 @@ fn handle_command(engine: &mut Engine, command: HomeCommand, messages: &Sender<W
             }
         }
         HomeCommand::Refresh => engine.refresh(),
+        HomeCommand::ReplaceConfig(config) => {
+            engine.replace_config(config);
+            engine.refresh();
+        }
         HomeCommand::Stop => {}
     }
 }

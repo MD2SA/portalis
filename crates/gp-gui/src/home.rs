@@ -12,11 +12,11 @@ use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
 use gpui::prelude::*;
 use gpui::{
-    div, px, BoxShadow, ClickEvent, Context, CursorStyle, Div, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, Task, Window,
+    div, px, BoxShadow, ClickEvent, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
 };
 
-use crate::config::ConfigView;
+use crate::config::ConfigStore;
 use crate::theme;
 use crate::ui;
 use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
@@ -298,7 +298,10 @@ fn display_or(value: &str, fallback: &str) -> String {
 }
 
 pub struct HomeView {
-    config: ConfigView,
+    /// The same store Settings saves through.
+    store: Entity<ConfigStore>,
+    /// Store revision currently loaded into the worker.
+    config_revision: u64,
     worker: WorkerHandle,
     snapshot: EngineSnapshot,
     events: HomeEvents,
@@ -306,20 +309,32 @@ pub struct HomeView {
     sudo_focus: FocusHandle,
     menu_open: bool,
     help_open: bool,
+    /// Dropping the subscription stops config updates to the worker.
+    _config_subscription: Subscription,
     /// Dropping the task stops the UI timer; dropping the view drops the
     /// worker handle, which stops and joins the engine thread.
     _worker_task: Task<()>,
 }
 
 impl HomeView {
-    pub fn new(config: ConfigView, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
+        let (config, config_revision) = {
+            let store = store.read(cx);
+            (store.config().clone(), store.revision())
+        };
         // `Engine::new` only detects the backend on PATH; the worker runs the
         // first real `client::snapshot` poll on its own thread.
-        let engine = Engine::new(config.config().clone());
+        let engine = Engine::new(config);
         let snapshot = engine.snapshot().clone();
         let worker = WorkerHandle::spawn(engine);
         let root_focus = cx.focus_handle();
         let sudo_focus = cx.focus_handle();
+
+        // Settings writes notify this entity. Only a new revision touches the
+        // worker, so unrelated repaints cannot reset a live connection.
+        let config_subscription = cx.observe(&store, |this, store, cx| {
+            this.apply_config(&store, cx);
+        });
 
         let worker_task = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(WORKER_PUMP_INTERVAL).await;
@@ -362,7 +377,8 @@ impl HomeView {
         });
 
         Self {
-            config,
+            store,
+            config_revision,
             worker,
             snapshot,
             events: HomeEvents::default(),
@@ -370,8 +386,24 @@ impl HomeView {
             sudo_focus,
             menu_open: false,
             help_open: false,
+            _config_subscription: config_subscription,
             _worker_task: worker_task,
         }
+    }
+
+    /// Push a new store revision to the worker; the returned update refreshes
+    /// the visible profile, portal, gateway and backend.
+    fn apply_config(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
+        let (revision, config) = {
+            let store = store.read(cx);
+            (store.revision(), store.config().clone())
+        };
+        if revision == self.config_revision {
+            return;
+        }
+        self.config_revision = revision;
+        self.worker.replace_config(config);
+        cx.notify();
     }
 
     /// Merge one engine update into the view state.
@@ -481,7 +513,8 @@ impl HomeView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let help_color = if self.config.notice.is_some() || self.snapshot.error.is_some() {
+        let has_notice = self.store.read(cx).notice().is_some();
+        let help_color = if has_notice || self.snapshot.error.is_some() {
             theme::warning()
         } else {
             theme::muted()
@@ -1288,7 +1321,7 @@ impl HomeView {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.close_overlays();
-                    crate::open_settings(cx, this.config.clone());
+                    crate::open_settings(cx, this.store.clone());
                     cx.notify();
                 })),
             )
@@ -1393,7 +1426,7 @@ impl HomeView {
                         "Native GPUI shell. It loads your real gp-tui config and drives the same gpauth/gpclient backend as the TUI, including the sudo prompt.",
                     ),
             )
-            .when_some(self.config.notice.clone(), |this, notice| {
+            .when_some(self.store.read(cx).notice().map(str::to_string), |this, notice| {
                 this.child(
                     div()
                         .rounded(px(8.0))

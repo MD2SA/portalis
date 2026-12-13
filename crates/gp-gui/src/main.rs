@@ -14,11 +14,12 @@ mod worker;
 
 use gpui::prelude::*;
 use gpui::{
-    px, size, App, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    px, size, App, Bounds, Entity, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions,
 };
 use gpui_platform::application;
 
-use crate::config::ConfigView;
+use crate::config::ConfigStore;
 use crate::home::HomeView;
 use crate::settings::SettingsView;
 
@@ -52,32 +53,34 @@ fn window_options(
     }
 }
 
-fn open_home(cx: &mut App, config: ConfigView) {
+fn open_home(cx: &mut App, store: Entity<ConfigStore>) {
     let options = window_options(cx, HOME_WIDTH, HOME_HEIGHT, "gp-tui", false);
-    cx.open_window(options, move |_, cx| cx.new(|cx| HomeView::new(config, cx)))
+    cx.open_window(options, move |_, cx| cx.new(|cx| HomeView::new(store, cx)))
         .detach_and_log_err(cx);
 }
 
-pub(crate) fn open_settings(cx: &mut App, config: ConfigView) {
+pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
     let options = window_options(cx, SETTINGS_WIDTH, SETTINGS_HEIGHT, "gp-tui Settings", true);
-    cx.open_window(options, move |_, cx| cx.new(|_| SettingsView::new(config)))
-        .detach_and_log_err(cx);
+    cx.open_window(options, move |_, cx| {
+        cx.new(|cx| SettingsView::new(store, cx))
+    })
+    .detach_and_log_err(cx);
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let settings_only = args.iter().any(|arg| arg == "--settings");
-    let config = ConfigView::load();
 
     application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             assets::load_fonts(cx);
+            let store = cx.new(|_| ConfigStore::load());
 
             if settings_only {
-                open_settings(cx, config);
+                open_settings(cx, store);
             } else {
-                open_home(cx, config);
+                open_home(cx, store);
             }
 
             cx.activate(true);

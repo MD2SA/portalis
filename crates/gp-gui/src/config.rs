@@ -1,8 +1,12 @@
-//! Read/write view of the TUI config for the GPUI shell.
+//! Shared config store and read/write view for the GPUI shell.
 //!
-//! The Settings window only edits the connection fields of the active profile.
-//! Saving goes through `Config::save`, the same atomic writer the TUI uses.
+//! One [`ConfigStore`] entity is created at startup and handed to every window.
+//! The Settings window only edits the connection fields of the active profile;
+//! saving goes through `Config::save`, the same atomic writer the TUI uses.
+//! Home observes the store and pushes each new revision to its worker.
 //! Passwords and session material are never stored here.
+
+use std::sync::Arc;
 
 use gp_tui::client::BackendPreference;
 use gp_tui::config::{normalize_server, ClientOs, Config, ConnectMode};
@@ -34,12 +38,6 @@ pub(crate) struct ConnectionDraft {
 }
 
 impl ConfigView {
-    /// Load the same file the TUI loads, including its migration warning.
-    pub fn load() -> Self {
-        let (config, notice) = Config::load();
-        Self::from_owned_config(config, notice)
-    }
-
     fn from_owned_config(config: Config, notice: Option<String>) -> Self {
         let profile = config.active_profile();
         let portal = profile
@@ -82,29 +80,112 @@ impl ConfigView {
         }
     }
 
-    /// Apply `draft` to a copy of the active profile and write it to disk.
-    ///
-    /// The in-memory snapshot only changes after a successful save, so a
-    /// validation or I/O failure leaves both the form state and the file
-    /// untouched. `notice` is preserved so the load warning stays visible.
-    pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
-        let mut next = self.config.clone();
-        apply_connection(&mut next, draft)?;
-        next.save()
-            .map_err(|error| format!("Could not save config: {error}"))?;
-
-        let notice = self.notice.clone();
-        *self = Self::from_owned_config(next, notice);
-        Ok(())
-    }
-
-    /// Re-read the TUI config, replacing any uncommitted form state.
-    pub fn reload(&mut self) {
-        *self = Self::load();
+    /// Load warning from the last read, if any. Kept on successful saves so a
+    /// migration notice stays visible until the next reload.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     pub fn profile_display(&self) -> &str {
         self.profile.as_deref().unwrap_or("No profile")
+    }
+}
+
+/// Persistence seam so the store can be tested without touching the real
+/// `config.toml`.
+trait ConfigBackend: Send + Sync {
+    fn load(&self) -> (Config, Option<String>);
+    fn save(&self, config: &Config) -> Result<(), String>;
+}
+
+struct DiskConfig;
+
+impl ConfigBackend for DiskConfig {
+    fn load(&self) -> (Config, Option<String>) {
+        Config::load()
+    }
+
+    fn save(&self, config: &Config) -> Result<(), String> {
+        config
+            .save()
+            .map_err(|error| format!("Could not save config: {error}"))
+    }
+}
+
+/// The single config owner shared by Home and Settings.
+///
+/// It holds the loaded [`Config`], its load notice and a monotonic revision.
+/// The revision changes only when the snapshot changes (after a successful save
+/// or a reload), so observers can skip notifications that did not touch config.
+pub struct ConfigStore {
+    view: ConfigView,
+    revision: u64,
+    backend: Arc<dyn ConfigBackend>,
+}
+
+impl ConfigStore {
+    /// Load the same file the TUI loads, including its migration warning.
+    pub fn load() -> Self {
+        Self::with_backend(Arc::new(DiskConfig))
+    }
+
+    fn with_backend(backend: Arc<dyn ConfigBackend>) -> Self {
+        let (config, notice) = backend.load();
+        Self {
+            view: ConfigView::from_owned_config(config, notice),
+            revision: 0,
+            backend,
+        }
+    }
+
+    /// Monotonic version of the in-memory config snapshot.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn view(&self) -> &ConfigView {
+        &self.view
+    }
+
+    /// The full config behind the shared snapshot.
+    pub fn config(&self) -> &Config {
+        self.view.config()
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.view.notice()
+    }
+
+    pub fn profile_display(&self) -> &str {
+        self.view.profile_display()
+    }
+
+    /// Connection fields of the active profile, ready for the Settings form.
+    pub fn connection(&self) -> ConnectionDraft {
+        self.view.connection()
+    }
+
+    /// Apply `draft` to a copy of the active profile and write it to disk.
+    ///
+    /// The in-memory snapshot and revision only change after a successful save,
+    /// so a validation or I/O failure leaves both the form state and the file
+    /// untouched. The load notice is preserved so a warning stays visible.
+    pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        apply_connection(&mut next, draft)?;
+        self.backend.save(&next)?;
+
+        let notice = self.view.notice.clone();
+        self.view = ConfigView::from_owned_config(next, notice);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Re-read the TUI config from disk, replacing any uncommitted form state.
+    pub fn reload(&mut self) {
+        let (config, notice) = self.backend.load();
+        self.view = ConfigView::from_owned_config(config, notice);
+        self.revision += 1;
     }
 }
 
@@ -130,6 +211,8 @@ fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     fn profile_config() -> Config {
@@ -153,6 +236,66 @@ mod tests {
             client_os: ClientOs::Windows,
             backend: BackendPreference::Gpclient,
         }
+    }
+
+    #[derive(Default)]
+    struct MemoryState {
+        config: Config,
+        notice: Option<String>,
+        saves: usize,
+    }
+
+    #[derive(Clone, Default)]
+    struct MemoryBackend(Arc<Mutex<MemoryState>>);
+
+    impl MemoryBackend {
+        fn new(config: Config, notice: Option<String>) -> Self {
+            Self(Arc::new(Mutex::new(MemoryState {
+                config,
+                notice,
+                saves: 0,
+            })))
+        }
+
+        fn config(&self) -> Config {
+            self.0.lock().unwrap().config.clone()
+        }
+
+        fn saves(&self) -> usize {
+            self.0.lock().unwrap().saves
+        }
+
+        fn set_config(&self, config: Config) {
+            self.0.lock().unwrap().config = config;
+        }
+
+        fn set_notice(&self, notice: Option<String>) {
+            self.0.lock().unwrap().notice = notice;
+        }
+    }
+
+    impl ConfigBackend for MemoryBackend {
+        fn load(&self) -> (Config, Option<String>) {
+            let state = self.0.lock().unwrap();
+            (state.config.clone(), state.notice.clone())
+        }
+
+        fn save(&self, config: &Config) -> Result<(), String> {
+            let mut state = self.0.lock().unwrap();
+            state.config = config.clone();
+            state.saves += 1;
+            Ok(())
+        }
+    }
+
+    fn store(config: Config) -> (ConfigStore, MemoryBackend) {
+        store_with_notice(config, None)
+    }
+
+    fn store_with_notice(config: Config, notice: Option<String>) -> (ConfigStore, MemoryBackend) {
+        let backend = MemoryBackend::new(config, notice);
+        let store = ConfigStore::with_backend(Arc::new(backend.clone()));
+        (store, backend)
     }
 
     #[test]
@@ -230,14 +373,69 @@ mod tests {
     }
 
     #[test]
-    fn invalid_save_does_not_replace_the_snapshot() {
-        let mut view = view(profile_config());
+    fn save_persists_the_draft_and_bumps_the_revision() {
+        let (mut store, backend) = store_with_notice(
+            profile_config(),
+            Some("migrated legacy settings".to_string()),
+        );
 
-        let error = view.save_connection(&draft("https://")).unwrap_err();
+        store
+            .save_connection(&draft(" https://vpn.example.com/ "))
+            .unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.connection().portal, "vpn.example.com");
+        assert_eq!(store.connection().username, "alice");
+        assert_eq!(store.connection().gateway, "gw.example.com");
+        assert_eq!(store.connection().backend, BackendPreference::Gpclient);
+        // The load warning stays visible until the next reload.
+        assert_eq!(store.notice(), Some("migrated legacy settings"));
+
+        let saved = backend.config();
+        let profile = saved.active_profile().unwrap();
+        assert_eq!(profile.portal, "vpn.example.com");
+        assert_eq!(profile.gateway, "gw.example.com");
+        assert_eq!(profile.username, "alice");
+        assert_eq!(profile.mode, ConnectMode::Gateway);
+        assert_eq!(profile.client_os, ClientOs::Windows);
+        assert_eq!(profile.backend, "gpclient");
+        assert_eq!(backend.saves(), 1);
+    }
+
+    #[test]
+    fn invalid_save_keeps_the_snapshot_and_revision() {
+        let (mut store, backend) = store(profile_config());
+
+        let error = store.save_connection(&draft("https://")).unwrap_err();
 
         assert!(error.contains("Portal cannot be empty"), "{error}");
-        assert_eq!(view.portal, "vpn.example.com");
-        assert_eq!(view.profile_display(), "work");
-        assert_eq!(view.backend, "auto");
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.connection().portal, "vpn.example.com");
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(store.connection().backend, BackendPreference::Auto);
+        assert_eq!(backend.saves(), 0);
+    }
+
+    #[test]
+    fn reload_replaces_the_snapshot_and_bumps_the_revision() {
+        let (mut store, backend) = store(profile_config());
+        let mut external = profile_config();
+        external.set_portal("new.example.com".to_string());
+        external.set_backend("gpclient".to_string());
+        backend.set_config(external);
+        backend.set_notice(Some("reloaded from disk".to_string()));
+
+        store.reload();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.connection().portal, "new.example.com");
+        assert_eq!(store.connection().backend, BackendPreference::Gpclient);
+        assert_eq!(store.notice(), Some("reloaded from disk"));
+
+        backend.set_notice(None);
+        store.reload();
+
+        assert_eq!(store.revision(), 2);
+        assert_eq!(store.notice(), None);
     }
 }

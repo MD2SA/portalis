@@ -1526,22 +1526,26 @@ mod tests {
 
         fn script(&self, name: &str, body: &str) {
             let path = self.dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fake script");
-            let mut permissions = std::fs::metadata(&path)
+            let temp = self.dir.join(format!(".{name}.tmp"));
+            std::fs::write(&temp, format!("#!/bin/sh\n{body}\n")).expect("write fake script");
+            let mut permissions = std::fs::metadata(&temp)
                 .expect("fake script metadata")
                 .permissions();
             permissions.set_mode(0o755);
-            std::fs::set_permissions(&path, permissions).expect("make fake script executable");
+            std::fs::set_permissions(&temp, permissions).expect("make fake script executable");
+            std::fs::rename(&temp, &path).expect("publish fake script");
         }
 
         fn fake_gpclient(&self) -> Child {
             let path = self.dir.join("gpclient");
-            std::fs::copy("/bin/sleep", &path).expect("copy fake gpclient binary");
-            let mut permissions = std::fs::metadata(&path)
+            let temp = self.dir.join(".gpclient.tmp");
+            std::fs::copy("/bin/sleep", &temp).expect("copy fake gpclient binary");
+            let mut permissions = std::fs::metadata(&temp)
                 .expect("fake gpclient metadata")
                 .permissions();
             permissions.set_mode(0o755);
-            std::fs::set_permissions(&path, permissions).expect("make fake gpclient executable");
+            std::fs::set_permissions(&temp, permissions).expect("make fake gpclient executable");
+            std::fs::rename(&temp, &path).expect("publish fake gpclient");
             // Copying a freshly written binary can briefly race with exec on
             // Linux (ETXTBSY). Retry the spawn instead of failing the suite.
             let mut attempts = 0;

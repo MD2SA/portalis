@@ -1,4 +1,6 @@
-use super::{App, Backend, Field, Modal, NoticeKind, Page, PendingQuit, VpnState};
+use super::{
+    config_row_neighbor, App, Backend, Field, Modal, NoticeKind, Page, PendingQuit, VpnState,
+};
 use crate::client;
 use crate::keymap::{self, Action as KeyAction};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -52,6 +54,16 @@ impl App {
 
         if matches!(&self.modal, Modal::Help) {
             if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc) {
+                self.modal = Modal::None;
+            }
+            return false;
+        }
+
+        if matches!(&self.modal, Modal::About) {
+            if matches!(
+                key.code,
+                KeyCode::Char('a') | KeyCode::Char('?') | KeyCode::Esc
+            ) {
                 self.modal = Modal::None;
             }
             return false;
@@ -122,6 +134,7 @@ impl App {
 
         match action {
             KeyAction::Help => self.modal = Modal::Help,
+            KeyAction::About => self.modal = Modal::About,
             KeyAction::NextPage => self.page = self.page.next_visible(),
             KeyAction::PreviousPage => self.page = self.page.previous_visible(),
             KeyAction::StatusPage => self.page = Page::Status,
@@ -277,7 +290,7 @@ impl App {
     pub(super) fn move_down(&mut self) {
         match self.page {
             Page::Profiles => self.next_profile(),
-            Page::Config => self.config_index = (self.config_index + 1) % 7,
+            Page::Config => self.config_index = config_row_neighbor(self.config_index, true),
             Page::Logs => self.scroll_logs(-1),
             Page::Status => {}
         }
@@ -286,7 +299,7 @@ impl App {
     pub(super) fn move_up(&mut self) {
         match self.page {
             Page::Profiles => self.previous_profile(),
-            Page::Config => self.config_index = (self.config_index + 6) % 7,
+            Page::Config => self.config_index = config_row_neighbor(self.config_index, false),
             Page::Logs => self.scroll_logs(1),
             Page::Status => {}
         }

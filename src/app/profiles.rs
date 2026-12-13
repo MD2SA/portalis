@@ -60,10 +60,10 @@ impl App {
             return;
         };
         if name == self.cfg.active {
-            self.set_notice(format!("Profile '{name}' is already active"));
+            self.set_notice(format!("Server '{name}' is already active"));
             return;
         }
-        if self.block_profile_change_if_active("switching profiles", "switch profiles") {
+        if self.block_profile_change_if_active("switching servers", "switch servers") {
             return;
         }
         let previous = self.cfg.clone();
@@ -76,12 +76,12 @@ impl App {
         }
         self.refresh_active_profile();
         self.page = Page::Profiles;
-        self.set_notice(format!("Active profile: {name}"));
-        self.push_log(format!("active profile: {name}"));
+        self.set_notice(format!("Active server: {name}"));
+        self.push_log(format!("active server: {name}"));
     }
 
     pub(super) fn new_profile(&mut self) {
-        if self.block_profile_change_if_active("creating a profile", "create a profile") {
+        if self.block_profile_change_if_active("creating a server", "create a server") {
             return;
         }
         let name = self.cfg.unique_profile_name();
@@ -99,7 +99,7 @@ impl App {
         self.config_index = 0;
         self.begin_edit(Field::Portal);
         self.refresh_active_profile();
-        self.set_notice(format!("Profile '{name}' created"));
+        self.set_notice(format!("Server '{name}' created"));
     }
 
     pub(super) fn begin_rename_profile(&mut self) {
@@ -134,7 +134,7 @@ impl App {
                 }
                 self.modal = Modal::None;
                 self.error = None;
-                self.set_notice("Profile renamed");
+                self.set_notice("Server renamed");
             }
             Err(error) => self.set_notice_kind(error, NoticeKind::Warning),
         }
@@ -142,7 +142,7 @@ impl App {
 
     pub(super) fn request_delete_profile(&mut self) {
         if self.cfg.profiles.len() <= 1 {
-            self.set_notice_kind("At least one profile is required", NoticeKind::Warning);
+            self.set_notice_kind("At least one server is required", NoticeKind::Warning);
             return;
         }
         let Some(name) = self.selected_profile_name() else {
@@ -150,8 +150,8 @@ impl App {
         };
         if self.cfg.active == name
             && self.block_profile_change_if_active(
-                "deleting the active profile",
-                "delete the active profile",
+                "deleting the active server",
+                "delete the active server",
             )
         {
             return;
@@ -185,8 +185,8 @@ impl App {
                     self.refresh_active_profile();
                 }
                 self.error = None;
-                self.set_notice(format!("Profile '{name}' deleted"));
-                self.push_log(format!("profile '{name}' deleted"));
+                self.set_notice(format!("Server '{name}' deleted"));
+                self.push_log(format!("server '{name}' deleted"));
             }
             KeyCode::Char('n') | KeyCode::Esc => self.modal = Modal::None,
             _ => {}
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(app.connection.epoch(), connection_epoch);
         assert_eq!(app.poll_epoch, poll_epoch);
         assert_eq!(app.profile_index, 0);
-        assert_eq!(app.notice(), Some("Profile 'other' deleted"));
+        assert_eq!(app.notice(), Some("Server 'other' deleted"));
         let (loaded, warning) = Config::load_from(&path);
         assert!(warning.is_none());
         assert_eq!(loaded.active, "work");
@@ -370,7 +370,7 @@ mod tests {
         assert!(matches!(app.modal, Modal::None));
         assert_eq!(app.cfg.profiles[0].name, "renamed");
         assert_eq!(app.cfg.active, "renamed");
-        assert_eq!(app.notice(), Some("Profile renamed"));
+        assert_eq!(app.notice(), Some("Server renamed"));
         let (loaded, warning) = Config::load_from(&path);
         assert!(warning.is_none());
         assert_eq!(loaded.active, "renamed");

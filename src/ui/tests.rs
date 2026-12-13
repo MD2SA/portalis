@@ -54,9 +54,10 @@ fn render_rows(app: &App, width: u16, height: u16) -> Vec<String> {
 fn renders_tabs_at_80x24() {
     let app = test_app();
     let text = render(&app, 80, 24);
-    assert!(text.contains("Status"));
-    assert!(text.contains("Profiles"));
+    assert!(text.contains("Home"));
+    assert!(text.contains("Servers"));
     assert!(text.contains("Logs"));
+    assert!(!text.contains("Profiles"));
 }
 
 #[test]
@@ -119,6 +120,10 @@ fn help_reaches_final_content_at_common_sizes() {
         assert!(
             text.contains("Pages"),
             "help pages missing at {width}x{height}"
+        );
+        assert!(
+            text.contains("Servers"),
+            "help server group missing at {width}x{height}"
         );
         assert!(
             text.contains("L load"),
@@ -234,12 +239,46 @@ fn long_active_name_keeps_the_selected_profile_visible() {
 }
 
 #[test]
-fn renders_profiles_page() {
+fn renders_servers_page() {
     let mut app = test_app();
     app.page = Page::Profiles;
     let text = render(&app, 100, 30);
-    assert!(text.contains("Profiles"));
-    assert!(text.contains("Active:"));
+    assert!(text.contains("Servers"));
+    assert!(text.contains("Active server:"));
+    assert!(!text.contains("Profiles"));
+}
+
+#[test]
+fn servers_page_shows_an_empty_state() {
+    let mut app = test_app();
+    app.cfg.profiles.clear();
+    app.cfg.active.clear();
+    app.page = Page::Profiles;
+    app.modal = Modal::None;
+    let text = render(&app, 80, 24);
+    assert!(text.contains("No saved servers yet."));
+    assert!(text.contains("Press n to create one, then fill the portal."));
+}
+
+#[test]
+fn server_rows_show_the_type_when_width_allows() {
+    let mut app = test_app();
+    app.page = Page::Profiles;
+    app.cfg.profiles[0].mode = crate::config::ConnectMode::Gateway;
+    let wide = render_rows(&app, 100, 30);
+    let row = wide
+        .iter()
+        .find(|row| row.contains("vpn.example.com"))
+        .expect("server row");
+    assert!(row.contains("Gateway"), "{row}");
+    assert!(row.contains("auto"), "{row}");
+
+    let narrow = render_rows(&app, 60, 16);
+    let row = narrow
+        .iter()
+        .find(|row| row.contains("vpn.example.com"))
+        .expect("server row");
+    assert!(!row.contains("Gateway"), "{row}");
 }
 
 #[test]
@@ -250,8 +289,50 @@ fn renders_config_page_with_ssl_only() {
     app.installed = true;
     app.connection.reset(VpnState::Disconnected);
     let text = render(&app, 100, 32);
+    assert!(text.contains("Server settings"));
+    assert!(text.contains("Connection"));
+    assert!(text.contains("Identity"));
+    assert!(text.contains("Backend"));
     assert!(text.contains("SSL-only"));
     assert!(text.contains("Portal"));
+}
+
+#[test]
+fn server_settings_navigation_follows_the_grouped_row_order() {
+    let mut app = test_app();
+    app.page = Page::Config;
+    app.modal = Modal::None;
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        seen.push(app.config_index);
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(seen, vec![0, 2, 3, 4, 1, 5, 6]);
+    assert_eq!(app.config_index, 0);
+}
+
+#[test]
+fn about_hint_is_available_at_eighty_columns_on_every_page() {
+    for page in [Page::Status, Page::Profiles, Page::Config, Page::Logs] {
+        let mut app = status_app(VpnState::Disconnected);
+        app.page = page;
+        let footer = render_rows(&app, 80, 24).pop().unwrap();
+        assert!(
+            footer.contains("a about"),
+            "about hint missing on {page:?} at 80 columns: {footer:?}"
+        );
+    }
+}
+
+#[test]
+fn server_settings_keep_the_description_and_config_path_at_minimum_size() {
+    let mut app = test_app();
+    app.page = Page::Config;
+    app.modal = Modal::None;
+    let text = render(&app, 60, 16);
+    assert!(text.contains("Server settings"));
+    assert!(text.contains("Portal host"));
+    assert!(text.contains("Saved in ~/.config/gp-tui/config.toml"));
 }
 
 #[test]
@@ -296,7 +377,87 @@ fn renders_profile_delete_modal() {
     app.page = Page::Profiles;
     app.modal = Modal::DeleteProfile("default".to_string());
     let text = render(&app, 100, 32);
-    assert!(text.contains("Delete profile?"));
+    assert!(text.contains("Delete server?"));
+}
+
+#[test]
+fn renders_about_with_existing_information_at_supported_sizes() {
+    for (width, height) in [(60, 16), (80, 24)] {
+        let mut app = test_app();
+        app.modal = Modal::About;
+        let rows = render_rows(&app, width, height);
+        let text = rows.concat();
+        let version = format!("gp-tui v{}", env!("CARGO_PKG_VERSION"));
+        assert!(
+            text.contains(&version),
+            "about version missing at {width}x{height}: {text}"
+        );
+        for expected in [
+            "Unofficial TUI for GlobalProtect on Arch Linux.",
+            "Backend:",
+            "official globalprotect CLI",
+            "Preference: auto",
+            "MIT License.",
+            "https://github.com/MD2SA/gp-arch",
+            "Not affiliated with Palo Alto Networks.",
+        ] {
+            assert!(
+                text.contains(expected),
+                "about copy {expected:?} missing at {width}x{height}: {text}"
+            );
+        }
+        let footer = rows.last().unwrap();
+        assert!(footer.contains("a, Esc or ? close"), "{footer:?}");
+    }
+}
+
+#[test]
+fn about_opens_with_a_from_every_page_but_not_while_another_modal_is_active() {
+    for page in [Page::Status, Page::Profiles, Page::Config, Page::Logs] {
+        let mut app = status_app(VpnState::Disconnected);
+        app.page = page;
+        app.modal = Modal::None;
+        press(&mut app, KeyCode::Char('a'));
+        assert!(
+            matches!(app.modal, Modal::About),
+            "a must open About from {page:?}"
+        );
+    }
+
+    let mut edit = status_app(VpnState::Disconnected);
+    edit.page = Page::Config;
+    edit.modal = Modal::Edit(Field::Portal);
+    press(&mut edit, KeyCode::Char('a'));
+    assert!(matches!(edit.modal, Modal::Edit(Field::Portal)));
+
+    let mut search = status_app(VpnState::Disconnected);
+    search.page = Page::Logs;
+    search.modal = Modal::Search;
+    press(&mut search, KeyCode::Char('a'));
+    assert!(matches!(search.modal, Modal::Search));
+
+    let mut help = status_app(VpnState::Disconnected);
+    help.modal = Modal::Help;
+    press(&mut help, KeyCode::Char('a'));
+    assert!(matches!(help.modal, Modal::Help));
+}
+
+#[test]
+fn about_closes_with_a_escape_and_question_mark_and_ignores_other_keys() {
+    for close in [KeyCode::Char('a'), KeyCode::Esc, KeyCode::Char('?')] {
+        let mut app = status_app(VpnState::Disconnected);
+        app.modal = Modal::About;
+        press(&mut app, close);
+        assert!(
+            matches!(app.modal, Modal::None),
+            "{close:?} must close About"
+        );
+    }
+
+    let mut app = status_app(VpnState::Disconnected);
+    app.modal = Modal::About;
+    press(&mut app, KeyCode::Char('x'));
+    assert!(matches!(app.modal, Modal::About));
 }
 
 #[test]
@@ -319,7 +480,7 @@ fn no_backend_setup_fits_minimum_terminal() {
     assert!(text.contains("No GlobalProtect backend installed"));
     assert!(text.contains("gp_install_arch.sh"));
     assert!(text.contains("globalprotect-openconnect"));
-    assert!(text.contains("[2] Profiles"));
+    assert!(text.contains("[2] Servers"));
 }
 
 #[test]
@@ -331,7 +492,7 @@ fn setup_action_stays_visible_with_long_note() {
     app.error =
         Some("backend 'official' is not installed; install it or choose another backend".repeat(3));
     let text = render(&app, 60, 16);
-    assert!(text.contains("[2] Profiles"));
+    assert!(text.contains("[2] Servers"));
 }
 
 #[test]
@@ -399,7 +560,7 @@ fn destructive_modals_show_every_action_at_supported_sizes() {
         );
         let rows = render_rows(&delete, width, height);
         let text = rows.concat();
-        for action in ["[y] Delete profile", "[n] / [Esc] Cancel"] {
+        for action in ["[y] Delete server", "[n] / [Esc] Cancel"] {
             assert!(
                 text.contains(action),
                 "delete action {action:?} missing at {width}x{height}"
@@ -407,7 +568,7 @@ fn destructive_modals_show_every_action_at_supported_sizes() {
         }
         let footer = rows.last().unwrap();
         assert!(
-            footer.contains("y delete profile"),
+            footer.contains("y delete server"),
             "delete modal footer missing at {width}x{height}: {footer:?}"
         );
         assert!(
@@ -471,6 +632,10 @@ fn footer_primary_hint_survives_at_supported_widths_for_every_page_and_modal() {
         let mut help = status_app(VpnState::Disconnected);
         help.modal = Modal::Help;
         assert_eq!(logs::footer_hints(&help).first(), Some(&"Esc or ? close"));
+
+        let mut about = status_app(VpnState::Disconnected);
+        about.modal = Modal::About;
+        assert_primary_footer(&about, width, height);
     }
 }
 
@@ -481,7 +646,7 @@ fn status_footer_primary_hint_tracks_the_current_state() {
         (VpnState::Connected, "d disconnect"),
         (VpnState::Error, "c retry"),
         (VpnState::Unknown, "r refresh"),
-        (VpnState::NoBackend, "2 profiles"),
+        (VpnState::NoBackend, "2 servers"),
         (VpnState::WaitingBrowser, "Esc cancel auth"),
         (VpnState::WaitingSudo, "3 logs"),
     ] {
@@ -506,12 +671,13 @@ fn modal_footer_hints_replace_page_shortcuts() {
         Modal::RenameProfile,
         Modal::Search,
         Modal::Help,
+        Modal::About,
     ] {
         app.modal = modal;
         let hints = logs::footer_hints(&app);
         for page_hint in [
             "Enter activate",
-            "n/R/D profiles",
+            "n/R/D servers",
             "e settings",
             "1/2/3 pages",
             "j/k move/scroll",
@@ -886,10 +1052,10 @@ fn wrapped_scroll_metrics_use_filtered_visual_rows() {
 fn status_shows_one_filled_primary_action() {
     let text = render(&status_app(VpnState::Disconnected), 80, 24);
     assert!(text.contains("[c] Connect"));
-    assert!(text.contains("2 profiles"));
+    assert!(text.contains("2 servers"));
     assert!(text.contains("r refresh"));
     assert!(
-        !text.contains("[2] Profiles") && !text.contains("[r] Refresh"),
+        !text.contains("[2] Servers") && !text.contains("[r] Refresh"),
         "secondary actions must not look like buttons"
     );
 }

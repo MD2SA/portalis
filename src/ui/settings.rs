@@ -1,5 +1,5 @@
 use super::shared::*;
-use crate::app::{App, Field, Modal};
+use crate::app::{App, Field, Modal, CONFIG_SECTIONS};
 use crate::client::Backend;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -35,6 +35,8 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
         },
         _ => "n/a (official only)".to_string(),
     };
+    // Row indices stay the canonical `config_index` values. The section list
+    // only controls presentation order.
     let items = [
         ("Portal", portal),
         ("User (optional)", username),
@@ -46,47 +48,65 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     ];
 
     let inner_width = area.width.saturating_sub(2) as usize;
+    let inner_height = area.height.saturating_sub(2) as usize;
+    // Rows, headings, description and the config path all fit at 80x24. On
+    // shorter terminals the headings are dropped so the selected description
+    // and path stay visible at 60x16.
+    let show_headings = inner_height >= items.len() + CONFIG_SECTIONS.len() + 2;
+    let show_section_gaps =
+        inner_height > items.len() + CONFIG_SECTIONS.len() + CONFIG_SECTIONS.len();
     let mut lines: Vec<Line> = Vec::new();
-    for (index, (label, value)) in items.iter().enumerate() {
-        let selected = index == app.config_index;
-        let prefix = if selected {
-            if ascii_mode() {
-                "> "
-            } else {
-                "› "
+    for (section_index, (section, rows)) in CONFIG_SECTIONS.iter().enumerate() {
+        if show_headings {
+            if show_section_gaps && section_index > 0 {
+                lines.push(Line::raw(""));
             }
-        } else {
-            "  "
-        };
-        let style = if selected {
-            Style::default()
-                .fg(tint(Color::Cyan))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-        };
-        let editing_current = match index {
-            0 => editing(Field::Portal),
-            1 => editing(Field::Username),
-            3 => editing(Field::Gateway),
-            _ => false,
-        };
-        let label_text = format!("{label}: ");
-        let available =
-            inner_width.saturating_sub(display_width(prefix) + display_width(&label_text));
-        let value = if editing_current {
-            editor_viewport(&app.input, available)
-        } else {
-            truncate(value, available)
-        };
-        lines.push(Line::from(vec![
-            Span::styled(prefix, style),
-            Span::styled(label_text, Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(value, style),
-        ]));
+            lines.push(section_heading(section));
+        }
+        for &index in rows.iter() {
+            let (label, value) = &items[index];
+            let selected = index == app.config_index;
+            let prefix = if selected {
+                if ascii_mode() {
+                    "> "
+                } else {
+                    "› "
+                }
+            } else {
+                "  "
+            };
+            let style = if selected {
+                Style::default()
+                    .fg(tint(Color::Cyan))
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            let editing_current = match index {
+                0 => editing(Field::Portal),
+                1 => editing(Field::Username),
+                3 => editing(Field::Gateway),
+                _ => false,
+            };
+            let label_text = format!("{label}: ");
+            let available =
+                inner_width.saturating_sub(display_width(prefix) + display_width(&label_text));
+            let value = if editing_current {
+                editor_viewport(&app.input, available)
+            } else {
+                truncate(value, available)
+            };
+            lines.push(Line::from(vec![
+                Span::styled(prefix, style),
+                Span::styled(label_text, Style::default().add_modifier(Modifier::BOLD)),
+                Span::styled(value, style),
+            ]));
+        }
     }
 
-    lines.push(Line::raw(""));
+    if lines.len() + 3 <= inner_height {
+        lines.push(Line::raw(""));
+    }
     let description = match app.config_index {
         0 => "Portal host, e.g. vpn.example.com (https:// is stripped)".to_string(),
         1 => "Optional. SSO usually identifies you; leave empty if unsure.".to_string(),
@@ -117,10 +137,21 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     let title = if app.cfg.active.is_empty() {
-        " Settings ".to_string()
+        " Server settings ".to_string()
+    } else if ascii_mode() {
+        format!(" Server settings - {} ", app.cfg.active)
     } else {
-        format!(" Settings — {} ", app.cfg.active)
+        format!(" Server settings — {} ", app.cfg.active)
     };
     let block = panel(&title);
     frame.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
+}
+
+fn section_heading(label: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        label.to_string(),
+        Style::default()
+            .fg(tint(Color::Gray))
+            .add_modifier(Modifier::BOLD),
+    ))
 }

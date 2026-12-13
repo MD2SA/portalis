@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Help,
+    About,
     NextPage,
     PreviousPage,
     StatusPage,
@@ -92,6 +93,17 @@ pub const BINDINGS: &[Binding] = &[
         footer: Some("? all keys"),
     },
     Binding {
+        code: KeyCode::Char('a'),
+        control: false,
+        page: None,
+        action: A::About,
+        key_label: "a",
+        help_group: Some(H::Global),
+        help: Some("about"),
+        footer_scope: F::All,
+        footer: Some("a about"),
+    },
+    Binding {
         code: KeyCode::Tab,
         control: false,
         page: None,
@@ -120,7 +132,7 @@ pub const BINDINGS: &[Binding] = &[
         action: A::StatusPage,
         key_label: "1",
         help_group: Some(H::Pages),
-        help: Some("Status"),
+        help: Some("Home"),
         footer_scope: F::All,
         footer: Some("1/2/3 pages"),
     },
@@ -131,7 +143,7 @@ pub const BINDINGS: &[Binding] = &[
         action: A::ProfilesPage,
         key_label: "2",
         help_group: Some(H::Pages),
-        help: Some("Profiles"),
+        help: Some("Servers"),
         footer_scope: F::None,
         footer: None,
     },
@@ -197,9 +209,9 @@ pub const BINDINGS: &[Binding] = &[
         action: A::NewProfile,
         key_label: "n",
         help_group: Some(H::Profiles),
-        help: Some("new profile"),
+        help: Some("new server"),
         footer_scope: F::Page(P::Profiles),
-        footer: Some("n/R/D profiles"),
+        footer: Some("n/R/D servers"),
     },
     Binding {
         code: KeyCode::Char('R'),
@@ -208,7 +220,7 @@ pub const BINDINGS: &[Binding] = &[
         action: A::RenameProfile,
         key_label: "R",
         help_group: Some(H::Profiles),
-        help: Some("rename profile"),
+        help: Some("rename server"),
         footer_scope: F::None,
         footer: None,
     },
@@ -230,7 +242,7 @@ pub const BINDINGS: &[Binding] = &[
         action: A::DeleteProfile,
         key_label: "D",
         help_group: Some(H::Profiles),
-        help: Some("delete profile"),
+        help: Some("delete server"),
         footer_scope: F::None,
         footer: None,
     },
@@ -575,8 +587,9 @@ fn footer_priority(page: Page) -> &'static [&'static str] {
             "c connect",
             "d disconnect",
             "r refresh",
-            "? all keys",
             "1/2/3 pages",
+            "a about",
+            "? all keys",
             "q quit",
             "y diagnostics",
             "g gpa",
@@ -584,30 +597,33 @@ fn footer_priority(page: Page) -> &'static [&'static str] {
         ],
         Page::Profiles => &[
             "Enter activate",
-            "n/R/D profiles",
+            "n/R/D servers",
             "e settings",
+            "1/2/3 pages",
+            "a about",
             "? all keys",
             "j/k move/scroll",
-            "1/2/3 pages",
             "q quit",
         ],
         Page::Config => &[
             "Enter edit/cycle",
             "b backend",
+            "1/2/3 pages",
+            "a about",
             "? all keys",
             "j/k move/scroll",
-            "1/2/3 pages",
             "q quit",
         ],
         Page::Logs => &[
             "/ search",
             "L load",
+            "1/2/3 pages",
+            "a about",
             "? all keys",
             "f follow",
             "w wrap",
             "Ctrl+d/u",
             "j/k move/scroll",
-            "1/2/3 pages",
             "q quit",
         ],
     }
@@ -641,7 +657,7 @@ pub fn help_groups() -> [(HelpGroup, &'static str); 6] {
     [
         (HelpGroup::Pages, "Pages"),
         (HelpGroup::Status, "Status"),
-        (HelpGroup::Profiles, "Profiles"),
+        (HelpGroup::Profiles, "Servers"),
         (HelpGroup::Settings, "Settings"),
         (HelpGroup::Logs, "Logs"),
         (HelpGroup::Global, "Global"),
@@ -714,5 +730,42 @@ mod tests {
         assert_eq!(footer_for(Page::Profiles).first(), Some(&"Enter activate"));
         assert_eq!(footer_for(Page::Config).first(), Some(&"Enter edit/cycle"));
         assert_eq!(footer_for(Page::Logs).first(), Some(&"/ search"));
+    }
+
+    #[test]
+    fn about_is_available_from_every_page_with_help_and_footer_entries() {
+        for page in [Page::Status, Page::Profiles, Page::Config, Page::Logs] {
+            assert_eq!(
+                action_for(key(KeyCode::Char('a'), KeyModifiers::NONE), page),
+                Some(Action::About),
+                "a must open About from {page:?}"
+            );
+            assert!(
+                footer_for(page).contains(&"a about"),
+                "about hint missing on {page:?}"
+            );
+        }
+        assert!(help_items(HelpGroup::Global)
+            .iter()
+            .any(|(action, key, help)| *action == Action::About && key == "a" && *help == "about"));
+    }
+
+    #[test]
+    fn servers_replace_profiles_in_visible_copy() {
+        assert_eq!(
+            action_for(key(KeyCode::Char('n'), KeyModifiers::NONE), Page::Profiles),
+            Some(Action::NewProfile)
+        );
+        assert_eq!(
+            help_items(HelpGroup::Profiles)
+                .iter()
+                .find(|(action, _, _)| *action == Action::NewProfile)
+                .map(|(_, _, help)| *help),
+            Some("new server")
+        );
+        assert!(help_groups()
+            .iter()
+            .any(|(group, title)| *group == HelpGroup::Profiles && *title == "Servers"));
+        assert!(footer_for(Page::Profiles).contains(&"n/R/D servers"));
     }
 }

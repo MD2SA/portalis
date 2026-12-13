@@ -129,7 +129,11 @@ fn compact_help_action(group: HelpGroup, action: KeyAction) -> bool {
         ),
         HelpGroup::Global => matches!(
             action,
-            KeyAction::Help | KeyAction::Escape | KeyAction::Quit | KeyAction::Diagnostics
+            KeyAction::Help
+                | KeyAction::About
+                | KeyAction::Escape
+                | KeyAction::Quit
+                | KeyAction::Diagnostics
         ),
     }
 }

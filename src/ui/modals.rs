@@ -40,13 +40,13 @@ pub(super) fn draw_profile_delete_modal(frame: &mut Frame, name: &str) {
     let lines = vec![
         Line::raw(""),
         Line::from(Span::styled(
-            format!("Delete profile \"{name}\"?"),
+            format!("Delete server \"{name}\"?"),
             Style::default().add_modifier(Modifier::BOLD),
         )),
         Line::raw(""),
         Line::from("This only removes the saved configuration."),
         Line::raw(""),
-        Line::from("[y] Delete profile"),
+        Line::from("[y] Delete server"),
         Line::from("[n] / [Esc] Cancel"),
     ];
 
@@ -54,7 +54,48 @@ pub(super) fn draw_profile_delete_modal(frame: &mut Frame, name: &str) {
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(Text::from(lines))
-            .block(panel(" Delete profile? "))
+            .block(panel(" Delete server? "))
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
+pub(super) fn draw_about_modal(frame: &mut Frame, app: &App) {
+    let lines = vec![
+        Line::raw(""),
+        Line::from(Span::styled(
+            format!("gp-tui v{}", env!("CARGO_PKG_VERSION")),
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+        Line::from("Unofficial TUI for GlobalProtect on Arch Linux."),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("Backend: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(app.backend.label()),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "Preference: ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(app.preference.as_str()),
+        ]),
+        Line::raw(""),
+        Line::from("MIT License."),
+        Line::from(Span::styled(
+            "https://github.com/MD2SA/gp-arch",
+            Style::default().fg(tint(Color::Cyan)),
+        )),
+        Line::from("Not affiliated with Palo Alto Networks."),
+        Line::raw(""),
+        Line::from("[a] / [Esc] / [?] Close"),
+    ];
+
+    let area = centered_content(frame.area(), &lines);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(Text::from(lines))
+            .block(panel(" About "))
             .wrap(Wrap { trim: false }),
         area,
     );

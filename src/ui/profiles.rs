@@ -1,6 +1,6 @@
 use super::shared::*;
 use crate::app::{App, Modal};
-use crate::config::Profile;
+use crate::config::{ConnectMode, Profile};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -11,11 +11,11 @@ pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
     let width = area.width.saturating_sub(2) as usize;
     let inner_height = area.height.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
-    let mut title = " Profiles ".to_string();
+    let mut title = " Servers ".to_string();
 
     if app.cfg.profiles.is_empty() {
         lines.push(Line::from(Span::styled(
-            "No VPN profiles yet.",
+            "No saved servers yet.",
             Style::default().add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from("Press n to create one, then fill the portal."));
@@ -25,9 +25,10 @@ pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
         } else {
             app.cfg.active.clone()
         };
-        let active = truncate(&active, width.saturating_sub(display_width("Active: ")));
+        let label = "Active server: ";
+        let active = truncate(&active, width.saturating_sub(display_width(label)));
         lines.push(Line::from(vec![
-            Span::styled("Active: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(label, Style::default().add_modifier(Modifier::BOLD)),
             Span::styled(active, Style::default().fg(tint(Color::Green))),
         ]));
         lines.push(Line::raw(""));
@@ -45,7 +46,7 @@ pub(super) fn draw_profiles_page(frame: &mut Frame, app: &App, area: Rect) {
         };
         let end = (offset + rows_available).min(total);
         if total > rows_available {
-            title = format!(" Profiles {}-{}/{} ", offset + 1, end, total);
+            title = format!(" Servers {}-{}/{} ", offset + 1, end, total);
         }
 
         for (index, profile) in app
@@ -95,14 +96,24 @@ pub(super) fn profile_row(
     } else {
         None
     };
+    let kind = if width >= 68 {
+        Some(match profile.mode {
+            ConnectMode::Portal => "Portal",
+            ConnectMode::Gateway => "Gateway",
+        })
+    } else {
+        None
+    };
     let backend_len = backend.map(display_width).unwrap_or(0);
+    let kind_len = kind.map(display_width).unwrap_or(0);
     let fixed = 4
         + 2
         + if backend.is_some() {
             2 + backend_len
         } else {
             0
-        };
+        }
+        + if kind.is_some() { 2 + kind_len } else { 0 };
     let available = width.saturating_sub(fixed);
     let name_width = (available / 3)
         .clamp(10, 22)
@@ -172,6 +183,13 @@ pub(super) fn profile_row(
         spans.push(Span::styled(
             backend.to_string(),
             Style::default().fg(tint(Color::Gray)),
+        ));
+    }
+    if let Some(kind) = kind {
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(
+            kind.to_string(),
+            Style::default().fg(tint(Color::DarkGray)),
         ));
     }
     Line::from(spans)

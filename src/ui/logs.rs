@@ -321,12 +321,13 @@ pub(super) fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
 pub(super) fn footer_hints(app: &App) -> Vec<&'static str> {
     match &app.modal {
         Modal::Quit => vec!["d disconnect and quit", "q quit anyway", "Esc stay"],
-        Modal::DeleteProfile(_) => vec!["y delete profile", "n/Esc cancel"],
+        Modal::DeleteProfile(_) => vec!["y delete server", "n/Esc cancel"],
         Modal::Sudo(prompt) if prompt.inflight => vec!["Esc cancel"],
         Modal::Sudo(_) => vec!["Enter authenticate", "Esc cancel"],
         Modal::Edit(_) | Modal::RenameProfile => vec!["Enter save", "Esc cancel"],
         Modal::Search => vec!["Enter apply", "Esc cancel"],
         Modal::Help => vec!["Esc or ? close"],
+        Modal::About => vec!["a, Esc or ? close"],
         Modal::None => page_footer_hints(app),
     }
 }
@@ -340,7 +341,7 @@ fn page_footer_hints(app: &App) -> Vec<&'static str> {
 
 fn status_footer_hints(app: &App) -> Vec<&'static str> {
     match app.state() {
-        VpnState::NoBackend => return vec!["2 profiles", "? all keys", "1/2/3 pages", "q quit"],
+        VpnState::NoBackend => return vec!["2 servers", "? all keys", "1/2/3 pages", "q quit"],
         VpnState::WaitingBrowser => {
             return vec!["Esc cancel auth", "3 logs", "y diagnostics", "? all keys"]
         }

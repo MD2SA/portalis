@@ -49,6 +49,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     match &app.modal {
         Modal::Help => help::draw_help(frame, app),
+        Modal::About => modals::draw_about_modal(frame, app),
         Modal::Quit => modals::draw_quit_modal(frame, app),
         Modal::DeleteProfile(name) => modals::draw_profile_delete_modal(frame, name),
         Modal::Sudo(prompt) => modals::draw_sudo_modal(
@@ -63,12 +64,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let tabs_line = Line::from(vec![
-        tab_span("Status", app.page == Page::Status),
+        tab_span("Home", app.page == Page::Status),
         Span::raw(" "),
-        tab_span(
-            "Profiles",
-            matches!(app.page, Page::Profiles | Page::Config),
-        ),
+        tab_span("Servers", matches!(app.page, Page::Profiles | Page::Config)),
         Span::raw(" "),
         tab_span("Logs", app.page == Page::Logs),
         Span::raw("   "),

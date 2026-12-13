@@ -87,12 +87,40 @@ pub(super) fn systemctl_state(args: &[&str]) -> String {
 pub enum Modal {
     None,
     Help,
+    About,
     Quit,
     DeleteProfile(String),
     Edit(Field),
     RenameProfile,
     Search,
     Sudo(SudoPrompt),
+}
+
+/// Server settings rows grouped for display. The numbers are the canonical
+/// `config_index` values; grouping only changes presentation and navigation
+/// order, never the field a row edits.
+pub(crate) const CONFIG_SECTIONS: [(&str, &[usize]); 3] = [
+    ("Connection", &[0, 2, 3, 4]),
+    ("Identity", &[1]),
+    ("Backend", &[5, 6]),
+];
+
+/// Flattened display order for the sections above. Keep it in sync with
+/// `CONFIG_SECTIONS`.
+pub(crate) const CONFIG_ROW_ORDER: [usize; 7] = [0, 2, 3, 4, 1, 5, 6];
+
+/// Neighbour of `index` in the grouped settings display order.
+pub(crate) fn config_row_neighbor(index: usize, forward: bool) -> usize {
+    let position = CONFIG_ROW_ORDER
+        .iter()
+        .position(|row| *row == index)
+        .unwrap_or(0);
+    let next = if forward {
+        (position + 1) % CONFIG_ROW_ORDER.len()
+    } else {
+        (position + CONFIG_ROW_ORDER.len() - 1) % CONFIG_ROW_ORDER.len()
+    };
+    CONFIG_ROW_ORDER[next]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,7 +287,7 @@ impl App {
             "preference: {} (press 'b' to cycle)",
             app.preference.as_str()
         ));
-        app.push_log("1 status · 2 profiles · 3 logs · c connect · d disconnect · q quit");
+        app.push_log("1 home · 2 servers · 3 logs · c connect · d disconnect · q quit");
         if app.options.mode.is_some() || app.options.gateway.is_some() {
             app.push_log(format!(
                 "CLI override: mode={} gateway={}",

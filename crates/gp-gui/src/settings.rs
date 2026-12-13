@@ -10,10 +10,10 @@ use gp_tui::config::{ClientOs, ConnectMode};
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, Window,
+    MouseButton, Render, Stateful, TextRun, Window,
 };
 
-use crate::config::{ConfigStore, ConnectionDraft};
+use crate::config::{ConfigStore, ConnectionDraft, ConnectionField};
 use crate::theme;
 use crate::ui;
 
@@ -88,6 +88,56 @@ impl Section {
             Section::About => "nav-about",
         }
     }
+
+    /// What the persistent sidebar/footer may claim about this category.
+    fn access(self) -> SectionAccess {
+        match self {
+            Section::Connection => SectionAccess::Editable,
+            Section::About => SectionAccess::ReadOnly,
+            Section::General
+            | Section::Hip
+            | Section::Authentication
+            | Section::Tls
+            | Section::License => SectionAccess::Planned,
+        }
+    }
+}
+
+/// Truthful state label for a Settings category. Only Connection owns a real
+/// config editor in this wave; the planned pages must not look writable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SectionAccess {
+    Editable,
+    ReadOnly,
+    Planned,
+}
+
+impl SectionAccess {
+    fn sidebar_label(self) -> &'static str {
+        match self {
+            SectionAccess::Editable => "Real config · editable",
+            SectionAccess::ReadOnly => "Read-only in this wave",
+            SectionAccess::Planned => "Planned for a later wave",
+        }
+    }
+
+    fn footer_message(self) -> &'static str {
+        match self {
+            SectionAccess::Editable => "Connection fields save to the gp-tui config file",
+            SectionAccess::ReadOnly => "Read-only in this wave",
+            SectionAccess::Planned => {
+                "Planned for a later wave · use the TUI until this category is wired"
+            }
+        }
+    }
+
+    fn tone(self) -> Hsla {
+        match self {
+            SectionAccess::Editable => theme::success(),
+            SectionAccess::ReadOnly => theme::muted(),
+            SectionAccess::Planned => theme::warning(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -113,6 +163,26 @@ impl Field {
             Field::Gateway => "Empty uses the portal host",
         }
     }
+}
+
+const FIELD_TEXT_SIZE: f32 = 11.5;
+const FIELD_PAD_X: f32 = 10.0;
+const CARET_WIDTH: f32 = 1.5;
+const SCROLL_PAD: f32 = 2.0;
+
+/// Horizontal pixel offset for a single-line field so the caret stays visible.
+///
+/// The offset is positive (text shifts left). When the value fits there is no
+/// scroll; otherwise the caret is roughly centred, clamped to the text edges.
+fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
+    let viewport = viewport_width.max(1.0);
+    if text_width + CARET_WIDTH <= viewport {
+        return 0.0;
+    }
+
+    let max_offset = (text_width + CARET_WIDTH + SCROLL_PAD - viewport).max(0.0);
+    let centred = caret_x + CARET_WIDTH * 0.5 - viewport * 0.5;
+    centred.clamp(0.0, max_offset)
 }
 
 /// Minimal single-line text field built from GPUI 0.3 primitives.
@@ -325,12 +395,32 @@ impl Feedback {
     }
 }
 
+/// A guarded action that would discard the Connection draft.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingAction {
+    Close,
+    Reload,
+}
+
+/// The three choices in the compact unsaved-changes confirmation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfirmChoice {
+    Stay,
+    Discard,
+    Save,
+}
+
 pub struct SettingsView {
     section: Section,
     /// Shared with Home; never a private copy.
     store: Entity<ConfigStore>,
     form: ConnectionForm,
     feedback: Option<Feedback>,
+    /// Set when Back/Close or Reload is waiting for the user to resolve a dirty
+    /// form. The footer renders the inline Stay / Discard / Save confirmation.
+    pending: Option<PendingAction>,
+    /// Field highlighted after a validation failure.
+    field_error: Option<Field>,
 }
 
 impl SettingsView {
@@ -341,10 +431,13 @@ impl SettingsView {
             store,
             form,
             feedback: None,
+            pending: None,
+            field_error: None,
         }
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let access = self.section.access();
         div()
             .w(px(236.0))
             .h_full()
@@ -480,6 +573,9 @@ impl SettingsView {
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.section = section;
+                                this.pending = None;
+                                this.feedback = None;
+                                this.field_error = None;
                                 cx.notify();
                             }))
                             .into_any_element()
@@ -496,8 +592,8 @@ impl SettingsView {
                     .gap(px(6.0))
                     .text_size(px(10.0))
                     .text_color(theme::muted())
-                    .child(ui::dot(5.0, theme::success()))
-                    .child("Real config · editable"),
+                    .child(ui::dot(5.0, access.tone()))
+                    .child(access.sidebar_label()),
             )
             .child(
                 div()
@@ -553,12 +649,14 @@ impl SettingsView {
 
     fn header(&self) -> Div {
         div()
+            .flex_none()
             .px(px(40.0))
             .pt(px(26.0))
             .pb(px(18.0))
             .flex()
             .items_start()
             .justify_between()
+            .gap(px(16.0))
             .border_b_1()
             .border_color(theme::divider())
             .bg(theme::bg())
@@ -566,6 +664,8 @@ impl SettingsView {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .gap(px(3.0))
                     .child(
                         div()
@@ -577,17 +677,22 @@ impl SettingsView {
                     )
                     .child(
                         div()
+                            .truncate()
                             .text_size(px(11.5))
                             .text_color(theme::muted())
                             .child(self.section.subtitle()),
                     ),
             )
-            .child(self.status_badge())
+            .child(div().flex_none().child(self.status_badge()))
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
+        if let Some(action) = self.pending {
+            return self.confirm_footer(action, cx);
+        }
+
         let (tone, message) = self.footer_status(cx);
-        let mut actions = div().flex().items_center().gap(px(8.0));
+        let mut actions = div().flex().flex_none().items_center().gap(px(8.0));
 
         if self.section == Section::Connection {
             actions = actions
@@ -597,6 +702,7 @@ impl SettingsView {
         actions = actions.child(self.back_button(self.section != Section::Connection, cx));
 
         div()
+            .flex_none()
             .h(px(62.0))
             .px(px(40.0))
             .flex()
@@ -628,12 +734,126 @@ impl SettingsView {
             .child(actions)
     }
 
+    /// Compact inline confirmation that replaces the normal footer actions when
+    /// Back/Close or Reload would drop a dirty Connection draft.
+    fn confirm_footer(&self, action: PendingAction, cx: &mut Context<Self>) -> Div {
+        let message = match action {
+            PendingAction::Close => {
+                "Unsaved connection changes. Save or discard them before closing Settings."
+            }
+            PendingAction::Reload => {
+                "Unsaved connection changes. Save or discard them before reloading from disk."
+            }
+        };
+
+        let stay = self
+            .confirm_button("settings-stay", "Stay", ConfirmChoice::Stay, cx)
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .text_color(theme::text())
+            .hover(|this| this.bg(theme::surface_raised()));
+
+        let discard = self
+            .confirm_button("settings-discard", "Discard", ConfirmChoice::Discard, cx)
+            .border_1()
+            .border_color(theme::error().alpha(0.55))
+            .bg(theme::error_soft())
+            .text_color(theme::error())
+            .hover(|this| this.bg(theme::error().alpha(0.16)));
+
+        let save = self
+            .confirm_button(
+                "settings-save-confirm",
+                "Save changes",
+                ConfirmChoice::Save,
+                cx,
+            )
+            .border_1()
+            .border_color(theme::accent())
+            .bg(theme::accent())
+            .text_color(theme::white())
+            .hover(|this| this.bg(theme::accent_hover()));
+
+        div()
+            .flex_none()
+            .h(px(62.0))
+            .px(px(40.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(24.0))
+            .border_t_1()
+            .border_color(theme::divider())
+            .bg(theme::bg())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(ui::dot(5.0, theme::warning()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .line_clamp(2)
+                            .text_color(theme::warning())
+                            .child(message),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(stay)
+                    .child(discard)
+                    .child(save),
+            )
+    }
+
+    fn confirm_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        choice: ConfirmChoice,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(28.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .text_size(px(10.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .cursor_pointer()
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.resolve_confirmation(choice, window, cx);
+            }))
+    }
+
     fn footer_status(&self, cx: &Context<Self>) -> (Hsla, String) {
         if let Some(feedback) = &self.feedback {
             return (feedback.tone(), feedback.message.clone());
         }
 
         if self.section == Section::Connection {
+            if self.is_dirty(cx) {
+                return (
+                    theme::warning(),
+                    "Unsaved changes · Save to write them or Reload to discard".to_string(),
+                );
+            }
+
             let store = self.store.read(cx);
             if let Some(notice) = store.notice() {
                 return (theme::warning(), format!("Loaded with a warning: {notice}"));
@@ -648,7 +868,7 @@ impl SettingsView {
 
         (
             theme::muted(),
-            "Read-only in this wave · other categories arrive in the next GPUI wave".to_string(),
+            self.section.access().footer_message().to_string(),
         )
     }
 
@@ -674,7 +894,9 @@ impl SettingsView {
             .blur_radius(px(14.0))])
             .hover(|this| this.bg(theme::accent_hover()))
             .child("Save changes")
-            .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.save(window, cx);
+            }))
     }
 
     fn reload_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -695,7 +917,7 @@ impl SettingsView {
             .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
             .child(ui::icon("icons/rotate-ccw.svg", 12.0, theme::muted()))
             .child("Reload")
-            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.request_reload(cx)))
     }
 
     fn back_button(&self, primary: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -730,13 +952,98 @@ impl SettingsView {
                     .hover(|this| this.bg(theme::surface_raised()))
             })
             .child("Back to Home")
-            .on_click(cx.listener(|_, _, window, _| {
-                window.remove_window();
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.request_close(window, cx);
             }))
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    /// True when the visible Connection draft differs from the saved snapshot.
+    fn is_dirty(&self, cx: &App) -> bool {
+        self.store.read(cx).connection_is_dirty(&self.form.draft())
+    }
+
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.allow_close(cx) {
+            window.remove_window();
+        }
+    }
+
+    /// Close guard shared by the Back button and the platform close request.
+    /// Returning `false` keeps the window open with the inline confirmation.
+    fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_dirty(cx) {
+            self.pending = Some(PendingAction::Close);
+            self.feedback = None;
+            cx.notify();
+            false
+        } else {
+            true
+        }
+    }
+
+    fn request_reload(&mut self, cx: &mut Context<Self>) {
+        if self.is_dirty(cx) {
+            self.pending = Some(PendingAction::Reload);
+            self.feedback = None;
+            cx.notify();
+        } else {
+            self.reload(cx);
+        }
+    }
+
+    fn resolve_confirmation(
+        &mut self,
+        choice: ConfirmChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self.pending.take();
+        match choice {
+            ConfirmChoice::Stay => {}
+            ConfirmChoice::Discard => match pending {
+                Some(PendingAction::Close) => {
+                    // Drop the draft before closing so a second close request
+                    // (for example from the platform) sees a clean form.
+                    let store = self.store.read(cx);
+                    self.form.reset_from(store);
+                    window.remove_window();
+                }
+                Some(PendingAction::Reload) => self.reload(cx),
+                None => {}
+            },
+            ConfirmChoice::Save => {
+                if self.save(window, cx) {
+                    match pending {
+                        Some(PendingAction::Close) => window.remove_window(),
+                        Some(PendingAction::Reload) => self.reload(cx),
+                        None => {}
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Save the Connection draft. Returns whether the store accepted it so a
+    /// caller can continue a pending Close/Reload only after a successful write.
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let draft = self.form.draft();
+        if let Err(error) = draft.validate() {
+            let field = match error.field {
+                ConnectionField::Portal => Field::Portal,
+            };
+            // Keep the typed values, highlight the field and put the caret in it
+            // so the blocked save is actionable rather than only a footer line.
+            self.field_error = Some(field);
+            self.feedback = Some(Feedback::error(error.message));
+            self.pending = None;
+            let handle = self.form.field(field).focus_handle();
+            window.focus(&handle, cx);
+            window.play_system_bell();
+            cx.notify();
+            return false;
+        }
+
         let result = self.store.update(cx, |store, cx| {
             let result = store.save_connection(&draft);
             if result.is_ok() {
@@ -752,17 +1059,24 @@ impl SettingsView {
                     self.form.reset_from(store);
                     store.profile_display().to_string()
                 };
+                self.field_error = None;
+                self.pending = None;
                 self.feedback = Some(Feedback::success(format!(
                     "Saved profile '{profile}' to the gp-tui config; Home reloaded it"
                 )));
+                cx.notify();
+                true
             }
             Err(message) => {
                 // Keep the window and the typed values so the user can fix the
                 // field or retry after a transient write failure.
+                self.field_error = None;
+                self.pending = None;
                 self.feedback = Some(Feedback::error(message));
+                cx.notify();
+                false
             }
         }
-        cx.notify();
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -774,13 +1088,21 @@ impl SettingsView {
             let store = self.store.read(cx);
             self.form.reset_from(store);
         }
+        self.pending = None;
+        self.field_error = None;
         self.feedback = Some(Feedback::info(
             "Reloaded the active profile from disk; Home updated",
         ));
         cx.notify();
     }
 
-    fn handle_field_key(&mut self, field: Field, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn handle_field_key(
+        &mut self,
+        field: Field,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.control || keystroke.modifiers.platform;
 
@@ -789,6 +1111,7 @@ impl SettingsView {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.form.field_mut(field).insert(&text);
                     self.feedback = None;
+                    self.field_error = None;
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -827,7 +1150,7 @@ impl SettingsView {
                 true
             }
             "enter" => {
-                self.save(cx);
+                self.save(window, cx);
                 true
             }
             _ => match keystroke.key_char.as_deref() {
@@ -842,6 +1165,7 @@ impl SettingsView {
         if handled {
             if keystroke.key != "enter" {
                 self.feedback = None;
+                self.field_error = None;
             }
             cx.stop_propagation();
             cx.notify();
@@ -1110,34 +1434,70 @@ impl SettingsView {
         let cursor = input.cursor.min(input.value.len());
         let (before, after) = input.value.split_at(cursor);
         let empty = input.value.is_empty();
+        let errored = self.field_error == Some(field);
         let input_handle = input.focus_handle();
         let placeholder = field.placeholder();
 
+        // Keep the caret inside the fixed-width field: shape the value with the
+        // same text style the row paints, then shift the line left by the
+        // amount that keeps the caret visible. Unfocused fields show their start.
+        let viewport_width = (width - FIELD_PAD_X * 2.0).max(1.0);
+        let scroll = if focused && !empty {
+            let run = TextRun {
+                len: input.value.len(),
+                font: gpui::font(theme::FONT_UI),
+                color: theme::text(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(
+                input.value.clone().into(),
+                px(FIELD_TEXT_SIZE),
+                &[run],
+                None,
+            );
+            let caret_x: f32 = line.x_for_index(cursor).into();
+            scroll_offset_for_caret(caret_x, line.width().into(), viewport_width)
+        } else {
+            0.0
+        };
+
         let mut content = div()
             .flex()
+            .flex_none()
             .items_center()
             .whitespace_nowrap()
-            .text_size(px(11.5))
+            .ml(px(-scroll))
+            .text_size(px(FIELD_TEXT_SIZE))
             .text_color(theme::text())
-            .child(before.to_string());
+            .child(div().flex_none().child(before.to_string()));
 
         if focused {
-            content = content.child(div().w(px(1.5)).h(px(14.0)).flex_none().bg(theme::accent()));
+            content = content.child(
+                div()
+                    .w(px(CARET_WIDTH))
+                    .h(px(14.0))
+                    .flex_none()
+                    .bg(theme::accent()),
+            );
         }
 
-        content = content.child(after.to_string());
+        content = content.child(div().flex_none().child(after.to_string()));
 
         div()
             .id(field.id())
             .w(px(width))
             .h(px(32.0))
-            .px(px(10.0))
+            .px(px(FIELD_PAD_X))
             .flex()
             .items_center()
             .overflow_hidden()
             .rounded(px(7.0))
             .border_1()
-            .border_color(if focused {
+            .border_color(if errored {
+                theme::error()
+            } else if focused {
                 theme::accent()
             } else {
                 theme::border()
@@ -1153,8 +1513,8 @@ impl SettingsView {
                     cx.notify();
                 }),
             )
-            .on_key_down(cx.listener(move |this, event, _, cx| {
-                this.handle_field_key(field, event, cx);
+            .on_key_down(cx.listener(move |this, event, window, cx| {
+                this.handle_field_key(field, event, window, cx);
             }))
             .child(content.when(empty && !focused, |this| {
                 this.text_color(theme::muted()).child(placeholder)
@@ -1628,6 +1988,14 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.form.ensure_focus(cx);
 
+        // The titlebar close button follows the same dirty-state guard as Back.
+        let close_view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            close_view
+                .update(cx, |this, cx| this.allow_close(cx))
+                .unwrap_or(true)
+        });
+
         div()
             .flex()
             .size_full()
@@ -1643,11 +2011,14 @@ impl Render for SettingsView {
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.0))
+                    .min_h(px(0.0))
                     .child(self.header())
                     .child(
                         div()
                             .id("settings-scroll")
                             .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
                             .overflow_y_scroll()
                             .scrollbar_width(px(6.0))
                             .px(px(40.0))
@@ -1662,7 +2033,7 @@ impl Render for SettingsView {
 
 #[cfg(test)]
 mod tests {
-    use super::TextField;
+    use super::{scroll_offset_for_caret, Section, SectionAccess, TextField, CARET_WIDTH};
 
     #[test]
     fn text_field_edits_at_the_cursor() {
@@ -1711,5 +2082,69 @@ mod tests {
         field.insert("a\nb\tc\r");
         assert_eq!(field.value, "a b c ");
         assert_eq!(field.cursor, field.value.len());
+    }
+
+    #[test]
+    fn text_field_scrolls_to_keep_the_caret_visible() {
+        // A value that fits never scrolls, even with the caret at the end.
+        assert_eq!(scroll_offset_for_caret(24.0, 24.0, 100.0), 0.0);
+        assert_eq!(scroll_offset_for_caret(98.0, 98.0, 100.0), 0.0);
+        // Cursors near the start keep the leading text in view.
+        assert_eq!(scroll_offset_for_caret(0.0, 240.0, 100.0), 0.0);
+
+        // At the end of a long value the caret stays inside the viewport.
+        let end = scroll_offset_for_caret(240.0, 240.0, 100.0);
+        assert!(end > 0.0, "{end}");
+        let visible_caret = 240.0 - end;
+        assert!((0.0..=100.0).contains(&visible_caret), "{visible_caret}");
+        assert!(visible_caret + CARET_WIDTH <= 100.0, "{visible_caret}");
+
+        // A caret in the middle scrolls less than one at the end.
+        let middle = scroll_offset_for_caret(120.0, 240.0, 100.0);
+        assert!(middle > 0.0 && middle < end, "{middle}");
+        let visible_middle = 120.0 - middle;
+        assert!((0.0..=100.0).contains(&visible_middle), "{visible_middle}");
+    }
+
+    #[test]
+    fn only_connection_advertises_an_editable_config() {
+        assert_eq!(Section::Connection.access(), SectionAccess::Editable);
+        assert_eq!(
+            SectionAccess::Editable.sidebar_label(),
+            "Real config · editable"
+        );
+
+        for section in Section::ALL {
+            if section != Section::Connection {
+                assert_ne!(section.access(), SectionAccess::Editable);
+                assert_ne!(
+                    section.access().sidebar_label(),
+                    "Real config · editable",
+                    "{} must not look editable",
+                    section.label()
+                );
+            }
+        }
+
+        assert_eq!(Section::About.access(), SectionAccess::ReadOnly);
+        assert_eq!(
+            Section::About.access().footer_message(),
+            "Read-only in this wave"
+        );
+
+        for section in [
+            Section::General,
+            Section::Hip,
+            Section::Authentication,
+            Section::Tls,
+            Section::License,
+        ] {
+            assert_eq!(section.access(), SectionAccess::Planned);
+            assert_eq!(section.access().sidebar_label(), "Planned for a later wave");
+            assert!(section
+                .access()
+                .footer_message()
+                .contains("Planned for a later wave"));
+        }
     }
 }

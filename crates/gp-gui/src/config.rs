@@ -37,6 +37,34 @@ pub(crate) struct ConnectionDraft {
     pub backend: BackendPreference,
 }
 
+/// The field a connection validation error belongs to, so the Settings view can
+/// focus and highlight it instead of only printing a footer message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectionField {
+    Portal,
+}
+
+/// A rejected connection draft with the field that caused it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConnectionValidationError {
+    pub field: ConnectionField,
+    pub message: String,
+}
+
+impl ConnectionDraft {
+    /// Validate the same rules [`ConfigStore::save_connection`] applies, before
+    /// touching the file or the in-memory snapshot.
+    pub fn validate(&self) -> Result<(), ConnectionValidationError> {
+        if normalize_server(&self.portal).is_empty() {
+            return Err(ConnectionValidationError {
+                field: ConnectionField::Portal,
+                message: "Portal cannot be empty. Enter a portal host before saving.".to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
 impl ConfigView {
     fn from_owned_config(config: Config, notice: Option<String>) -> Self {
         let profile = config.active_profile();
@@ -165,6 +193,12 @@ impl ConfigStore {
         self.view.connection()
     }
 
+    /// True when `draft` differs from the saved connection fields. Settings uses
+    /// this to guard Back and Reload against silently discarding typed values.
+    pub fn connection_is_dirty(&self, draft: &ConnectionDraft) -> bool {
+        self.connection() != *draft
+    }
+
     /// Apply `draft` to a copy of the active profile and write it to disk.
     ///
     /// The in-memory snapshot and revision only change after a successful save,
@@ -218,12 +252,9 @@ impl ConfigStore {
 /// `Config::normalize_server`, the username is trimmed, and an empty portal is
 /// rejected because `Config::connect_target` cannot use it.
 fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
-    let portal = normalize_server(&draft.portal);
-    if portal.is_empty() {
-        return Err("Portal cannot be empty. Enter a portal host before saving.".to_string());
-    }
+    draft.validate().map_err(|error| error.message)?;
 
-    config.set_portal(portal);
+    config.set_portal(normalize_server(&draft.portal));
     config.set_gateway(normalize_server(&draft.gateway));
     config.set_username(draft.username.trim().to_string());
     config.set_mode(draft.mode);
@@ -383,6 +414,15 @@ mod tests {
     }
 
     #[test]
+    fn validate_reports_the_offending_field() {
+        let error = draft("https://").validate().unwrap_err();
+        assert_eq!(error.field, ConnectionField::Portal);
+        assert!(error.message.contains("Portal cannot be empty"));
+
+        draft("vpn.example.com").validate().unwrap();
+    }
+
+    #[test]
     fn apply_connection_allows_an_empty_gateway() {
         let mut config = profile_config();
         let mut draft = draft("vpn.example.com");
@@ -437,6 +477,26 @@ mod tests {
         assert_eq!(store.profile_display(), "work");
         assert_eq!(store.connection().backend, BackendPreference::Auto);
         assert_eq!(backend.saves(), 0);
+    }
+
+    #[test]
+    fn dirty_state_tracks_the_saved_connection_fields() {
+        let (mut store, _backend) = store(profile_config());
+        let saved = store.connection();
+        assert!(!store.connection_is_dirty(&saved));
+
+        let mut edited = saved.clone();
+        edited.portal = "other.example.com".to_string();
+        assert!(store.connection_is_dirty(&edited));
+
+        let mut mode_only = saved.clone();
+        mode_only.mode = ConnectMode::Gateway;
+        assert!(store.connection_is_dirty(&mode_only));
+
+        store.save_connection(&edited).unwrap();
+        let normalized = store.connection();
+        assert!(!store.connection_is_dirty(&normalized));
+        assert!(!store.connection_is_dirty(&edited));
     }
 
     #[test]

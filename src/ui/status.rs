@@ -340,26 +340,26 @@ fn action_line(app: &App) -> Line<'static> {
     match app.state() {
         VpnState::Connected => {
             push_primary(&mut spans, "d", "Disconnect");
-            push_secondary(&mut spans, "2 profiles");
+            push_secondary(&mut spans, "2 servers");
             push_secondary(&mut spans, "r refresh");
         }
         VpnState::Disconnected => {
             push_primary(&mut spans, "c", "Connect");
-            push_secondary(&mut spans, "2 profiles");
+            push_secondary(&mut spans, "2 servers");
             push_secondary(&mut spans, "r refresh");
         }
         VpnState::Unknown => {
             push_primary(&mut spans, "r", "Refresh");
             push_secondary(&mut spans, "c connect");
-            push_secondary(&mut spans, "2 profiles");
+            push_secondary(&mut spans, "2 servers");
         }
         VpnState::Error => {
             push_primary(&mut spans, "c", "Retry");
             push_secondary(&mut spans, "3 logs");
-            push_secondary(&mut spans, "2 profiles");
+            push_secondary(&mut spans, "2 servers");
         }
         VpnState::NoBackend => {
-            push_primary(&mut spans, "2", "Profiles");
+            push_primary(&mut spans, "2", "Servers");
             push_secondary(&mut spans, "? help");
         }
         VpnState::WaitingBrowser => {

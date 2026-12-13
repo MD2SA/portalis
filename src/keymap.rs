@@ -656,7 +656,7 @@ pub fn footer_for(page: Page) -> Vec<&'static str> {
 pub fn help_groups() -> [(HelpGroup, &'static str); 6] {
     [
         (HelpGroup::Pages, "Pages"),
-        (HelpGroup::Status, "Status"),
+        (HelpGroup::Status, "Home"),
         (HelpGroup::Profiles, "Servers"),
         (HelpGroup::Settings, "Settings"),
         (HelpGroup::Logs, "Logs"),

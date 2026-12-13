@@ -8,7 +8,8 @@ installed client; it is not a VPN implementation.
   backend.
 - Complete SSO/MFA in your browser; the TUI never stores passwords or session
   cookies.
-- View connection status, profiles and client logs.
+- Home, Servers and Logs tabs with connection status, saved servers and client
+  logs. Press `a` for About.
 
 ## Quick start: free backend
 
@@ -35,7 +36,8 @@ gp-tui
 
 On first launch, enter your VPN portal. Press `c` (or `Space`), finish SSO/MFA in
 the browser, and enter your sudo password in the TUI prompt. Press `d` (or
-`Space`) to disconnect.
+`Space`) to disconnect. Saved connections live on the Servers tab (`2`); press
+`e` there to edit one.
 
 To build from source instead of downloading the binary:
 
@@ -75,7 +77,8 @@ uninstall instructions.
   If the sudo timestamp has expired, run `sudo gpclient disconnect` manually.
 - This is an unofficial project, not endorsed by Palo Alto Networks.
 
-See [`docs/tui.md`](docs/tui.md) for configuration and the keymap, and
+See [`docs/tui.md`](docs/tui.md) for configuration and the keymap,
+[`docs/screens.md`](docs/screens.md) for every screen and dialog, and
 [`docs/TESTING.md`](docs/TESTING.md) for test commands and manual validation.
 
 ## Development

@@ -76,7 +76,7 @@ sudo pacman -S globalprotect-openconnect
 gp-tui
 ```
 
-When connecting, the profile's `mode` selects the flow:
+When connecting, the server's `mode` selects the flow:
 
 - **`portal`** (default): `gpauth <portal> --browser` authenticates at the
   portal, then `gpclient ... --auto-gateway` discovers and authenticates at the
@@ -102,8 +102,8 @@ Direct gateway mode works for the ISCTE VPN (the gateway has the same hostname
 as the portal but rejects its cookie). It is opt-in because some organisations
 require the configuration returned by the portal. If no `gateway` is set, the
 portal host is used as the gateway host. Set `client_os = "windows"` (or press
-`o` in Settings) when the server only exposes SAML to a supported client OS;
-gpauth/gpclient then send `--os Windows`.
+`o` in Server settings) when the server only exposes SAML to a supported
+client OS; gpauth/gpclient then send `--os Windows`.
 
 Disconnect runs `sudo -n gpclient disconnect`, using the same prompt when the
 sudo timestamp has expired. The password is only held in memory while sudo
@@ -124,33 +124,35 @@ timestamp (typically 15 minutes).
 
 ## Pages and keys
 
-The TUI has three pages plus a Settings detail view and a help overlay:
+The TUI has three tabs — Home, Servers and Logs — plus a Server settings detail
+view, a help overlay and an About dialog:
 
-- **Status** — connection state, next action, IP/gateway details and
-  connect/disconnect.
-- **Profiles** — saved configurations; choose the active profile and press `e`
-  to edit it.
+- **Home** — connection state, next action, active server, IP/gateway details
+  and connect/disconnect.
+- **Servers** — saved servers; choose the active server and press `e` to edit
+  it.
 - **Logs** — followed or paused TUI/gpclient logs with scrollbar, search and
   line wrapping. Each line is prefixed with its receipt time (`HH:MM:SS`,
   local time) rather than the time inside `gpclient.log`.
 
 | Key | Action |
 |---|---|
-| `1` / `2` / `3` | Status / Profiles / Logs |
+| `1` / `2` / `3` | Home / Servers / Logs |
 | `Tab` / `Shift+Tab` | Next / previous page |
 | `h` / `l` | Previous / next page (Vim style) |
-| `j` / `k` | Select a profile/setting or scroll logs |
-| `Enter` | Profiles: activate; Settings: edit/cycle |
-| `e` | Profiles: open Settings |
-| `n` / `R` / `D` | Profiles: new / rename / delete |
+| `j` / `k` | Select a server/setting or scroll logs |
+| `Enter` | Servers: activate; Server settings: edit/cycle |
+| `e` | Servers: open Server settings |
+| `n` / `R` / `D` | Servers: new / rename / delete server |
 | `?` | Help overlay |
+| `a` | About dialog |
 | `c` | Connect |
 | `d` | Disconnect |
 | `Space` | Toggle: connect when idle, disconnect when connected |
 | `r` | Refresh status |
-| `g` | Status: start `gpa.service` (official only); Settings: edit gateway |
-| `m` | Settings: toggle portal/gateway-direct mode |
-| `o` | Settings: cycle client OS (`Linux`/`Windows`/`Mac`) |
+| `g` | Home: start `gpa.service` (official only); Server settings: edit gateway |
+| `m` | Server settings: toggle portal/gateway-direct mode |
+| `o` | Server settings: cycle client OS (`Linux`/`Windows`/`Mac`) |
 | `L` | Load logs: `collect-log` (official) or the `gpclient.log` tail |
 | `b` | Cycle backend preference |
 | `p` / `g` / `u` | Edit portal / gateway / user |
@@ -163,11 +165,11 @@ The TUI has three pages plus a Settings detail view and a help overlay:
 | `/` | Search/filter logs (`Enter` apply, `Esc` cancel) |
 | `y` | Write diagnostics to `~/.cache/gp-tui/diagnostics.txt` |
 | `q` / `Ctrl+C` | Quit (confirmation when active) |
-| `Esc` | Back, close a modal, cancel edit/search or browser auth; on Status it does nothing (never quits) |
+| `Esc` | Back, close a modal, cancel edit/search or browser auth; on Home it does nothing (never quits) |
 
-Status is polled adaptively: every 2 s while a connection is active or
-changing (on any page), every 5 s in the non-active states on the Status page,
-and every 15 s on the other pages. Returning to Status refreshes immediately.
+Home is polled adaptively: every 2 s while a connection is active or changing
+(on any page), every 5 s in the non-active states on the Home page, and every
+15 s on the other pages. Returning to Home refreshes immediately.
 
 In edit mode, `Enter` saves and `Esc` cancels. The footer shows the most useful
 shortcuts for the current page, ending in `… ? more` when some do not fit; press
@@ -189,11 +191,12 @@ gp-tui --help
 
 `--gateway` and `--portal` are runtime overrides: they last only for that
 launch and are never written to `config.toml`. The TUI marks overridden fields
-with `(CLI override)`. `--status` prints the current state, active profile,
+with `(CLI override)`. `--status` prints the current state, active server,
 portal, configured connect mode/gateway, backend, IP, live gateway, protocol
-and errors as JSON. It works without starting the TUI. The JSON shape is frozen
-for existing scripts; `--waybar` (or `--format waybar`) prints the same data as
-a Waybar module object (`text`, `alt`, `class`, `tooltip`) instead, and both
+and errors as JSON. The `profile` key in that JSON still carries the active
+server name. It works without starting the TUI. The JSON shape is frozen for
+existing scripts; `--waybar` (or `--format waybar`) prints the same data as a
+Waybar module object (`text`, `alt`, `class`, `tooltip`) instead, and both
 format flags require `--status`.
 
 ## Environment
@@ -202,10 +205,14 @@ format flags require `--status`.
   `TERM=linux`, broken fonts).
 - `NO_COLOR=1` — disable colours; state remains visible through symbols and text.
 
-## Settings
+## Server settings
 
-`e` on a profile opens its settings. `Esc` returns to the profile list. The
-config lives at `~/.config/gp-tui/config.toml`:
+`e` on a server opens its settings. The page is titled
+`Server settings — <name>` and groups the fields into Connection, Identity and
+Backend; `j`/`k` follows that grouped order while the underlying config fields
+are unchanged. `Esc` returns to the server list. Press `a` on any page for
+About; `a`, `Esc` or `?` closes it. The config lives at
+`~/.config/gp-tui/config.toml`:
 
 ```toml
 active = "work"

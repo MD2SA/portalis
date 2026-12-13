@@ -68,6 +68,46 @@ GlobalProtect's `gpd0` tunnel interface alone. See
 [`installers/arch/README.md`](installers/arch/README.md) for staging and
 uninstall instructions.
 
+## Optional: desktop app (GPUI)
+
+A native GPUI desktop frontend lives in `crates/gp-gui`. It is optional and
+still being ported, so the TUI remains the complete interface. It uses the same
+backends and the same `~/.config/gp-tui/config.toml` as the TUI.
+
+On Arch, install the build and runtime dependencies:
+
+```bash
+sudo pacman -S --needed gcc pkgconf fontconfig wayland libxkbcommon libxcb \
+    libxkbcommon-x11 vulkan-icd-loader
+```
+
+A working Wayland or X11 desktop session and a Rust toolchain are also
+required. From the repository root:
+
+```bash
+cargo run -p gp-gui
+```
+
+Settings › Connection writes the active profile to the shared config file, and
+Settings › Reload re-reads it from disk. The TUI reads the same file at launch.
+Passwords and session cookies are never stored there.
+
+Current status:
+
+- Home shows live backend status, the active server and a tunnel summary, and
+  can connect, disconnect, cancel browser sign-in and accept the sudo password.
+- Settings › Connection edits the active profile (portal, user, gateway, mode,
+  client OS and backend), saves it and reloads it. The other Settings
+  categories are marked as planned.
+- The TUI's Servers list and activation, Logs and Connection Details are not in
+  the desktop app yet; only the active profile can be edited there. There is no
+  tray integration yet.
+
+GPUI is pinned to 0.3 in `crates/gp-gui/Cargo.toml`. There is no prebuilt
+desktop binary or Arch package yet. See [`docs/gpui.md`](docs/gpui.md) for the
+user guide and [`docs/gpui-migration.md`](docs/gpui-migration.md) for the
+migration status.
+
 ## Safety and support
 
 - Arch Linux, x86_64 and systemd are the supported platform. A graphical browser

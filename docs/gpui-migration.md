@@ -15,22 +15,66 @@ GP Connect visual language from `docs/gui-reference.md`.
 
 ## Toolchain
 
-- Official `gpui = "0.3"` and `gpui_platform = "0.3"` (Apache-2.0). GPUI is
-  pre-1.0; pin the minor version and expect breaking changes.
+- Official `gpui = "0.3"` and `gpui_platform = "0.3"` (Apache-2.0). The crate
+  pins both to exactly `0.3.0`; GPUI is pre-1.0, so expect breaking changes.
 - Linux features: `wayland`, `x11`; install `vulkan-icd-loader`, `wayland`,
   `libxkbcommon`, `libxcb`, `libxkbcommon-x11`, `fontconfig`, `pkgconf`, `gcc`.
 - Use the latest stable Rust. Do not raise the project MSRV just for GPUI.
 
-## Workspace shape (first wave)
+## Status
+
+The foundation and the first functional waves are complete. A checked item is
+implemented in `crates/gp-gui`; unchecked items are not exposed by the desktop
+app yet.
+
+- [x] **Foundation** — `[workspace]` with `default-members = ["."]`, `src/lib.rs`
+  exposing the shared modules, and the `crates/gp-gui` binary.
+- [x] **Visual shell** — 360×500 Home window, 1150×860 Settings window, shared
+  theme tokens, bundled Inter and Lucide icons.
+- [x] **Read-only engine** — `src/engine.rs` produces a frontend-neutral
+  `EngineSnapshot`; the GUI polls it on a worker thread.
+- [x] **Engine actions** — connect, disconnect, cancel browser sign-in and the
+  sudo prompt are wired through a frontend-neutral engine built on the TUI's
+  config, client and connection modules.
+- [x] **Home live** — live state, active duration, connected gateway/server
+  summary, errors, notices, overflow menu and About card.
+- [x] **Settings writes** — Settings › Connection edits the active profile and
+  writes it with the TUI's atomic `Config::save`.
+- [x] **Shared config reload** — one `ConfigStore` is shared by Home and
+  Settings; a successful save or a manual reload bumps its revision and Home
+  replaces the engine config without dropping a live tunnel.
+- [ ] **Logs** — engine events are buffered in memory, but no log window exists.
+- [ ] **Connection Details** — the overflow entry is disabled; only the
+  connected card summary is shown.
+- [ ] **Servers list and activation** — the GUI has no server list; it edits only
+  the active profile. Create, switch, edit and delete stay in the TUI.
+- [ ] **Remaining Settings categories** — General is mostly read-only, and HIP,
+  Authentication, SSL/TLS and License are marked as planned.
+- [ ] **Tray and notifications** — no tray icon or desktop notifications.
+- [ ] **Light theme** — the shell uses a fixed dark palette.
+- [ ] **Packaging** — no desktop entry, icon, Arch package or prebuilt binary.
+
+## Workspace layout
 
 Keep the existing root package as the TUI and expose its reusable modules as a
 library:
 
 ```
 Cargo.toml                 # [workspace], default-members = ["."]
-src/lib.rs                 # pub mod config/client/connection/model/clock
-src/main.rs                # existing TUI binary, unchanged behavior
-crates/gp-gui/             # new GPUI binary
+src/lib.rs                 # pub mod client/clock/config/connection/engine/model
+src/main.rs                # existing TUI binary
+crates/gp-gui/             # GPUI desktop binary
+  Cargo.toml               # gpui and gpui_platform pinned to 0.3.0
+  assets/fonts/            # Inter weights + SIL OFL licence
+  assets/icons/            # Lucide SVGs + ISC licence
+  src/main.rs              # window setup, assets, --settings
+  src/home.rs              # Home view and connection actions
+  src/settings.rs          # Settings shell and Connection editor
+  src/config.rs            # shared ConfigStore and save/reload
+  src/worker.rs            # off-thread engine owner
+  src/assets.rs            # embedded fonts and icons
+  src/theme.rs             # palette and font constant
+  src/ui.rs                # shared small UI helpers
 ```
 
 Later, when the GUI is stable, extract a `gp-core` crate and move the TUI under
@@ -39,6 +83,41 @@ Later, when the GUI is stable, extract a `gp-core` crate and move the TUI under
 `default-members = ["."]` keeps `cargo test`/CI from building the GPUI app
 unless explicitly requested. The GUI must be checked with
 `cargo check -p gp-gui`.
+
+## Shared target directory
+
+GPUI and its dependency tree are large. When building in several worktrees, use
+one target directory so the dependencies are compiled once:
+
+```bash
+export CARGO_TARGET_DIR=/path/to/gp-arch/target
+cargo check -p gp-gui
+```
+
+Without this, every worktree gets its own full `target/` and a clean GPUI build
+takes much longer. Build artifacts are not shared between machines or different
+Rust toolchains.
+
+## Build and check
+
+From the repository root:
+
+```bash
+export CARGO_TARGET_DIR=/path/to/gp-arch/target
+cargo check -p gp-gui
+cargo clippy -p gp-gui --all-targets -- -D warnings
+cargo test -p gp-gui
+cargo run -p gp-gui
+```
+
+`cargo run -p gp-gui -- --settings` opens the Settings window directly. The TUI
+checks remain unchanged:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
 
 ## Visual tokens
 
@@ -58,50 +137,93 @@ From the GP Connect screenshots:
 | error | `#ef4444` |
 
 - Main window: about 360×500 px, dark, rounded, centered status orb, state
-  label, chip, `Server address` row with `Portal`/`Gateway` type, boxed input,
-  full-width primary button.
-- Connected: replace the input with a raised card containing `Gateway` and
-  `Server`, plus `Active for` chip and a gray `Disconnect` button.
+  label, chip, `Server address` row with `Portal`/`Gateway` type, read-only
+  server field, full-width primary button.
+- Connected: an `Active for` chip and a raised card containing `Gateway`,
+  `Server`, IP and protocol.
 - Settings: about 1150×860 px, left sidebar (General, Connection, Host Profile
   (HIP), Authentication, SSL/TLS, License, About) and right grouped cards.
-  Only implement categories with real data in the first version.
+  Only categories with real data are editable in the first version.
 - Use system/bundled Inter (SIL OFL) if available; fall back to the system UI
   font.
 - Icons: use an open-source set (Lucide-style line icons) or draw simple
   geometric shapes; never extract icons from GP Connect.
 
-## First wave (spike)
+## Implementation notes
 
-Two independent tasks:
+### Windows and actions
 
-1. **Foundation**
-   - Add `[workspace]` with `default-members = ["."]`, `src/lib.rs` exposing the
-     reusable modules, and `crates/gp-gui` skeleton.
-   - `gp-gui` opens a 360×500 window, loads `Config`, and shows a static Home
-     card with the active server/profile and backend. Connect/disconnect
-     buttons may be disabled/stubbed in this spike.
-   - `cargo test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D
-     warnings` for the root package; `cargo check -p gp-gui`.
-   - Keep the TUI tests green.
+- Home is fixed at 360×500. The overflow menu opens Settings, refreshes the
+  backend status, shows About and quits.
+- Settings is resizable, with its minimum size set to 1150×860. `Back to Home`
+  closes the Settings window; Home keeps running if it is open.
+- The primary Home button is derived from the connection state, so the label
+  and the command cannot drift: Connect, Disconnect, Cancel sign-in, or a
+  disabled busy state.
+- The sudo prompt is modal. The password is kept only in memory, moved to the
+  engine worker, and zeroed after `sudo -S -v` finishes, on cancellation and
+  when the window closes.
 
-2. **Visual prototype**
-   - In an isolated worktree/crate, build a static GPUI Home + Settings layout
-     with mock data that matches the screenshots' composition, spacing, colors,
-     rounded cards, sidebar and buttons.
-   - No VPN/backend logic. No dependency on the foundation branch.
-   - `cargo check` must pass. Report GPUI API notes, which parts are easy/hard,
-     and the code paths we should reuse.
+### Engine thread
 
-After both: merge the foundation, copy the prototype's visual components into
-`gp-gui`, and connect real state via `src/lib.rs`.
+`gp-gui` renders on the main thread and owns `Engine` on a dedicated
+`gp-gui-engine` thread. Views send commands over a channel and receive
+snapshots and events. The worker polls every 2 seconds while active and every
+5 seconds while idle, matching the TUI, and pumps queued events every 250 ms
+while a connection operation is busy so a sudo failure is visible promptly.
 
-## Next waves
+The engine never depends on GPUI types; it reuses the same config, client and
+connection modules as the TUI, so a change to connection behavior belongs in
+`src/engine.rs` or lower, not in the view.
 
-- **Home**: real state, connect/disconnect, details sheet, menu.
-- **Settings**: sidebar + cards, existing config fields only.
-- **Servers/Logs/About**: lists, log viewer, About.
-- **Polish**: status ring animation, session notices, tray/notifications,
-  light/dark theme, packaging.
+### Shared config
+
+`ConfigStore` is a single GPUI entity created at startup and passed to every
+window. It owns the loaded `Config`, a monotonic revision and the load notice.
+Settings saves through the same `Config::save` used by the TUI; validation
+happens before the write, and the in-memory snapshot only changes after a
+successful save. Home observes the store: a new revision is pushed to the
+worker with `replace_config`, which rebuilds the config-derived snapshot while
+keeping any live tunnel. Settings › Reload re-reads the file from disk, which
+also picks up edits made by the TUI.
+
+Only the active profile can be edited in the GUI. The Settings Connection page
+exposes Portal, User, Gateway, Mode, Client OS and Backend; an empty portal is
+rejected. Passwords, session cookies and client certificates are never stored
+in this config.
+
+## Assets and licences
+
+- **Inter** — bundled Regular, Medium, SemiBold and Bold under the SIL Open
+  Font License 1.1. The notice is
+  `crates/gp-gui/assets/fonts/LICENSE-Inter.txt`.
+- **Lucide** — line icons under the ISC licence. The notice is
+  `crates/gp-gui/assets/icons/LICENSE-Lucide.txt`.
+- **GPUI** — Apache-2.0.
+- Fonts and icons are embedded with `include_bytes!`, so the binary does not
+  need an asset directory at runtime. GPUI falls back to system fonts if Inter
+  fails to register.
+- No GP Connect icon, image, font or string is copied into this repository.
+
+## Remaining work
+
+1. **Logs** — render the buffered engine events, then add the existing TUI log
+   tail and a refresh/copy flow.
+2. **Connection Details** — enable the overflow entry and show the live fields
+   already available (IP, gateway, protocol and uptime). Extend the shared
+   details type first if the backend exposes more.
+3. **Servers** — list saved profiles, switch the active one and add a CRUD
+   editor. Until this lands, server management stays in the TUI.
+4. **Other Settings categories** — a real global settings layer for General,
+   then HIP, client certificates and SSL/TLS once their backing fields exist.
+5. **Tray and notifications** — a tray/status surface and notifications for
+   unexpected disconnects and session expiry.
+6. **Light theme** — a theme selector backed by a second token set; the palette
+   is currently fixed in `crates/gp-gui/src/theme.rs`.
+7. **Packaging** — desktop entry, icon, release artifact and an Arch package,
+   plus installer support. The desktop app is source-build only for now.
+8. **Polish** — session-expiry handling, recovery actions, better narrow-width
+   Settings layout and keyboard navigation for the remaining dialogs.
 
 ## Guardrails
 
@@ -110,4 +232,6 @@ After both: merge the foundation, copy the prototype's visual components into
 - Preserve `--status`/Waybar behavior in `gp-tui`.
 - The GUI must not require root; it drives `gpauth`/`gpclient` like the TUI.
 - Keep `NO_COLOR` out of the GUI; GPUI always draws its own theme.
+- Do not show a Settings control that has no backing feature. Use the explicit
+  `Next wave`/`Planned` markers until it works.
 - Test on the user's Wayland session and, if possible, X11/XWayland.

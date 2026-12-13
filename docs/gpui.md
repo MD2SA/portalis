@@ -1,0 +1,214 @@
+# gp-tui desktop app (GPUI)
+
+User guide for the optional native desktop frontend in `crates/gp-gui`. It uses
+the same backends and configuration as the TUI and is not a separate VPN
+implementation.
+
+The desktop app is still being ported. Home and Settings › Connection are
+usable; Logs, Connection Details, server management, tray integration and a
+light theme are not implemented yet. The TUI remains the complete interface.
+
+## Requirements
+
+- Arch Linux (or an Arch-based distribution), x86_64 and systemd.
+- A working Wayland or X11 desktop session.
+- One supported backend: the free
+  [`globalprotect-openconnect`](https://archlinux.org/packages/extra/x86_64/globalprotect-openconnect/)
+  package, or the official GlobalProtect CLI from the vendor tarball.
+- A desktop browser for SSO/MFA.
+- `sudo` access for the free backend.
+- A Rust toolchain to build from source.
+
+Install the GPUI build and runtime dependencies:
+
+```bash
+sudo pacman -S --needed gcc pkgconf fontconfig wayland libxkbcommon libxcb \
+    libxkbcommon-x11 vulkan-icd-loader
+```
+
+## Build and run
+
+From the repository root:
+
+```bash
+cargo run -p gp-gui
+```
+
+To open Settings without the Home window:
+
+```bash
+cargo run -p gp-gui -- --settings
+```
+
+For a release build:
+
+```bash
+cargo build --release -p gp-gui
+./target/release/gp-gui
+```
+
+There is no prebuilt desktop binary or Arch package yet. GPUI is pinned to
+0.3.0 in `crates/gp-gui/Cargo.toml`; newer GPUI versions are not supported by
+this code.
+
+## Home window
+
+Home is a fixed 360×500 window and is the normal entry point.
+
+- The status orb, title and chip follow the live backend state: not connected,
+  connecting, waiting for the browser, waiting for sudo, connected,
+  disconnecting or error.
+- While connected, the chip shows the session duration reported by the backend
+  and the card shows the gateway, server, IP and protocol.
+- When disconnected, the server block is read-only. It shows the active
+  profile, portal, mode and gateway from the shared config.
+- The primary button changes with the state:
+  - **Connect** starts a connection.
+  - **Disconnect** tears down an active tunnel.
+  - **Cancel sign-in** stops a browser sign-in that is still waiting.
+  - Busy states disable the button and show what is happening.
+- The footer shows the detected backend and preference, and the app version.
+- The overflow menu (`...`, top left) has **Refresh status**, **Settings**,
+  **About gp-tui** and **Quit**. Connection Details is visible there but
+  disabled until it is implemented.
+- The help button (top right) opens the About card with the project link and
+  the MIT/no-affiliation notice.
+
+### Connect and disconnect
+
+1. Press **Connect**. The free backend opens your browser for SSO/MFA.
+2. Finish sign-in in the browser. The window shows a waiting state until the
+   callback completes.
+3. If sudo is not cached, a modal asks for your password. Type it and press
+   `Enter`, or press `Esc` to cancel. The password is passed to `sudo -v` from
+   memory only; it is never written to disk or to the application log.
+4. Once the tunnel is up, the state changes to Connected and the duration
+   starts counting.
+5. Press **Disconnect** to stop the tunnel. If the sudo timestamp expired, the
+   same password prompt appears for the disconnect command.
+
+With the official CLI the flow is the same except that it does not need sudo
+and does not use the free backend's `gpauth`/`gpclient` pair.
+
+## Settings window
+
+Open **Settings** from the Home overflow menu. The window is resizable, with a
+1150×860 minimum, and has a left sidebar.
+
+| Category | State |
+|---|---|
+| General | Read-only shell; global preferences are planned. |
+| Connection | Editable; writes the active profile. |
+| Host Profile (HIP) | Planned; marked in the window. |
+| Authentication | Planned; the external-browser SSO flow stays in the backend. |
+| SSL/TLS | Planned; certificate validation stays with the backend. |
+| License | Planned; no commercial licence, trial or activation. |
+| About | Implemented; version, links, licences and affiliation. |
+
+### Connection
+
+The Connection page edits the active profile only:
+
+- **Portal** — required; an empty portal is rejected.
+- **User** — optional username passed to the backend.
+- **Mode** — `Portal` (discover gateways) or `Gateway` (connect directly).
+- **Gateway** — direct-mode gateway; empty uses the portal host.
+- **Client OS** — `Linux`, `Windows` or `Mac`, reported to the gateway.
+- **Backend** — `auto`, `official` or `gpclient`.
+
+**Save changes** validates and writes the config atomically, then Home reloads
+the new values. An active tunnel keeps running. **Reload** re-reads the file
+from disk and discards unsaved field edits; use it after changing the config in
+the TUI or in an editor. **Back to Home** closes the Settings window; Home keeps
+running if it is open.
+
+## Configuration
+
+The desktop app loads the same file as the TUI:
+
+```
+~/.config/gp-tui/config.toml
+```
+
+`XDG_CONFIG_HOME` is respected through the platform config directory. The
+format is unchanged; see [`docs/tui.md`](tui.md) for every field.
+
+- Only the active profile is edited by the GUI. Create, rename, switch and
+  delete servers in the TUI for now.
+- A missing config file starts with defaults and no profile. Saving from
+  Settings creates the `default` profile.
+- Writes use the TUI's atomic writer; a new config file is created at mode
+  `0600`, and an existing file keeps its permissions.
+- If the file cannot be parsed, the app starts with defaults, saves a backup as
+  `config.toml.bak` and shows a warning banner in Settings.
+- Passwords, session cookies and client certificates are never stored in this
+  file. The sudo password exists only in memory while sudo validates it.
+- The TUI reads the file at launch. The desktop app reads it at startup and on
+  **Settings › Reload**, so after editing the config externally use Reload (or
+  restart the app) to see the change.
+
+## Troubleshooting
+
+### The build cannot find a system library
+
+Install the package list from [Requirements](#requirements), then rebuild. GPUI
+needs `pkgconf` and `gcc` at build time and Wayland/X11, xkbcommon and fontconfig
+at runtime. Check the error for the missing `-sys` crate, for example
+`wayland-sys` or `xcb`.
+
+### The window does not open or graphics initialization fails
+
+- Run the app inside the graphical session, not from a TTY or an SSH shell.
+  Verify that `WAYLAND_DISPLAY` or `DISPLAY` is set.
+- GPUI renders through Vulkan. Install `vulkan-icd-loader` and the Vulkan
+  driver for your GPU (Mesa's `vulkan-radeon`/`vulkan-intel`, or the NVIDIA
+  driver). `vulkaninfo` from `vulkan-tools` helps confirm the driver works.
+- On a compositor-specific Wayland problem, log into an X11/XWayland session
+  and try again. Report the session type, GPU and driver with any bug.
+- A black or empty window usually indicates a driver or compositor problem;
+  updating the GPU driver or switching session type is the first check.
+
+The application does not load assets from the current directory. Fonts and
+icons are compiled into the binary, so a missing `assets/` folder after copying
+the executable is not the cause.
+
+### Connect is disabled with "Install globalprotect or globalprotect-openconnect"
+
+The engine did not find a backend on `PATH`. Install the free backend
+(`sudo pacman -S globalprotect-openconnect`) or the official CLI, then restart
+the app. The footer shows which backend and preference are active.
+
+### The sudo prompt rejects the password
+
+The prompt validates the password with `sudo`; the account must be allowed to
+run `gpclient connect` and `gpclient disconnect` through sudo. The password is
+not stored, so a wrong entry can simply be retried. To avoid the prompt, add a
+narrow `NOPASSWD` rule as described in [`docs/tui.md`](tui.md).
+
+### Settings shows "Config loaded with a warning"
+
+The file could not be read, parsed or migrated cleanly. The app is using
+defaults or a normalized config. For a parse or migration problem it also kept
+a backup. Check `~/.config/gp-tui/config.toml` and `config.toml.bak`, fix the
+file, then press **Reload**. Prefer editing the TUI or Settings to hand-editing
+TOML when possible.
+
+### I need the logs
+
+The desktop app has no log window yet. Use the TUI's Logs tab, or read the free
+backend's client log:
+
+```
+~/.cache/gp-tui/gpclient.log
+```
+
+Connection state and errors are still visible on Home.
+
+## Related documentation
+
+- [`README.md`](../README.md) — install and quick start.
+- [`docs/tui.md`](tui.md) — terminal interface, config format and backends.
+- [`docs/gpui-migration.md`](gpui-migration.md) — implementation status and
+  remaining work.
+- [`docs/gui-reference.md`](gui-reference.md) — GP Connect information
+  architecture used as the reference.

@@ -26,6 +26,10 @@ pub const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// This only pumps queued events; the backend is still polled at the cadence
 /// above.
 const BUSY_EVENT_INTERVAL: Duration = Duration::from_millis(250);
+/// How long [`WorkerHandle::drop`] waits for the engine thread to acknowledge
+/// `Stop`. A backend poll can block on an external command for seconds; after
+/// this grace period the thread is detached instead of freezing the UI.
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 /// Full backend poll cadence for the current state.
 pub fn poll_interval(state: VpnState) -> Duration {
@@ -83,6 +87,9 @@ pub enum WorkerMessage {
 pub struct WorkerHandle {
     commands: Sender<HomeCommand>,
     messages: Receiver<WorkerMessage>,
+    /// Signalled by the engine thread just before it exits, so Drop can join a
+    /// prompt shutdown without blocking on a long backend call.
+    stopped: Receiver<()>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -91,14 +98,21 @@ impl WorkerHandle {
     pub fn spawn(engine: Engine) -> Self {
         let (command_tx, command_rx) = mpsc::channel();
         let (message_tx, message_rx) = mpsc::channel();
+        let (stopped_tx, stopped_rx) = mpsc::channel();
         let join = thread::Builder::new()
             .name("gp-gui-engine".to_string())
-            .spawn(move || run_worker(engine, command_rx, message_tx))
+            .spawn(move || {
+                run_worker(engine, command_rx, message_tx);
+                // Only reached when the loop ends; a detached thread that is
+                // still in a backend call never sends this.
+                let _ = stopped_tx.send(());
+            })
             .expect("spawn gp-gui engine worker");
 
         Self {
             commands: command_tx,
             messages: message_rx,
+            stopped: stopped_rx,
             join: Some(join),
         }
     }
@@ -145,11 +159,16 @@ impl WorkerHandle {
 
 impl Drop for WorkerHandle {
     fn drop(&mut self) {
-        // Stop after the current backend call finishes, then join so a dropped
-        // window never leaves an engine or its tunnel child behind.
+        // Ask the engine to stop, then only join if it can acknowledge within
+        // the grace period. A `client::snapshot` call can block on an external
+        // command; in that case detach instead of freezing window teardown.
+        // The detached thread observes `Stop` after the call, drops `Engine`
+        // (which terminates a tracked child), and exits on its own.
         let _ = self.commands.send(HomeCommand::Stop);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
+        if self.stopped.recv_timeout(SHUTDOWN_GRACE).is_ok() {
+            if let Some(join) = self.join.take() {
+                let _ = join.join();
+            }
         }
     }
 }

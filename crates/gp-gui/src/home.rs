@@ -5,15 +5,15 @@
 //! receives commands over a channel; this view only holds a snapshot and the
 //! worker handle, and drains updates on a short UI timer.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gp_tui::config::ConnectMode;
 use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
 use gpui::prelude::*;
 use gpui::{
-    div, px, BoxShadow, ClickEvent, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
+    div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
+    Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
 };
 
 use crate::config::ConfigStore;
@@ -25,8 +25,13 @@ use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
 /// backend on the 2s active / 5s idle cadence; this timer only moves messages
 /// across the thread boundary.
 const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
-/// Keep a bounded local history for the future log window.
+/// Keep a bounded local history for the details sheet.
 const MAX_LOG_LINES: usize = 200;
+/// How long "Disconnect and quit" waits for the worker to report a clean
+/// shutdown before returning to the confirmation instead of dropping a tunnel.
+const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Long gateway names must not push the fixed-width status chip out of Home.
+const CHIP_MAX_WIDTH: f32 = 300.0;
 
 /// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,20 +52,12 @@ pub struct PrimaryAction {
 
 /// Pure state -> primary action mapping, kept separate for tests and so the
 /// click handler can never act on a stale label.
-pub fn primary_action(state: VpnState) -> PrimaryAction {
+///
+/// `has_child` comes from [`EngineSnapshot::has_child`]. A tracked tunnel child
+/// outlives a visible `Error` or stale `Disconnected` state, so it must still
+/// offer Disconnect instead of starting a second Connect.
+pub fn primary_action(state: VpnState, has_child: bool) -> PrimaryAction {
     match state {
-        VpnState::Disconnected | VpnState::Unknown | VpnState::Error => PrimaryAction {
-            command: Some(PrimaryCommand::Connect),
-            label: "Connect",
-            enabled: true,
-            hint: None,
-        },
-        VpnState::NoBackend => PrimaryAction {
-            command: Some(PrimaryCommand::Connect),
-            label: "Connect",
-            enabled: false,
-            hint: Some("Install globalprotect or globalprotect-openconnect"),
-        },
         VpnState::Connected => PrimaryAction {
             command: Some(PrimaryCommand::Disconnect),
             label: "Disconnect",
@@ -91,7 +88,41 @@ pub fn primary_action(state: VpnState) -> PrimaryAction {
             enabled: false,
             hint: Some("Stopping the tunnel"),
         },
+        VpnState::Disconnected | VpnState::Unknown | VpnState::Error | VpnState::NoBackend
+            if has_child =>
+        {
+            PrimaryAction {
+                command: Some(PrimaryCommand::Disconnect),
+                label: "Disconnect",
+                enabled: true,
+                hint: Some("A tracked tunnel is still running"),
+            }
+        }
+        VpnState::Error => PrimaryAction {
+            command: Some(PrimaryCommand::Connect),
+            label: "Retry",
+            enabled: true,
+            hint: None,
+        },
+        VpnState::Disconnected | VpnState::Unknown => PrimaryAction {
+            command: Some(PrimaryCommand::Connect),
+            label: "Connect",
+            enabled: true,
+            hint: None,
+        },
+        VpnState::NoBackend => PrimaryAction {
+            command: Some(PrimaryCommand::Connect),
+            label: "Connect",
+            enabled: false,
+            hint: Some("Install globalprotect or globalprotect-openconnect"),
+        },
     }
+}
+
+/// Whether closing the Home window may leave a tunnel (or a connection
+/// operation that owns a child process) behind.
+pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
+    has_child || state.is_active()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,11 +207,21 @@ pub enum PromptChange {
 pub struct HomeEvents {
     pub prompt: Option<SudoPrompt>,
     pub notice: Option<Notice>,
-    #[allow(dead_code)] // Kept for the log window; not rendered yet.
     logs: Vec<String>,
 }
 
 impl HomeEvents {
+    /// Buffered engine lines, oldest first. The details sheet renders these and
+    /// the copy action joins them without truncation.
+    pub fn logs(&self) -> &[String] {
+        &self.logs
+    }
+
+    /// All buffered lines as plain text, one event per line.
+    pub fn logs_text(&self) -> String {
+        self.logs.join("\n")
+    }
+
     /// Apply a worker update and report whether the sudo prompt appeared or
     /// disappeared because of it.
     pub fn apply_update(
@@ -262,6 +303,25 @@ impl HomeEvents {
     }
 }
 
+/// Progress of "Disconnect and quit": the worker was asked to cancel or
+/// disconnect and Home waits for a snapshot with no tracked child.
+#[derive(Debug, Clone, Copy)]
+struct QuitPending {
+    started: Instant,
+    cancel_sent: bool,
+    disconnect_sent: bool,
+}
+
+impl QuitPending {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            cancel_sent: false,
+            disconnect_sent: false,
+        }
+    }
+}
+
 fn state_tone(state: VpnState) -> Hsla {
     match state {
         VpnState::Connected => theme::success(),
@@ -297,6 +357,55 @@ fn display_or(value: &str, fallback: &str) -> String {
     }
 }
 
+fn details_row(label: &'static str, value: String) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(8.0))
+        .py(px(2.0))
+        .child(
+            div()
+                .w(px(78.0))
+                .flex_none()
+                .text_size(px(9.5))
+                .line_height(px(14.0))
+                .text_color(theme::muted())
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(10.5))
+                .line_height(px(14.0))
+                .text_color(theme::text())
+                .child(value),
+        )
+}
+
+fn details_section(title: &'static str, body: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(
+            div()
+                .text_size(px(9.5))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme::muted())
+                .child(title),
+        )
+        .child(
+            div()
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::bg())
+                .p(px(9.0))
+                .child(body),
+        )
+}
+
 pub struct HomeView {
     /// The same store Settings saves through.
     store: Entity<ConfigStore>,
@@ -309,10 +418,19 @@ pub struct HomeView {
     sudo_focus: FocusHandle,
     menu_open: bool,
     help_open: bool,
+    /// Full connection/error/log sheet.
+    details_open: bool,
+    details_feedback: Option<String>,
+    /// Close guard state: the platform close hook or menu Quit opens this
+    /// overlay, then either waits for Disconnect or quits immediately.
+    quit_prompt: bool,
+    quit_pending: Option<QuitPending>,
+    quit_error: Option<String>,
+    allow_quit: bool,
     /// Dropping the subscription stops config updates to the worker.
     _config_subscription: Subscription,
     /// Dropping the task stops the UI timer; dropping the view drops the
-    /// worker handle, which stops and joins the engine thread.
+    /// worker handle, which asks the engine to stop without freezing teardown.
     _worker_task: Task<()>,
 }
 
@@ -361,6 +479,10 @@ impl HomeView {
                     }
                 }
 
+                // The quit confirmation waits for a clean snapshot; its
+                // timeout also needs the timer, not just new worker messages.
+                let should_quit = this.advance_quit(cx);
+
                 if prompt_opened && this.events.prompt.is_some() {
                     this.close_overlays();
                     window.focus(&this.sudo_focus, cx);
@@ -369,6 +491,9 @@ impl HomeView {
                 }
                 if changed {
                     cx.notify();
+                }
+                if should_quit {
+                    cx.quit();
                 }
             });
             if updated.is_err() {
@@ -386,6 +511,12 @@ impl HomeView {
             sudo_focus,
             menu_open: false,
             help_open: false,
+            details_open: false,
+            details_feedback: None,
+            quit_prompt: false,
+            quit_pending: None,
+            quit_error: None,
+            allow_quit: false,
             _config_subscription: config_subscription,
             _worker_task: worker_task,
         }
@@ -418,7 +549,7 @@ impl HomeView {
     /// Send the action behind the primary button; the enabled flag and command
     /// both come from [`primary_action`] so the label and action cannot drift.
     fn on_primary_click(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let action = primary_action(self.state());
+        let action = self.primary_action();
         if !action.enabled {
             return;
         }
@@ -435,6 +566,613 @@ impl HomeView {
             None => return,
         }
         cx.notify();
+    }
+
+    fn primary_action(&self) -> PrimaryAction {
+        primary_action(self.state(), self.snapshot.has_child)
+    }
+
+    /// Open the full details sheet from the error notice or the overflow menu.
+    fn open_details(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.help_open = false;
+        self.details_open = true;
+        self.details_feedback = None;
+        cx.notify();
+    }
+
+    /// Quit action shared by the overflow menu and the platform close hook.
+    /// If a tunnel is active, show the confirmation instead of dropping it.
+    fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.help_open = false;
+        self.details_open = false;
+
+        if self.allow_quit || !quit_needs_confirmation(self.state(), self.snapshot.has_child) {
+            self.allow_quit = true;
+            cx.quit();
+            return;
+        }
+        self.quit_prompt = true;
+        self.quit_pending = None;
+        self.quit_error = None;
+        cx.notify();
+    }
+
+    /// Platform close hook: returning `false` keeps Home open with the
+    /// confirmation overlay.
+    fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.allow_quit {
+            return true;
+        }
+        if self.quit_prompt {
+            // A second close request must not reset an in-flight disconnect.
+            return false;
+        }
+        if quit_needs_confirmation(self.state(), self.snapshot.has_child) {
+            self.quit_prompt = true;
+            self.quit_pending = None;
+            self.quit_error = None;
+            cx.notify();
+            false
+        } else {
+            true
+        }
+    }
+
+    fn begin_disconnect_and_quit(&mut self, cx: &mut Context<Self>) {
+        self.quit_pending = Some(QuitPending::new());
+        self.quit_error = None;
+        let should_quit = self.advance_quit(cx);
+        cx.notify();
+        if should_quit {
+            cx.quit();
+        }
+    }
+
+    fn quit_anyway(&mut self, cx: &mut Context<Self>) {
+        self.quit_pending = None;
+        self.quit_prompt = false;
+        self.allow_quit = true;
+        cx.quit();
+    }
+
+    fn stay(&mut self, cx: &mut Context<Self>) {
+        self.quit_pending = None;
+        self.quit_prompt = false;
+        self.quit_error = None;
+        cx.notify();
+    }
+
+    /// Drive "Disconnect and quit" from the engine snapshots. It cancels an
+    /// in-flight sign-in or sudo prompt first and asks for a real disconnect
+    /// once a tunnel exists. Returns `true` only after the worker reports that
+    /// no child is tracked. A timeout returns to the three-way choice so the
+    /// user can explicitly choose "Quit anyway" or stay.
+    fn advance_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.quit_pending.is_none() {
+            return false;
+        }
+        if self.events.prompt.is_some() {
+            // Disconnect needs credentials; let the sudo modal take over and
+            // ask the user to quit again afterwards.
+            self.quit_pending = None;
+            self.quit_prompt = false;
+            self.events.notice = Some(Notice::warning(
+                "Disconnect needs sudo; finish the prompt, then quit",
+            ));
+            cx.notify();
+            return false;
+        }
+
+        let state = self.snapshot.state;
+        let has_child = self.snapshot.has_child;
+        if !state.is_active() && !has_child {
+            self.quit_pending = None;
+            self.allow_quit = true;
+            return true;
+        }
+
+        let Some(pending) = self.quit_pending.as_ref() else {
+            return false;
+        };
+        if pending.started.elapsed() >= QUIT_DISCONNECT_TIMEOUT {
+            self.quit_pending = None;
+            self.quit_error = Some(
+                "The tunnel did not report Disconnected in time. Stay to keep trying, or quit anyway."
+                    .to_string(),
+            );
+            cx.notify();
+            return false;
+        }
+
+        let mut cancel = false;
+        let mut disconnect = false;
+        if let Some(pending) = self.quit_pending.as_mut() {
+            if matches!(state, VpnState::WaitingBrowser | VpnState::WaitingSudo) {
+                if !pending.cancel_sent {
+                    pending.cancel_sent = true;
+                    cancel = true;
+                }
+            } else if (state == VpnState::Connected || has_child) && !pending.disconnect_sent {
+                pending.disconnect_sent = true;
+                disconnect = true;
+            }
+        }
+        if cancel {
+            self.worker.cancel_auth();
+        }
+        if disconnect {
+            self.worker.disconnect();
+        }
+        false
+    }
+
+    fn copy_error(&mut self, cx: &mut Context<Self>) {
+        let Some(error) = self.snapshot.error.clone() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(error));
+        self.details_feedback = Some("Error copied to clipboard".to_string());
+        cx.notify();
+    }
+
+    fn copy_logs(&mut self, cx: &mut Context<Self>) {
+        let logs = self.events.logs_text();
+        if logs.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(logs));
+        self.details_feedback = Some("Logs copied to clipboard".to_string());
+        cx.notify();
+    }
+
+    fn copy_button(
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        action: fn(&mut HomeView, &mut Context<HomeView>),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let tone = if enabled {
+            theme::text()
+        } else {
+            theme::muted().alpha(0.5)
+        };
+
+        div()
+            .id(id)
+            .h(px(26.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface_raised())
+            .text_size(px(9.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(tone)
+            .when(enabled, |this| {
+                this.cursor_pointer()
+                    .hover(|this| this.border_color(theme::accent_line()))
+                    .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            })
+            .child(ui::icon("icons/copy.svg", 11.0, tone))
+            .child(label)
+    }
+
+    /// Full details sheet: untruncated error, live tunnel fields and the
+    /// bounded engine log, all inside one scrollable card.
+    fn details_sheet(&self, cx: &mut Context<Self>) -> Div {
+        let error = self.snapshot.error.clone();
+        let has_error = error.is_some();
+        let logs = self.events.logs_text();
+        let has_logs = !self.events.logs().is_empty();
+        let feedback = self.details_feedback.clone();
+        let state = self.state();
+        let tone = if state == VpnState::Error {
+            theme::error()
+        } else {
+            theme::warning()
+        };
+
+        let tunnel = div()
+            .flex()
+            .flex_col()
+            .child(details_row("State", state.label().to_string()))
+            .child(details_row("Backend", self.backend_summary()))
+            .child(details_row("Profile", self.profile_display()))
+            .child(details_row(
+                "Mode",
+                mode_label(self.snapshot.mode).to_string(),
+            ))
+            .child(details_row("Portal", self.portal_display()))
+            .child(details_row("Gateway", self.gateway_label()))
+            .child(details_row(
+                "Live gateway",
+                display_or(&self.snapshot.details.gateway, "—"),
+            ))
+            .child(details_row(
+                "Gateway IP",
+                display_or(&self.snapshot.details.gateway_ip, "—"),
+            ))
+            .child(details_row(
+                "IP",
+                display_or(&self.snapshot.details.ip, "—"),
+            ))
+            .child(details_row(
+                "Protocol",
+                display_or(&self.snapshot.details.protocol, "—"),
+            ))
+            .child(details_row(
+                "Active for",
+                display_or(&self.snapshot.details.uptime, "—"),
+            ))
+            .child(details_row(
+                "Tracked tunnel",
+                if self.snapshot.has_child {
+                    "Yes · a child process is still tracked".to_string()
+                } else {
+                    "No".to_string()
+                },
+            ));
+
+        div()
+            .absolute()
+            .top(px(-14.0))
+            .left(px(-20.0))
+            .w(px(400.0))
+            .h(px(530.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::bg().alpha(0.66))
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .child(
+                div()
+                    .w(px(332.0))
+                    .h(px(462.0))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
+                            .blur_radius(px(36.0)),
+                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                    ])
+                    .child(
+                        div()
+                            .h(px(44.0))
+                            .px(px(14.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .border_b_1()
+                            .border_color(theme::divider())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Connection details"),
+                            )
+                            .child(
+                                div()
+                                    .id("details-close")
+                                    .size(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.0))
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.details_open = false;
+                                        this.details_feedback = None;
+                                        cx.notify();
+                                    }))
+                                    .child(ui::icon("icons/x.svg", 13.0, theme::muted())),
+                            ),
+                    )
+                    .when_some(feedback, |this, feedback| {
+                        this.child(
+                            div()
+                                .px(px(14.0))
+                                .py(px(7.0))
+                                .border_b_1()
+                                .border_color(theme::divider())
+                                .bg(theme::success_soft())
+                                .text_size(px(9.5))
+                                .text_color(theme::success())
+                                .child(feedback),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("details-scroll")
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .overflow_y_scroll()
+                            .scrollbar_width(px(6.0))
+                            .p(px(12.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(11.0))
+                            .child(details_section(
+                                "Error",
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(7.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .line_height(px(15.0))
+                                            .text_color(if has_error {
+                                                tone
+                                            } else {
+                                                theme::muted()
+                                            })
+                                            .child(error.clone().unwrap_or_else(|| {
+                                                "No error recorded".to_string()
+                                            })),
+                                    )
+                                    .child(Self::copy_button(
+                                        "details-copy-error",
+                                        "Copy error",
+                                        has_error,
+                                        HomeView::copy_error,
+                                        cx,
+                                    )),
+                            ))
+                            .child(details_section("Tunnel", tunnel))
+                            .child(details_section(
+                                "Engine log",
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(7.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(9.0))
+                                            .line_height(px(13.0))
+                                            .text_color(if has_logs {
+                                                theme::text()
+                                            } else {
+                                                theme::muted()
+                                            })
+                                            .child(if has_logs {
+                                                logs
+                                            } else {
+                                                "No engine events buffered yet".to_string()
+                                            }),
+                                    )
+                                    .child(Self::copy_button(
+                                        "details-copy-logs",
+                                        "Copy logs",
+                                        has_logs,
+                                        HomeView::copy_logs,
+                                        cx,
+                                    )),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .h(px(30.0))
+                            .px(px(14.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .border_t_1()
+                            .border_color(theme::divider())
+                            .text_size(px(9.0))
+                            .text_color(theme::muted())
+                            .child("Scroll for the full log")
+                            .child("Esc closes"),
+                    ),
+            )
+    }
+
+    /// Narrow three-way quit confirmation. It is a sibling overlay so it wins
+    /// over the sudo prompt; choosing Disconnect first lets that prompt finish.
+    fn quit_modal(&self, cx: &mut Context<Self>) -> Div {
+        let pending = self.quit_pending.is_some();
+        let state = self.state();
+        let has_child = self.snapshot.has_child;
+        let body = if pending {
+            "Waiting for the worker to report Disconnected…".to_string()
+        } else if has_child {
+            format!(
+                "The connection is {} and a tunnel process is still tracked. Quitting now will drop it.",
+                state.label()
+            )
+        } else {
+            format!(
+                "The connection is {}. Quitting now will drop the tunnel.",
+                state.label()
+            )
+        };
+
+        div()
+            .absolute()
+            .top(px(-14.0))
+            .left(px(-20.0))
+            .w(px(400.0))
+            .h(px(530.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::bg().alpha(0.72))
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .child(
+                div()
+                    .w(px(312.0))
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
+                            .blur_radius(px(36.0)),
+                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                    ])
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .child(
+                                div()
+                                    .size(px(30.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(theme::warning().alpha(0.30))
+                                    .bg(theme::warning_soft())
+                                    .child(ui::icon("icons/power.svg", 15.0, theme::warning())),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme::text())
+                                            .child("Quit while connected?"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(theme::muted())
+                                            .child("The tunnel is still active"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .text_color(theme::muted())
+                            .child(body),
+                    )
+                    .when_some(self.quit_error.clone(), |this, error| {
+                        this.child(
+                            div()
+                                .rounded(px(7.0))
+                                .border_1()
+                                .border_color(theme::error().alpha(0.30))
+                                .bg(theme::error_soft())
+                                .p(px(8.0))
+                                .text_size(px(9.5))
+                                .line_height(px(14.0))
+                                .text_color(theme::error())
+                                .child(error),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("quit-disconnect")
+                            .h(px(38.0))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.0))
+                            .bg(if pending {
+                                theme::surface_raised()
+                            } else {
+                                theme::accent()
+                            })
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if pending {
+                                theme::muted().alpha(0.65)
+                            } else {
+                                theme::white()
+                            })
+                            .when(!pending, |this| {
+                                this.cursor_pointer()
+                                    .hover(|this| this.bg(theme::accent_hover()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.begin_disconnect_and_quit(cx);
+                                    }))
+                            })
+                            .child(if pending {
+                                "Disconnecting…"
+                            } else {
+                                "Disconnect and quit"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("quit-anyway")
+                                    .flex_1()
+                                    .h(px(34.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::surface_raised())
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::warning())
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(theme::warning_soft()))
+                                    .on_click(cx.listener(|this, _, _, cx| this.quit_anyway(cx)))
+                                    .child("Quit anyway"),
+                            )
+                            .child(
+                                div()
+                                    .id("quit-stay")
+                                    .flex_1()
+                                    .h(px(34.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::surface_raised())
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::text())
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(theme::border().alpha(0.55)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.stay(cx)))
+                                    .child("Stay"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(9.0))
+                            .text_color(theme::muted())
+                            .text_center()
+                            .child("Disconnect waits for the tunnel to stop"),
+                    ),
+            )
     }
 
     fn submit_sudo(&mut self, cx: &mut Context<Self>) {
@@ -468,7 +1206,29 @@ impl HomeView {
     }
 
     fn on_sudo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.events.prompt.is_none() {
+        let Some(prompt) = self.events.prompt.as_ref() else {
+            return;
+        };
+        // Once `sudo -S -v` owns the buffer, ignore further typing and editing
+        // until the worker resolves the prompt.
+        if prompt.busy {
+            return;
+        }
+
+        let command = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+        if command {
+            if event.keystroke.key.eq_ignore_ascii_case("v") {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                    if !printable.is_empty() {
+                        if let Some(prompt) = self.events.prompt.as_mut() {
+                            prompt.password.push_str(&printable);
+                        }
+                        cx.notify();
+                    }
+                }
+                cx.stop_propagation();
+            }
             return;
         }
 
@@ -478,13 +1238,12 @@ impl HomeView {
             "backspace" => {
                 if let Some(prompt) = self.events.prompt.as_mut() {
                     prompt.password.pop();
-                    prompt.error = None;
                     cx.notify();
                 }
             }
             _ => {
                 let modifiers = &event.keystroke.modifiers;
-                if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+                if modifiers.alt || modifiers.function {
                     return;
                 }
                 let Some(text) = event.keystroke.key_char.as_deref() else {
@@ -496,7 +1255,6 @@ impl HomeView {
                 }
                 if let Some(prompt) = self.events.prompt.as_mut() {
                     prompt.password.push_str(&printable);
-                    prompt.error = None;
                 }
                 cx.notify();
             }
@@ -506,6 +1264,20 @@ impl HomeView {
     fn close_overlays(&mut self) {
         self.menu_open = false;
         self.help_open = false;
+        self.details_open = false;
+        self.details_feedback = None;
+    }
+
+    fn on_home_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        if self.quit_prompt {
+            self.stay(cx);
+        } else if self.menu_open || self.help_open || self.details_open {
+            self.close_overlays();
+            cx.notify();
+        }
     }
 
     fn state(&self) -> VpnState {
@@ -740,10 +1512,12 @@ impl HomeView {
         div()
             .mt(px(6.0))
             .h(px(27.0))
+            .max_w(px(CHIP_MAX_WIDTH))
             .px(px(10.0))
             .flex()
             .items_center()
             .gap(px(7.0))
+            .overflow_hidden()
             .rounded_full()
             .border_1()
             .border_color(border)
@@ -752,7 +1526,13 @@ impl HomeView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(if neutral { theme::muted() } else { tone })
             .child(ui::dot(5.0, if neutral { theme::muted() } else { tone }))
-            .child(self.chip_label())
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .max_w(px(CHIP_MAX_WIDTH - 34.0))
+                    .truncate()
+                    .child(self.chip_label()),
+            )
     }
 
     fn server_type_badge(&self) -> Div {
@@ -1073,45 +1853,86 @@ impl HomeView {
         )
     }
 
-    fn error_notice(&self) -> Option<Div> {
-        let error = self.snapshot.error.as_ref()?;
+    fn error_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let error = self.snapshot.error.clone()?;
         let tone = if self.state() == VpnState::Error {
             theme::error()
         } else {
             theme::warning()
         };
 
+        // Keep the compact inline form to at most two wrapped lines; the
+        // details sheet has the untruncated text and the copy action.
         Some(
             div()
+                .id("home-error-details")
                 .mt(px(5.0))
                 .w_full()
                 .flex()
                 .items_center()
-                .gap(px(5.0))
+                .gap(px(6.0))
+                .p(px(7.0))
+                .rounded(px(7.0))
+                .border_1()
+                .border_color(tone.alpha(0.25))
+                .bg(tone.alpha(0.07))
                 .text_size(px(9.5))
-                .line_height(px(12.0))
+                .line_height(px(13.0))
                 .text_color(tone)
+                .cursor_pointer()
+                .hover(move |this| this.bg(tone.alpha(0.13)))
+                .on_click(cx.listener(|this, _, _, cx| this.open_details(cx)))
                 .child(ui::icon("icons/info.svg", 10.0, tone))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .truncate()
-                        .child(error.clone()),
+                        .line_height(px(13.0))
+                        .line_clamp(2)
+                        .child(error),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(9.0))
+                        .text_color(theme::muted())
+                        .child("Details"),
                 ),
         )
     }
 
     fn primary_button(&self, cx: &mut Context<Self>) -> Div {
-        let action = primary_action(self.state());
+        let action = self.primary_action();
         let glyph = match action.command {
             Some(PrimaryCommand::CancelAuth) => "icons/x.svg",
             _ => "icons/power.svg",
         };
-        let text_color = if action.enabled {
-            theme::text()
-        } else {
+        let accent = action.enabled && matches!(action.command, Some(PrimaryCommand::Connect));
+        let text_color = if !action.enabled {
             theme::muted().alpha(0.65)
+        } else if accent {
+            theme::white()
+        } else {
+            theme::text()
+        };
+        let background = if !action.enabled {
+            theme::surface_raised()
+        } else if accent {
+            theme::accent()
+        } else {
+            theme::surface_raised()
+        };
+        let border_color = if !action.enabled {
+            theme::border().alpha(0.6)
+        } else if accent {
+            theme::accent()
+        } else {
+            theme::border()
+        };
+        let hover_background = if accent {
+            theme::accent_hover()
+        } else {
+            theme::border().alpha(0.55)
         };
 
         let (hint, hint_color) = if let Some(hint) = action.hint {
@@ -1154,18 +1975,14 @@ impl HomeView {
                     .gap(px(8.0))
                     .rounded(px(10.0))
                     .border_1()
-                    .border_color(if action.enabled {
-                        theme::border()
-                    } else {
-                        theme::border().alpha(0.6)
-                    })
-                    .bg(theme::surface_raised())
+                    .border_color(border_color)
+                    .bg(background)
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(text_color)
                     .when(action.enabled, |this| {
                         this.cursor_pointer()
-                            .hover(|this| this.bg(theme::border().alpha(0.55)))
+                            .hover(move |this| this.bg(hover_background))
                             .on_click(cx.listener(Self::on_primary_click))
                     })
                     .child(ui::icon(glyph, 15.0, text_color))
@@ -1311,13 +2128,16 @@ impl HomeView {
                     cx.notify();
                 })),
             )
-            .child(Self::menu_row(
-                "menu-details",
-                "icons/activity.svg",
-                "Connection details",
-                Some("Next wave"),
-                false,
-            ))
+            .child(
+                Self::menu_row(
+                    "menu-details",
+                    "icons/activity.svg",
+                    "Connection details",
+                    None,
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_details(cx))),
+            )
             .child(
                 Self::menu_row("menu-servers", "icons/server.svg", "Servers", None, true).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -1359,7 +2179,7 @@ impl HomeView {
             )
             .child(
                 Self::menu_row("menu-quit", "icons/x.svg", "Quit", None, true)
-                    .on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                    .on_click(cx.listener(|this, _, _, cx| this.request_quit(cx))),
             )
     }
 
@@ -1738,7 +2558,7 @@ impl HomeView {
             .child(self.state_chip())
             .child(div().flex_1())
             .child(self.server_block())
-            .when_some(self.error_notice(), |this, notice| this.child(notice))
+            .when_some(self.error_notice(cx), |this, notice| this.child(notice))
             .child(self.primary_button(cx))
             .child(self.footer(cx).mt(px(5.0)))
     }
@@ -1746,9 +2566,17 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let overlays_open = self.menu_open || self.help_open;
+        let close_view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            close_view
+                .update(cx, |this, cx| this.allow_close(cx))
+                .unwrap_or(true)
+        });
+
+        let overlays_open = self.menu_open || self.help_open || self.details_open;
         let sudo_open = self.events.prompt.is_some();
         let sudo_modal = self.sudo_modal(window, cx);
+        let quit_open = self.quit_prompt;
 
         div()
             .relative()
@@ -1764,12 +2592,15 @@ impl Render for HomeView {
             .pt(px(14.0))
             .pb(px(14.0))
             .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(Self::on_home_key))
             .child(self.header(cx))
             .child(self.body(cx))
             .when(overlays_open, |this| this.child(self.overlay(cx)))
             .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
             .when(self.help_open, |this| this.child(self.help_card(cx)))
+            .when(self.details_open, |this| this.child(self.details_sheet(cx)))
             .when(sudo_open, |this| this.child(sudo_modal))
+            .when(quit_open, |this| this.child(self.quit_modal(cx)))
     }
 }
 
@@ -1779,41 +2610,113 @@ mod tests {
 
     #[test]
     fn primary_action_maps_every_state() {
-        let connect = primary_action(VpnState::Disconnected);
+        let connect = primary_action(VpnState::Disconnected, false);
         assert_eq!(connect.command, Some(PrimaryCommand::Connect));
         assert!(connect.enabled);
         assert_eq!(connect.label, "Connect");
+
+        let retry = primary_action(VpnState::Error, false);
+        assert_eq!(retry.command, Some(PrimaryCommand::Connect));
+        assert!(retry.enabled);
+        assert_eq!(retry.label, "Retry");
         assert_eq!(
-            primary_action(VpnState::Error).command,
-            Some(PrimaryCommand::Connect)
-        );
-        assert_eq!(
-            primary_action(VpnState::Unknown).command,
+            primary_action(VpnState::Unknown, false).command,
             Some(PrimaryCommand::Connect)
         );
 
-        let no_backend = primary_action(VpnState::NoBackend);
+        let no_backend = primary_action(VpnState::NoBackend, false);
         assert_eq!(no_backend.command, Some(PrimaryCommand::Connect));
         assert!(!no_backend.enabled);
         assert!(no_backend.hint.unwrap().contains("globalprotect"));
 
-        let disconnect = primary_action(VpnState::Connected);
+        let disconnect = primary_action(VpnState::Connected, false);
         assert_eq!(disconnect.command, Some(PrimaryCommand::Disconnect));
         assert!(disconnect.enabled);
 
-        let cancel = primary_action(VpnState::WaitingBrowser);
+        let cancel = primary_action(VpnState::WaitingBrowser, false);
         assert_eq!(cancel.command, Some(PrimaryCommand::CancelAuth));
         assert!(cancel.enabled);
 
-        let sudo = primary_action(VpnState::WaitingSudo);
+        let sudo = primary_action(VpnState::WaitingSudo, false);
         assert_eq!(sudo.command, None);
         assert!(!sudo.enabled);
 
         for state in [VpnState::Connecting, VpnState::Disconnecting] {
-            let working = primary_action(state);
+            let working = primary_action(state, false);
             assert_eq!(working.command, None);
             assert!(!working.enabled);
         }
+    }
+
+    #[test]
+    fn tracked_child_offers_disconnect_even_in_error_or_stale_states() {
+        for state in [
+            VpnState::Error,
+            VpnState::Disconnected,
+            VpnState::Unknown,
+            VpnState::NoBackend,
+        ] {
+            let action = primary_action(state, true);
+            assert_eq!(
+                action.command,
+                Some(PrimaryCommand::Disconnect),
+                "{state:?} with a tracked child must disconnect"
+            );
+            assert!(action.enabled);
+            assert_eq!(action.label, "Disconnect");
+        }
+
+        // Connected and the busy prompts keep their existing actions.
+        assert_eq!(
+            primary_action(VpnState::Connected, true).command,
+            Some(PrimaryCommand::Disconnect)
+        );
+        assert_eq!(
+            primary_action(VpnState::WaitingBrowser, true).command,
+            Some(PrimaryCommand::CancelAuth)
+        );
+        assert_eq!(primary_action(VpnState::WaitingSudo, true).command, None);
+    }
+
+    #[test]
+    fn quit_confirmation_only_when_a_tunnel_or_operation_exists() {
+        for state in [
+            VpnState::Connected,
+            VpnState::WaitingBrowser,
+            VpnState::WaitingSudo,
+            VpnState::Connecting,
+            VpnState::Disconnecting,
+        ] {
+            assert!(quit_needs_confirmation(state, false), "{state:?}");
+        }
+        assert!(quit_needs_confirmation(VpnState::Error, true));
+        assert!(quit_needs_confirmation(VpnState::Disconnected, true));
+        assert!(!quit_needs_confirmation(VpnState::Disconnected, false));
+        assert!(!quit_needs_confirmation(VpnState::Error, false));
+        assert!(!quit_needs_confirmation(VpnState::NoBackend, false));
+        assert!(!quit_needs_confirmation(VpnState::Unknown, false));
+    }
+
+    #[test]
+    fn error_and_logs_are_available_untruncated_for_details() {
+        let error = "A long backend failure: ".to_string() + &"detail ".repeat(80);
+        let mut events = HomeEvents::default();
+        events.apply_update(
+            VpnState::Error,
+            None,
+            &[
+                EngineEvent::Error(error.clone()),
+                EngineEvent::Log("gpclient exited with status 1".to_string()),
+                EngineEvent::Log("gateway refused the session".to_string()),
+            ],
+        );
+
+        assert_eq!(events.logs().len(), 2);
+        assert_eq!(
+            events.logs_text(),
+            "gpclient exited with status 1\ngateway refused the session"
+        );
+        assert!(error.len() > 200);
     }
 
     #[test]

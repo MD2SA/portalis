@@ -43,9 +43,11 @@ app yet.
 - [x] **Shared config reload** — one `ConfigStore` is shared by Home and
   Settings; a successful save or a manual reload bumps its revision and Home
   replaces the engine config without dropping a live tunnel.
-- [ ] **Logs** — engine events are buffered in memory, but no log window exists.
-- [ ] **Connection Details** — the overflow entry is disabled; only the
-  connected card summary is shown.
+- [x] **Logs in details** — engine events are buffered in memory and shown in
+  the Connection Details sheet; there is no separate log window yet.
+- [x] **Connection Details** — the overflow entry and the error notice open a
+  scrollable sheet with the full error, live tunnel fields and buffered logs,
+  plus copy actions for the error and logs.
 - [ ] **Servers list and activation** — the GUI has no server list; it edits only
   the active profile. Create, switch, edit and delete stay in the TUI.
 - [ ] **Remaining Settings categories** — General is mostly read-only, and HIP,
@@ -110,8 +112,9 @@ cargo test -p gp-gui
 cargo run -p gp-gui
 ```
 
-`cargo run -p gp-gui -- --settings` opens the Settings window directly. The TUI
-checks remain unchanged:
+`cargo run -p gp-gui -- --settings` opens Home with the Settings window on top,
+so `Back to Home` always has a window to return to. The TUI checks remain
+unchanged:
 
 ```bash
 cargo fmt --check
@@ -153,13 +156,20 @@ From the GP Connect screenshots:
 
 ### Windows and actions
 
-- Home is fixed at 360×500. The overflow menu opens Settings, refreshes the
-  backend status, shows About and quits.
-- Settings is resizable, with its minimum size set to 1150×860. `Back to Home`
-  closes the Settings window; Home keeps running if it is open.
-- The primary Home button is derived from the connection state, so the label
-  and the command cannot drift: Connect, Disconnect, Cancel sign-in, or a
-  disabled busy state.
+- Home is fixed at 360×500. The overflow menu opens Settings, Connection
+  Details, refreshes the backend status, shows About and quits.
+- Closing Home or choosing Quit while a tunnel is connected or busy opens a
+  confirmation with `Disconnect and quit`, `Quit anyway` and `Stay`. Disconnect
+  waits briefly for the worker to report a clean shutdown before giving the
+  choice back.
+- Settings is resizable, with a 1000×700 minimum so it fits a 1366×768 display.
+  `Back to Home` closes the Settings window; `--settings` opens Home underneath
+  so that action is always truthful.
+- The primary Home button is derived from the connection state and the tracked
+  child, so the label and the command cannot drift: Connect/Retry, Disconnect,
+  Cancel sign-in, or a disabled busy state. A tracked child offers Disconnect
+  even when the visible state is Error. Connect/Retry uses the accent blue;
+  Disconnect and the secondary actions stay gray.
 - The sudo prompt is modal. The password is kept only in memory, moved to the
   engine worker, and zeroed after `sudo -S -v` finishes, on cancellation and
   when the window closes.

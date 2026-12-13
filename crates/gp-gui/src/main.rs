@@ -1,8 +1,10 @@
 //! GPUI desktop shell for gp-tui.
 //!
-//! This binary loads the real `gp-tui` config, drives the same backend as the
-//! TUI from Home, edits the active profile in Settings and lists/activates saved
-//! profiles in Servers.
+//! This binary loads the real `gp-tui` config and drives the same backend as the
+//! TUI. Home owns connect, disconnect, cancel sign-in and the sudo prompt, shows
+//! connection details with the buffered error/log text, and guards quitting
+//! while a tunnel is active. Settings edits the active profile; Servers lists
+//! and activates saved profiles.
 
 mod assets;
 mod config;
@@ -29,6 +31,10 @@ const HOME_WIDTH: f32 = 360.0;
 const HOME_HEIGHT: f32 = 500.0;
 const SETTINGS_WIDTH: f32 = 1150.0;
 const SETTINGS_HEIGHT: f32 = 860.0;
+/// Minimum Settings size that still fits a 1366x768 display. The layout is
+/// already responsive down to this width.
+const SETTINGS_MIN_WIDTH: f32 = 1000.0;
+const SETTINGS_MIN_HEIGHT: f32 = 700.0;
 const SERVERS_WIDTH: f32 = 520.0;
 const SERVERS_HEIGHT: f32 = 620.0;
 const APP_ID: &str = "gp-tui";
@@ -37,6 +43,8 @@ fn window_options(
     cx: &App,
     width: f32,
     height: f32,
+    min_width: f32,
+    min_height: f32,
     title: &'static str,
     resizable: bool,
 ) -> WindowOptions {
@@ -48,7 +56,7 @@ fn window_options(
             title: Some(title.into()),
             ..Default::default()
         }),
-        window_min_size: Some(size(px(width), px(height))),
+        window_min_size: Some(size(px(min_width), px(min_height))),
         is_resizable: resizable,
         is_minimizable: true,
         window_background: WindowBackgroundAppearance::Opaque,
@@ -58,13 +66,29 @@ fn window_options(
 }
 
 fn open_home(cx: &mut App, store: Entity<ConfigStore>) {
-    let options = window_options(cx, HOME_WIDTH, HOME_HEIGHT, "gp-tui", false);
+    let options = window_options(
+        cx,
+        HOME_WIDTH,
+        HOME_HEIGHT,
+        HOME_WIDTH,
+        HOME_HEIGHT,
+        "gp-tui",
+        false,
+    );
     cx.open_window(options, move |_, cx| cx.new(|cx| HomeView::new(store, cx)))
         .detach_and_log_err(cx);
 }
 
 pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
-    let options = window_options(cx, SETTINGS_WIDTH, SETTINGS_HEIGHT, "gp-tui Settings", true);
+    let options = window_options(
+        cx,
+        SETTINGS_WIDTH,
+        SETTINGS_HEIGHT,
+        SETTINGS_MIN_WIDTH,
+        SETTINGS_MIN_HEIGHT,
+        "gp-tui Settings",
+        true,
+    );
     cx.open_window(options, move |_, cx| {
         cx.new(|cx| SettingsView::new(store, cx))
     })
@@ -75,7 +99,15 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
 /// tell whether a live tunnel would ignore the new active profile until the
 /// next connection.
 pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entity<HomeView>) {
-    let options = window_options(cx, SERVERS_WIDTH, SERVERS_HEIGHT, "gp-tui Servers", false);
+    let options = window_options(
+        cx,
+        SERVERS_WIDTH,
+        SERVERS_HEIGHT,
+        SERVERS_WIDTH,
+        SERVERS_HEIGHT,
+        "gp-tui Servers",
+        false,
+    );
     cx.open_window(options, move |_, cx| {
         cx.new(|cx| ServersView::new(store, home, cx))
     })
@@ -90,12 +122,23 @@ fn main() {
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             assets::load_fonts(cx);
-            let store = cx.new(|_| ConfigStore::load());
+            // Match the GPUI example: closing the last window quits the app
+            // instead of leaving a windowless process behind. Home registers
+            // its own close guard so an active tunnel is never dropped silently.
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
+            let store = cx.new(|_| ConfigStore::load());
+            // Home is always the entry point. `--settings` opens Settings on top
+            // so its "Back to Home" action is truthful rather than closing the
+            // only window.
+            open_home(cx, store.clone());
             if settings_only {
                 open_settings(cx, store);
-            } else {
-                open_home(cx, store);
             }
 
             cx.activate(true);

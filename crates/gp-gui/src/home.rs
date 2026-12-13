@@ -512,6 +512,13 @@ impl HomeView {
         self.snapshot.state
     }
 
+    /// Whether the engine currently holds an established tunnel. The Servers
+    /// window uses this to explain that a new profile applies next time rather
+    /// than reconnecting the live session.
+    pub(crate) fn is_connected(&self) -> bool {
+        self.state() == VpnState::Connected
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let has_notice = self.store.read(cx).notice().is_some();
         let help_color = if has_notice || self.snapshot.error.is_some() {
@@ -1311,6 +1318,16 @@ impl HomeView {
                 Some("Next wave"),
                 false,
             ))
+            .child(
+                Self::menu_row("menu-servers", "icons/server.svg", "Servers", None, true).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let home = cx.entity();
+                        this.close_overlays();
+                        crate::open_servers(cx, this.store.clone(), home);
+                        cx.notify();
+                    }),
+                ),
+            )
             .child(
                 Self::menu_row(
                     "menu-settings",

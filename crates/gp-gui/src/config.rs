@@ -1,10 +1,10 @@
 //! Shared config store and read/write view for the GPUI shell.
 //!
 //! One [`ConfigStore`] entity is created at startup and handed to every window.
-//! The Settings window only edits the connection fields of the active profile;
-//! saving goes through `Config::save`, the same atomic writer the TUI uses.
-//! Home observes the store and pushes each new revision to its worker.
-//! Passwords and session material are never stored here.
+//! Settings edits the connection fields of the active profile and Servers makes
+//! another saved profile active; saving goes through `Config::save`, the same
+//! atomic writer the TUI uses. Home observes the store and pushes each new
+//! revision to its worker. Passwords and session material are never stored here.
 
 use std::sync::Arc;
 
@@ -173,6 +173,29 @@ impl ConfigStore {
     pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         let mut next = self.view.config().clone();
         apply_connection(&mut next, draft)?;
+        self.backend.save(&next)?;
+
+        let notice = self.view.notice.clone();
+        self.view = ConfigView::from_owned_config(next, notice);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Make an already saved profile the active one and persist the choice.
+    ///
+    /// The name must match a saved profile exactly; an unknown name is rejected
+    /// before anything is written. Like [`Self::save_connection`], the snapshot
+    /// and revision change only after `Config::save` succeeds, so a failed write
+    /// leaves both the file and the in-memory view untouched.
+    pub fn select_profile(&mut self, name: &str) -> Result<(), String> {
+        if name.trim().is_empty() {
+            return Err("Server name cannot be empty.".to_string());
+        }
+
+        let mut next = self.view.config().clone();
+        if !next.select_profile(name) {
+            return Err(format!("Server '{name}' not found."));
+        }
         self.backend.save(&next)?;
 
         let notice = self.view.notice.clone();
@@ -414,6 +437,59 @@ mod tests {
         assert_eq!(store.profile_display(), "work");
         assert_eq!(store.connection().backend, BackendPreference::Auto);
         assert_eq!(backend.saves(), 0);
+    }
+
+    #[test]
+    fn select_profile_activates_and_persists_a_saved_profile() {
+        let mut config = profile_config();
+        config
+            .add_profile("other".to_string(), "other.example.com".to_string())
+            .unwrap();
+        assert_eq!(config.active, "other");
+        let (mut store, backend) = store(config);
+
+        store.select_profile("work").unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(store.connection().portal, "vpn.example.com");
+        assert_eq!(backend.config().active, "work");
+        assert_eq!(backend.saves(), 1);
+        let active = backend.config().active_profile().cloned().unwrap();
+        assert_eq!(active.portal, "vpn.example.com");
+    }
+
+    #[test]
+    fn select_profile_rejects_an_unknown_name_without_writing() {
+        let (mut store, backend) = store(profile_config());
+
+        let error = store.select_profile("missing").unwrap_err();
+
+        assert!(error.contains("not found"), "{error}");
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.profile_display(), "work");
+        assert_eq!(store.connection().portal, "vpn.example.com");
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(backend.config().active, "work");
+    }
+
+    #[test]
+    fn select_profile_bumps_the_revision_on_every_successful_switch() {
+        let mut config = profile_config();
+        config
+            .add_profile("other".to_string(), "other.example.com".to_string())
+            .unwrap();
+        let (mut store, backend) = store(config);
+
+        store.select_profile("work").unwrap();
+        assert_eq!(store.revision(), 1);
+        store.select_profile("other").unwrap();
+
+        assert_eq!(store.revision(), 2);
+        assert_eq!(store.profile_display(), "other");
+        assert_eq!(store.connection().portal, "other.example.com");
+        assert_eq!(backend.config().active, "other");
+        assert_eq!(backend.saves(), 2);
     }
 
     #[test]

@@ -88,6 +88,16 @@ required. From the repository root:
 cargo run -p gp-gui
 ```
 
+To build a release binary and install the app menu entry and icon:
+
+```bash
+./installers/gui/install-gui.sh          # /usr/local
+./installers/gui/install-gui.sh --user   # ~/.local
+```
+
+See [`installers/gui/README.md`](installers/gui/README.md) for uninstall and
+dependency details.
+
 Settings › Connection writes the active profile to the shared config file, and
 Settings › Reload re-reads it from disk. The TUI reads the same file at launch.
 Passwords and session cookies are never stored there.

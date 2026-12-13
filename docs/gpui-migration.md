@@ -57,7 +57,9 @@ app yet.
   Authentication, SSL/TLS and License are marked as planned.
 - [ ] **Tray and notifications** — no tray icon or desktop notifications.
 - [ ] **Light theme** — the shell uses a fixed dark palette.
-- [ ] **Packaging** — no desktop entry, icon, Arch package or prebuilt binary.
+- [x] **Source-build packaging** — `installers/gui/` provides the binary
+  installer, desktop entry and original icon for `--system` and `--user` modes.
+  There is still no Arch package, prebuilt binary or automatic updater.
 
 ## Workspace layout
 
@@ -232,8 +234,9 @@ in this config.
    unexpected disconnects and session expiry.
 6. **Light theme** — a theme selector backed by a second token set; the palette
    is currently fixed in `crates/gp-gui/src/theme.rs`.
-7. **Packaging** — desktop entry, icon, release artifact and an Arch package,
-   plus installer support. The desktop app is source-build only for now.
+7. **Packaging polish** — an Arch package, prebuilt release artifact and
+   automatic updater. The source-build installer, desktop entry and icon are
+   already in `installers/gui/`.
 8. **Polish** — session-expiry handling, recovery actions, better narrow-width
    Settings layout and keyboard navigation for the remaining dialogs.
 

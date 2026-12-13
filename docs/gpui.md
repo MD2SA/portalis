@@ -48,9 +48,16 @@ cargo build --release -p gp-gui
 ./target/release/gp-gui
 ```
 
-There is no prebuilt desktop binary or Arch package yet. GPUI is pinned to
-0.3.0 in `crates/gp-gui/Cargo.toml`; newer GPUI versions are not supported by
-this code.
+To install the binary, desktop entry and icon:
+
+```bash
+./installers/gui/install-gui.sh          # /usr/local
+./installers/gui/install-gui.sh --user   # ~/.local
+```
+
+There is no prebuilt desktop binary or Arch package yet; the installer builds
+from source. GPUI is pinned to 0.3.0 in `crates/gp-gui/Cargo.toml`; newer GPUI
+versions are not supported by this code.
 
 ## Home window
 

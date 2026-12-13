@@ -1,13 +1,25 @@
-//! Read-only state engine shared by the GPUI app and future frontends.
+//! State and connection engine shared by the GPUI app and future frontends.
 //!
 //! The engine owns a [`Config`], resolves the backend preference exactly like
-//! the TUI and maps a fresh [`client::Snapshot`] into a UI-friendly
-//! [`EngineSnapshot`]. It only polls status: it never starts `gpauth` or
-//! `gpclient`, never asks for sudo and never writes the config.
+//! the TUI, polls a fresh [`client::Snapshot`] into a UI-friendly
+//! [`EngineSnapshot`] and drives the same `gpauth`/`gpclient`/sudo actions in
+//! worker threads. Results are fed back through queued [`EngineEvent`]s that a
+//! frontend drains with [`Engine::take_events`]; no GPUI (or terminal) type
+//! appears in this module.
 
 use crate::client::{self, Backend, BackendPreference, Details};
-use crate::config::{ClientOs, Config, ConnectMode};
+use crate::config::{ClientOs, Config, ConnectMode, ConnectTarget};
+use crate::connection::{AuthCancelReason, ChildGuard, Connection, SudoAction};
 use crate::model::VpnState;
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::Duration;
+
+/// How long a browser/SAML authentication may run before the engine cancels it,
+/// matching the TUI run loop.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Everything a frontend needs to render the current state.
 ///
@@ -91,36 +103,129 @@ fn active_profile_name(config: &Config) -> String {
         .unwrap_or_default()
 }
 
-/// Read-only owner of the config and the latest backend snapshot.
-#[derive(Debug, Clone)]
+/// Why the free backend needs a sudo password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SudoPurpose {
+    Connect,
+    Disconnect,
+}
+
+impl SudoPurpose {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connect => "connect",
+            Self::Disconnect => "disconnect",
+        }
+    }
+}
+
+impl From<SudoAction> for SudoPurpose {
+    fn from(action: SudoAction) -> Self {
+        match action {
+            SudoAction::Connect => Self::Connect,
+            // The GPUI app has no quit-time prompt; a pending quit is handled
+            // as a disconnect.
+            SudoAction::Disconnect | SudoAction::Quit => Self::Disconnect,
+        }
+    }
+}
+
+/// One queued change for the frontend. Drained with [`Engine::take_events`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineEvent {
+    /// A browser/SAML authentication worker was started.
+    AuthStarted,
+    /// The free backend needs a sudo password before it can continue.
+    SudoRequired {
+        purpose: SudoPurpose,
+    },
+    Connected,
+    Disconnected,
+    Error(String),
+    Log(String),
+    StateChanged(VpnState),
+}
+
+enum WorkerMessage {
+    GpclientAuth(u64, Result<client::AuthResult, String>),
+    SudoAuth(u64, Result<(), String>),
+    GpclientDisconnected(u64, Result<(), String>),
+    OfficialConnect(u64, Result<Vec<String>, String>),
+    OfficialDisconnect(u64, Result<Vec<String>, String>),
+}
+
+/// Owner of the config, the latest backend snapshot and the connection actions.
+///
+/// The state machine is the same [`Connection`] the TUI uses. Browser and sudo
+/// actions run in worker threads and report through a private channel; call
+/// [`Engine::take_events`] from the UI timer to process their results and drain
+/// the queued events.
 pub struct Engine {
     config: Config,
     preference: BackendPreference,
     backend: Backend,
     snapshot: EngineSnapshot,
+    connection: Connection,
+    pending_connect_target: Option<ConnectTarget>,
+    sudo_inflight: Option<u64>,
+    events: VecDeque<EngineEvent>,
+    worker_tx: Sender<WorkerMessage>,
+    worker_rx: Receiver<WorkerMessage>,
+}
+
+impl fmt::Debug for Engine {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Engine")
+            .field("config", &self.config)
+            .field("preference", &self.preference)
+            .field("backend", &self.backend)
+            .field("snapshot", &self.snapshot)
+            .field("state", &self.connection.state())
+            .field("pending_events", &self.events.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Do not leave a gpauth/globalprotect worker running with no frontend
+        // to report to. The child tunnel is terminated by ChildGuard on drop.
+        let _ = self.connection.cancel_auth();
+    }
 }
 
 impl Engine {
     /// Load the config and detect the backend. No backend command is run until
-    /// [`Engine::refresh`] is called.
+    /// [`Engine::refresh`] or one of the connection actions is called.
     pub fn new(config: Config) -> Self {
         let preference = BackendPreference::parse(config.backend());
         let backend = client::detect_backend(preference);
         let snapshot = EngineSnapshot::from_config(&config, preference, backend);
+        let connection = Connection::new(snapshot.state);
+        let (worker_tx, worker_rx) = mpsc::channel();
         Self {
             config,
             preference,
             backend,
             snapshot,
+            connection,
+            pending_connect_target: None,
+            sudo_inflight: None,
+            events: VecDeque::new(),
+            worker_tx,
+            worker_rx,
         }
     }
 
-    /// Poll the backend once and replace the cached snapshot.
+    /// Process finished workers, reap a dead tunnel and then poll the backend
+    /// once. The new status is reconciled with any local action in progress, so
+    /// a stale poll cannot regress `WaitingBrowser`, `WaitingSudo`,
+    /// `Connecting` or `Disconnecting`.
     pub fn refresh(&mut self) {
+        self.pump();
         let snapshot = client::snapshot(self.preference);
-        self.backend = snapshot.backend;
-        self.snapshot =
-            EngineSnapshot::from_client_snapshot(&self.config, self.preference, &snapshot);
+        self.apply_client_snapshot(snapshot);
     }
 
     /// Latest snapshot; cheap to clone for UI state.
@@ -140,22 +245,624 @@ impl Engine {
         self.backend
     }
 
+    /// Purpose of the currently open sudo prompt, if any.
+    pub fn sudo_purpose(&self) -> Option<SudoPurpose> {
+        self.connection.sudo_action().map(SudoPurpose::from)
+    }
+
+    /// Start connecting with the detected backend. Free-backend credentials are
+    /// obtained with `gpauth`; the official backend runs `globalprotect`.
+    pub fn connect(&mut self) {
+        if self.connection.is_active() || self.connection.has_child() {
+            self.push_log("already connected or busy");
+            return;
+        }
+        match self.backend {
+            Backend::Gpclient => self.start_gpclient_auth(),
+            Backend::Official => self.start_official_connect(),
+            Backend::None => self.push_log(
+                "no backend installed: install globalprotect or globalprotect-openconnect",
+            ),
+        }
+    }
+
+    /// Disconnect with the detected backend. Sudo may be requested through a
+    /// [`EngineEvent::SudoRequired`] event when credentials expired.
+    pub fn disconnect(&mut self) {
+        if self.connection.state().is_busy() {
+            self.push_log("already connecting or disconnecting");
+            return;
+        }
+        match self.backend {
+            Backend::Gpclient => self.start_gpclient_disconnect(),
+            Backend::Official => self.start_official_disconnect(),
+            Backend::None => self.push_log(
+                "no backend installed: install globalprotect or globalprotect-openconnect",
+            ),
+        }
+    }
+
+    /// Cancel an in-flight browser/SAML authentication or a pending sudo
+    /// prompt. Cancellation is confirmed by the worker before the state moves
+    /// back for a real `gpauth`/`globalprotect` process; a snapshot-only
+    /// `WaitingBrowser` state (no child) is cleared immediately.
+    pub fn cancel_auth(&mut self) {
+        if self.connection.sudo_action().is_some() {
+            self.connection.cancel_sudo();
+            self.pending_connect_target = None;
+            self.sudo_inflight = None;
+            self.push_log("sudo authentication cancelled");
+            self.sync_state();
+            return;
+        }
+        if self.connection.auth_cancel_reason().is_some() {
+            return;
+        }
+
+        let previous = self.connection.state();
+        let requested = self.connection.cancel_auth();
+        if requested.is_none() && self.connection.auth_cancel_reason().is_none() {
+            if self.connection.state() != previous {
+                self.pending_connect_target = None;
+                self.push_log("Authentication cancelled");
+                self.sync_state();
+            }
+            return;
+        }
+        self.push_log("Cancelling authentication...");
+    }
+
+    /// Hand a sudo password to the worker. The password is consumed and zeroed
+    /// after `sudo -S -v` finishes; the engine never stores it.
+    ///
+    /// Returns immediately with a validation error when no prompt is open, a
+    /// previous attempt is still running, or the password is empty.
+    pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
+        let mut password = password.into();
+        if self.connection.sudo_action().is_none() {
+            password.fill(0);
+            return Err("no sudo prompt is active".to_string());
+        }
+        if self.sudo_inflight.is_some() {
+            password.fill(0);
+            return Err("sudo authentication is already running".to_string());
+        }
+        if password.is_empty() {
+            password.fill(0);
+            return Err("password cannot be empty".to_string());
+        }
+
+        self.clear_error();
+        let epoch = self.connection.begin_sudo_auth();
+        self.sudo_inflight = Some(epoch);
+        self.push_log("authenticating sudo...");
+        let tx = self.worker_tx.clone();
+        thread::spawn(move || {
+            let result = client::sudo_authenticate(&password);
+            password.fill(0);
+            let _ = tx.send(WorkerMessage::SudoAuth(epoch, result));
+        });
+        Ok(())
+    }
+
+    /// Process worker results and return every queued event. Call this from the
+    /// UI timer; it never runs a backend command itself.
+    pub fn take_events(&mut self) -> Vec<EngineEvent> {
+        self.pump();
+        self.events.drain(..).collect()
+    }
+
     /// Swap in a config that was edited elsewhere (for future settings writes).
     ///
     /// Re-detects the backend and rebuilds the config-derived part of the
-    /// snapshot. The previous live status and details are dropped; call
-    /// [`Engine::refresh`] afterwards to poll the backend again.
+    /// snapshot. An idle engine drops its live status and starts from the new
+    /// config; an active connection keeps its state, tracked child and details
+    /// so editing settings cannot silently kill a tunnel.
     pub fn replace_config(&mut self, config: Config) {
+        let previous_state = self.snapshot.state;
+        let active = self.connection.is_active() || self.connection.has_child();
         self.config = config;
         self.preference = BackendPreference::parse(self.config.backend());
         self.backend = client::detect_backend(self.preference);
-        self.snapshot = EngineSnapshot::from_config(&self.config, self.preference, self.backend);
+
+        let mut snapshot = EngineSnapshot::from_config(&self.config, self.preference, self.backend);
+        if active {
+            snapshot.state = self.connection.state();
+            snapshot.details = self.snapshot.details.clone();
+            snapshot.error = self.snapshot.error.clone();
+            snapshot.gpa_active = self.snapshot.gpa_active;
+        } else {
+            self.pending_connect_target = None;
+            self.sudo_inflight = None;
+            self.connection.reset(snapshot.state);
+            snapshot.state = self.connection.state();
+        }
+        self.snapshot = snapshot;
+        self.transition_state(previous_state, self.snapshot.state);
+    }
+
+    fn start_gpclient_auth(&mut self) {
+        let target = match self.config.connect_target(self.config.mode(), None) {
+            Ok(target) => target,
+            Err(error) => {
+                self.push_log(error.clone());
+                self.set_error(error);
+                return;
+            }
+        };
+
+        self.clear_error();
+        let (epoch, control) = self.connection.begin_auth();
+        self.pending_connect_target = Some(target.clone());
+        self.push_log(format!("> {}", client::describe_gpauth(&target)));
+        self.push_log("browser will open; complete SSO/MFA");
+        self.events.push_back(EngineEvent::AuthStarted);
+        self.sync_state();
+
+        let tx = self.worker_tx.clone();
+        thread::spawn(move || {
+            let result = client::gpclient_auth(&target, control);
+            let _ = tx.send(WorkerMessage::GpclientAuth(epoch, result));
+        });
+    }
+
+    fn start_official_connect(&mut self) {
+        if self.config.portal().trim().is_empty() {
+            let error = "portal is empty; configure it in settings".to_string();
+            self.push_log(error.clone());
+            self.set_error(error);
+            return;
+        }
+        if self.config.username().trim().is_empty() {
+            self.push_log("warning: username is empty; the client may ask for one");
+        }
+
+        self.clear_error();
+        let epoch = self.connection.begin_official_connect();
+        let Some(control) = self.connection.auth_control() else {
+            self.connection.failed();
+            self.set_error("internal error: missing connect handle");
+            self.sync_state();
+            return;
+        };
+        let portal = self.config.portal().to_string();
+        let username = self.config.username().to_string();
+        self.push_log(format!(
+            "> globalprotect connect --portal {}",
+            portal.trim()
+        ));
+        self.push_log("waiting for the browser (SSO/MFA)...");
+        self.events.push_back(EngineEvent::AuthStarted);
+        self.sync_state();
+
+        let tx = self.worker_tx.clone();
+        thread::spawn(move || {
+            let result = client::connect(&portal, &username, control);
+            let _ = tx.send(WorkerMessage::OfficialConnect(epoch, result));
+        });
+    }
+
+    fn start_gpclient_disconnect(&mut self) {
+        self.clear_error();
+        let epoch = self.connection.begin_disconnect();
+        self.push_log("> sudo -n gpclient disconnect");
+        self.sync_state();
+
+        let tx = self.worker_tx.clone();
+        thread::spawn(move || {
+            let result = client::gpclient_disconnect();
+            let _ = tx.send(WorkerMessage::GpclientDisconnected(epoch, result));
+        });
+    }
+
+    fn start_official_disconnect(&mut self) {
+        self.clear_error();
+        let epoch = self.connection.begin_disconnect();
+        self.push_log("> globalprotect disconnect");
+        self.sync_state();
+
+        let tx = self.worker_tx.clone();
+        thread::spawn(move || {
+            let result = client::disconnect();
+            let _ = tx.send(WorkerMessage::OfficialDisconnect(epoch, result));
+        });
+    }
+
+    fn begin_sudo_connect(&mut self, cookie: String) {
+        self.connection
+            .begin_waiting_sudo(SudoAction::Connect, Some(cookie));
+        self.sudo_inflight = None;
+        self.push_log("sudo needs a password; enter it to continue");
+        self.events.push_back(EngineEvent::SudoRequired {
+            purpose: SudoPurpose::Connect,
+        });
+        self.sync_state();
+    }
+
+    fn start_gpclient(&mut self, cookie: String) {
+        let Some(target) = self.pending_connect_target.clone() else {
+            let error = "connection target expired; reconnect".to_string();
+            self.connection.failed();
+            self.sync_state();
+            self.push_log(error.clone());
+            self.set_error(error);
+            return;
+        };
+        self.push_log(format!("> {}", client::describe_gpclient(&target)));
+
+        match client::gpclient_start(&cookie, &target) {
+            Ok(client::GpclientStart::Running(child)) => {
+                self.connection.start_gpclient(ChildGuard::new_group(child));
+                self.pending_connect_target = None;
+                self.sudo_inflight = None;
+                self.push_log("gpclient started in the background");
+                if let Some(path) = client::gpclient_log_path() {
+                    self.push_log(format!("gpclient log: {}", path.display()));
+                }
+                self.sync_state();
+            }
+            Ok(client::GpclientStart::EarlyExit(exit)) => {
+                let log_path = client::gpclient_log_path();
+                for line in &exit.log {
+                    self.push_log(format!("gpclient: {line}"));
+                }
+                if exit.needs_sudo {
+                    // The cookie was consumed by the failed start, but this
+                    // function still owns it. Keep it for the sudo retry.
+                    self.push_log("gpclient exited immediately; sudo needs a password again");
+                    self.sudo_inflight = None;
+                    self.begin_sudo_connect(cookie);
+                } else {
+                    let log = log_path
+                        .as_ref()
+                        .map(|path| format!("; see {}", path.display()))
+                        .unwrap_or_default();
+                    let message = format!("gpclient exited immediately ({}){log}", exit.status);
+                    self.connection.failed();
+                    self.pending_connect_target = None;
+                    self.sudo_inflight = None;
+                    self.sync_state();
+                    self.push_log(message.clone());
+                    self.set_error(message);
+                }
+            }
+            Err(error) => {
+                self.connection.failed();
+                self.pending_connect_target = None;
+                self.sudo_inflight = None;
+                self.sync_state();
+                self.push_log(format!("gpclient connect failed: {error}"));
+                self.set_error(error);
+            }
+        }
+    }
+
+    fn sudo_authenticated(&mut self) {
+        let Some(request) = self.connection.take_sudo_request() else {
+            return;
+        };
+        self.sudo_inflight = None;
+        self.clear_error();
+        self.push_log("sudo authenticated");
+
+        match request.action {
+            SudoAction::Connect => {
+                if let Some(cookie) = request.cookie {
+                    self.start_gpclient(cookie);
+                } else {
+                    self.connection.disconnected();
+                    self.pending_connect_target = None;
+                    self.sync_state();
+                    self.push_log("authentication cookie expired; reconnect");
+                }
+            }
+            SudoAction::Disconnect | SudoAction::Quit => self.start_gpclient_disconnect(),
+        }
+    }
+
+    fn handle_worker(&mut self, message: WorkerMessage) {
+        match message {
+            WorkerMessage::GpclientAuth(epoch, result) => {
+                if !self.connection.is_authenticating(epoch) {
+                    return;
+                }
+                if let Some(reason) = self.connection.auth_cancel_reason() {
+                    self.connection.auth_cancelled();
+                    self.pending_connect_target = None;
+                    self.sync_state();
+                    self.report_auth_cancelled(reason, result.is_ok());
+                    return;
+                }
+                match result {
+                    Ok(auth) => {
+                        for line in auth.logs {
+                            self.push_log(line);
+                        }
+                        self.push_log("SSO complete");
+                        if auth.sudo_ready {
+                            self.start_gpclient(auth.cookie);
+                        } else {
+                            self.begin_sudo_connect(auth.cookie);
+                        }
+                    }
+                    Err(error) if error == client::AUTH_CANCELLED => {
+                        let reason = self.complete_cancellation();
+                        self.pending_connect_target = None;
+                        self.sync_state();
+                        self.report_auth_cancelled(reason, false);
+                    }
+                    Err(error) => {
+                        self.connection.failed();
+                        self.pending_connect_target = None;
+                        self.sync_state();
+                        self.push_log(format!("gpauth failed: {error}"));
+                        self.set_error(error);
+                    }
+                }
+            }
+            WorkerMessage::SudoAuth(epoch, result) => {
+                // Only the attempt that is still inflight may clear the
+                // spinner; a late reply from a cancelled attempt must not
+                // unlock a newer submission.
+                if self.sudo_inflight == Some(epoch) {
+                    self.sudo_inflight = None;
+                }
+                if !self.connection.is_current_sudo_auth(epoch) {
+                    return;
+                }
+                match result {
+                    Ok(()) => self.sudo_authenticated(),
+                    Err(error) => {
+                        self.push_log(format!("sudo authentication failed: {error}"));
+                        self.snapshot.error = Some(error.clone());
+                        self.events.push_back(EngineEvent::Error(error));
+                    }
+                }
+            }
+            WorkerMessage::GpclientDisconnected(epoch, result) => {
+                if !self.connection.is_current_operation(epoch) {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        self.connection.disconnected();
+                        self.sync_state();
+                        self.push_log("gpclient: disconnected");
+                    }
+                    Err(error) if client::sudo_needs_password(&error) => {
+                        self.connection
+                            .begin_waiting_sudo(SudoAction::Disconnect, None);
+                        self.sudo_inflight = None;
+                        self.push_log("sudo credentials expired; enter the password again");
+                        self.events.push_back(EngineEvent::SudoRequired {
+                            purpose: SudoPurpose::Disconnect,
+                        });
+                        self.sync_state();
+                    }
+                    Err(error) => {
+                        self.connection.failed();
+                        self.sync_state();
+                        self.push_log(format!("gpclient disconnect failed: {error}"));
+                        self.set_error(error);
+                    }
+                }
+            }
+            WorkerMessage::OfficialConnect(epoch, result) => {
+                if !self.connection.is_current_operation(epoch) {
+                    return;
+                }
+                if let Some(reason) = self.connection.auth_cancel_reason() {
+                    self.connection.auth_cancelled();
+                    self.sync_state();
+                    self.report_auth_cancelled(reason, result.is_ok());
+                    return;
+                }
+                match result {
+                    Ok(lines) => {
+                        for line in lines {
+                            self.push_log(line);
+                        }
+                        self.connection.connected();
+                        self.sync_state();
+                    }
+                    Err(error) if error == client::AUTH_CANCELLED => {
+                        let reason = self.complete_cancellation();
+                        self.sync_state();
+                        self.report_auth_cancelled(reason, false);
+                    }
+                    Err(error) => {
+                        self.connection.failed();
+                        self.sync_state();
+                        self.push_log(format!("connect failed: {error}"));
+                        self.set_error(error);
+                    }
+                }
+            }
+            WorkerMessage::OfficialDisconnect(epoch, result) => {
+                if !self.connection.is_current_operation(epoch) {
+                    return;
+                }
+                match result {
+                    Ok(lines) => {
+                        for line in lines {
+                            self.push_log(line);
+                        }
+                        self.connection.disconnected();
+                        self.sync_state();
+                    }
+                    Err(error) => {
+                        self.connection.failed();
+                        self.sync_state();
+                        self.push_log(format!("disconnect failed: {error}"));
+                        self.set_error(error);
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_client_snapshot(&mut self, snapshot: client::Snapshot) {
+        let previous_state = self.connection.state();
+        let previous_error = self.snapshot.error.clone();
+        let previous_poll_error = self.connection.poll_error().map(str::to_string);
+
+        self.backend = snapshot.backend;
+        let poll_state = VpnState::from_snapshot(&snapshot.status);
+        let gpclient_running = snapshot.backend == Backend::Gpclient && self.connection.has_child();
+        self.connection.reconcile(poll_state, gpclient_running);
+
+        let mut mapped =
+            EngineSnapshot::from_client_snapshot(&self.config, self.preference, &snapshot);
+        // Reconcile polling errors separately from local operation errors. A
+        // successful poll clears only the error it published itself; a
+        // connect/disconnect failure stays until the user retries.
+        let poll_error_shown = previous_poll_error.is_some()
+            && previous_error.as_deref() == previous_poll_error.as_deref();
+        match snapshot.error {
+            Some(error) => {
+                if previous_error.is_none() || poll_error_shown {
+                    mapped.error = Some(error.clone());
+                } else {
+                    mapped.error = previous_error.clone();
+                }
+                self.connection.set_poll_error(Some(error));
+            }
+            None => {
+                if poll_error_shown {
+                    mapped.error = None;
+                } else {
+                    mapped.error = previous_error.clone();
+                }
+                self.connection.set_poll_error(None);
+            }
+        }
+        mapped.state = self.connection.state();
+        self.snapshot = mapped;
+        self.transition_state(previous_state, self.snapshot.state);
+
+        if let Some(error) = &self.snapshot.error {
+            if previous_error.as_deref() != Some(error.as_str()) {
+                self.events.push_back(EngineEvent::Error(error.clone()));
+            }
+        }
+    }
+
+    fn pump(&mut self) {
+        self.reap_child();
+        while let Ok(message) = self.worker_rx.try_recv() {
+            self.handle_worker(message);
+        }
+        self.check_auth_timeout();
+    }
+
+    fn reap_child(&mut self) {
+        let previous_state = self.connection.state();
+        let Some(status) = self.connection.reap_child() else {
+            return;
+        };
+        self.push_log(format!("gpclient exited: {status}"));
+        if !status.success() {
+            let log = client::gpclient_log_path()
+                .map(|path| format!("; see {}", path.display()))
+                .unwrap_or_default();
+            self.set_error(format!("gpclient exited with {status}{log}"));
+        }
+        self.transition_state(previous_state, self.connection.state());
+    }
+
+    fn check_auth_timeout(&mut self) {
+        if self.connection.auth_cancel_reason().is_some() {
+            return;
+        }
+        let Some(started) = self.connection.auth_started() else {
+            return;
+        };
+        if started.elapsed() <= AUTH_TIMEOUT {
+            return;
+        }
+
+        let previous = self.connection.state();
+        let requested = self.connection.request_auth_cancel(true);
+        if requested.is_some() || self.connection.auth_cancel_reason().is_some() {
+            self.push_log("Authentication timed out; cancelling...");
+        } else if self.connection.state() != previous {
+            self.pending_connect_target = None;
+            self.set_error("authentication timed out");
+            self.sync_state();
+        }
+    }
+
+    fn complete_cancellation(&mut self) -> AuthCancelReason {
+        if self.connection.auth_cancel_reason().is_none() {
+            let _ = self.connection.cancel_auth();
+        }
+        self.connection
+            .auth_cancelled()
+            .unwrap_or(AuthCancelReason::User)
+    }
+
+    fn report_auth_cancelled(&mut self, reason: AuthCancelReason, succeeded: bool) {
+        match reason {
+            AuthCancelReason::Timeout => {
+                self.push_log("Authentication timed out");
+                self.set_error("authentication timed out");
+            }
+            AuthCancelReason::User => self.push_log("Authentication cancelled"),
+        }
+
+        if succeeded && self.backend == Backend::Official {
+            // The connect command completed just as cancellation was
+            // requested. Tear the tunnel down before leaving it behind.
+            self.start_official_disconnect();
+        }
+    }
+
+    fn sync_state(&mut self) {
+        let previous = self.snapshot.state;
+        let state = self.connection.state();
+        self.snapshot.state = state;
+        self.transition_state(previous, state);
+    }
+
+    fn transition_state(&mut self, previous: VpnState, state: VpnState) {
+        if previous == state {
+            return;
+        }
+        self.events.push_back(EngineEvent::StateChanged(state));
+        match state {
+            VpnState::Connected => self.events.push_back(EngineEvent::Connected),
+            VpnState::Disconnected if previous.is_active() || previous == VpnState::Error => {
+                self.events.push_back(EngineEvent::Disconnected);
+            }
+            _ => {}
+        }
+    }
+
+    fn push_log(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        for line in message.lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                self.events.push_back(EngineEvent::Log(line.to_string()));
+            }
+        }
+    }
+
+    fn set_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.snapshot.error = Some(message.clone());
+        self.events.push_back(EngineEvent::Error(message));
+    }
+
+    fn clear_error(&mut self) {
+        self.snapshot.error = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection::SudoAction;
 
     fn config_with(backend: &str) -> Config {
         let mut config = Config::default();
@@ -184,6 +891,35 @@ mod tests {
             },
             gpa_active: true,
             error: None,
+        }
+    }
+
+    fn test_engine(backend: Backend) -> Engine {
+        let preference = match backend {
+            Backend::Official => "official",
+            Backend::Gpclient => "gpclient",
+            Backend::None => "auto",
+        };
+        let mut engine = Engine::new(config_with(preference));
+        engine.backend = backend;
+        engine.connection.reset(match backend {
+            Backend::None => VpnState::NoBackend,
+            _ => VpnState::Disconnected,
+        });
+        engine.snapshot = EngineSnapshot::from_config(&engine.config, engine.preference, backend);
+        engine.snapshot.state = engine.connection.state();
+        engine.events.clear();
+        engine
+    }
+
+    fn client_snapshot(status: &str, error: Option<&str>) -> client::Snapshot {
+        client::Snapshot {
+            backend: Backend::Gpclient,
+            installed: true,
+            status: status.to_string(),
+            details: Details::default(),
+            gpa_active: false,
+            error: error.map(str::to_string),
         }
     }
 
@@ -286,5 +1022,407 @@ mod tests {
         assert_eq!(snapshot.client_os, ClientOs::Linux);
         assert_eq!(snapshot.username, "bob");
         assert_eq!(snapshot.preference, BackendPreference::Auto);
+    }
+
+    #[test]
+    fn sudo_purpose_maps_disconnect_and_quit_to_the_gui_actions() {
+        assert_eq!(SudoPurpose::from(SudoAction::Connect), SudoPurpose::Connect);
+        assert_eq!(
+            SudoPurpose::from(SudoAction::Disconnect),
+            SudoPurpose::Disconnect
+        );
+        assert_eq!(SudoPurpose::from(SudoAction::Quit), SudoPurpose::Disconnect);
+        assert_eq!(SudoPurpose::Connect.label(), "connect");
+        assert_eq!(SudoPurpose::Disconnect.label(), "disconnect");
+    }
+
+    #[test]
+    fn state_changes_queue_semantic_events() {
+        let mut engine = test_engine(Backend::Gpclient);
+
+        engine.connection.begin_auth();
+        engine.sync_state();
+        assert_eq!(
+            engine.take_events(),
+            vec![EngineEvent::StateChanged(VpnState::WaitingBrowser)]
+        );
+
+        engine.connection.connected();
+        engine.sync_state();
+        assert_eq!(
+            engine.take_events(),
+            vec![
+                EngineEvent::StateChanged(VpnState::Connected),
+                EngineEvent::Connected,
+            ]
+        );
+
+        engine.connection.begin_disconnect();
+        engine.sync_state();
+        assert_eq!(
+            engine.take_events(),
+            vec![EngineEvent::StateChanged(VpnState::Disconnecting)]
+        );
+
+        engine.connection.disconnected();
+        engine.sync_state();
+        assert_eq!(
+            engine.take_events(),
+            vec![
+                EngineEvent::StateChanged(VpnState::Disconnected),
+                EngineEvent::Disconnected,
+            ]
+        );
+    }
+
+    #[test]
+    fn free_auth_result_requests_sudo_without_starting_a_tunnel() {
+        let mut engine = test_engine(Backend::Gpclient);
+        let target = engine
+            .config
+            .connect_target(ConnectMode::Gateway, None)
+            .unwrap();
+        let (epoch, _control) = engine.connection.begin_auth();
+        engine.pending_connect_target = Some(target);
+        engine.sync_state();
+        engine.take_events();
+
+        engine.handle_worker(WorkerMessage::GpclientAuth(
+            epoch,
+            Ok(client::AuthResult {
+                cookie: "cookie".to_string(),
+                logs: vec!["gpauth log".to_string()],
+                sudo_ready: false,
+            }),
+        ));
+
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Log("gpauth log".to_string())));
+        assert!(events.contains(&EngineEvent::Log("SSO complete".to_string())));
+        assert!(events.contains(&EngineEvent::SudoRequired {
+            purpose: SudoPurpose::Connect,
+        }));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::WaitingSudo)));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+        assert_eq!(engine.sudo_purpose(), Some(SudoPurpose::Connect));
+        assert!(engine.pending_connect_target.is_some());
+    }
+
+    #[test]
+    fn sudo_failure_stays_waiting_and_reports_the_error() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.begin_sudo_connect("cookie".to_string());
+        engine.take_events();
+
+        let epoch = engine.connection.begin_sudo_auth();
+        engine.sudo_inflight = Some(epoch);
+        engine.handle_worker(WorkerMessage::SudoAuth(
+            epoch,
+            Err("incorrect password".to_string()),
+        ));
+
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Error("incorrect password".to_string())));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+        assert_eq!(
+            engine.snapshot().error.as_deref(),
+            Some("incorrect password")
+        );
+        assert!(engine.sudo_inflight.is_none());
+    }
+
+    #[test]
+    fn stale_sudo_result_does_not_clear_a_newer_attempt() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.begin_sudo_connect("cookie".to_string());
+        engine.take_events();
+
+        let old = engine.connection.begin_sudo_auth();
+        engine.sudo_inflight = Some(old);
+        let current = engine.connection.begin_sudo_auth();
+        engine.sudo_inflight = Some(current);
+
+        engine.handle_worker(WorkerMessage::SudoAuth(old, Err("old".to_string())));
+
+        assert_eq!(engine.sudo_inflight, Some(current));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+        assert!(engine.take_events().is_empty());
+    }
+
+    #[test]
+    fn submit_sudo_validates_without_spawning_a_worker() {
+        let mut engine = test_engine(Backend::Gpclient);
+        assert_eq!(
+            engine.submit_sudo(b"secret".to_vec()),
+            Err("no sudo prompt is active".to_string())
+        );
+
+        engine.begin_sudo_connect("cookie".to_string());
+        engine.take_events();
+        assert_eq!(
+            engine.submit_sudo(Vec::new()),
+            Err("password cannot be empty".to_string())
+        );
+        assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+        assert!(engine.sudo_inflight.is_none());
+    }
+
+    #[test]
+    fn cancelling_sudo_restores_the_previous_state() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.begin_sudo_connect("cookie".to_string());
+        engine.take_events();
+
+        engine.cancel_auth();
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(engine.pending_connect_target.is_none());
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+
+        engine.connection.connected();
+        engine.sync_state();
+        engine.take_events();
+        engine
+            .connection
+            .begin_waiting_sudo(SudoAction::Disconnect, None);
+        engine.sync_state();
+        engine.take_events();
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::Connected);
+        assert!(engine
+            .take_events()
+            .contains(&EngineEvent::StateChanged(VpnState::Connected)));
+    }
+
+    #[test]
+    fn cancelling_a_snapshot_only_browser_phase_is_immediate() {
+        let mut engine = test_engine(Backend::Official);
+        engine.connection.reset(VpnState::WaitingBrowser);
+        engine.snapshot.state = VpnState::WaitingBrowser;
+        engine.take_events();
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+    }
+
+    #[test]
+    fn free_disconnect_success_queues_disconnected() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.reset(VpnState::Connected);
+        engine.snapshot.state = VpnState::Connected;
+        let epoch = engine.connection.begin_disconnect();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.handle_worker(WorkerMessage::GpclientDisconnected(epoch, Ok(())));
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+        assert!(events.contains(&EngineEvent::Log("gpclient: disconnected".to_string())));
+    }
+
+    #[test]
+    fn expired_sudo_on_disconnect_requests_the_password_again() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.reset(VpnState::Connected);
+        engine.snapshot.state = VpnState::Connected;
+        let epoch = engine.connection.begin_disconnect();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.handle_worker(WorkerMessage::GpclientDisconnected(
+            epoch,
+            Err("sudo: a password is required".to_string()),
+        ));
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+        assert_eq!(engine.sudo_purpose(), Some(SudoPurpose::Disconnect));
+        assert!(events.contains(&EngineEvent::SudoRequired {
+            purpose: SudoPurpose::Disconnect,
+        }));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::WaitingSudo)));
+    }
+
+    #[test]
+    fn official_connect_and_disconnect_results_queue_semantic_events() {
+        let mut engine = test_engine(Backend::Official);
+        let epoch = engine.connection.begin_official_connect();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.handle_worker(WorkerMessage::OfficialConnect(
+            epoch,
+            Ok(vec!["connected".to_string()]),
+        ));
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Connected);
+        assert!(events.contains(&EngineEvent::Log("connected".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Connected)));
+        assert!(events.contains(&EngineEvent::Connected));
+
+        let epoch = engine.connection.begin_disconnect();
+        engine.sync_state();
+        engine.take_events();
+        engine.handle_worker(WorkerMessage::OfficialDisconnect(
+            epoch,
+            Ok(vec!["disconnected".to_string()]),
+        ));
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(events.contains(&EngineEvent::Log("disconnected".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+    }
+
+    #[test]
+    fn stale_worker_results_are_ignored() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.reset(VpnState::Connected);
+        engine.snapshot.state = VpnState::Connected;
+        engine.take_events();
+
+        engine.handle_worker(WorkerMessage::GpclientDisconnected(42, Ok(())));
+        engine.handle_worker(WorkerMessage::GpclientAuth(
+            42,
+            Ok(client::AuthResult {
+                cookie: "cookie".to_string(),
+                logs: Vec::new(),
+                sudo_ready: true,
+            }),
+        ));
+        engine.handle_worker(WorkerMessage::SudoAuth(42, Err("old".to_string())));
+
+        assert_eq!(engine.snapshot().state, VpnState::Connected);
+        assert!(engine.take_events().is_empty());
+    }
+
+    #[test]
+    fn busy_state_cannot_be_regressed_by_a_stale_snapshot() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.begin_auth();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.apply_client_snapshot(client_snapshot("Disconnected", None));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+
+        engine
+            .connection
+            .begin_waiting_sudo(SudoAction::Connect, None);
+        engine.sync_state();
+        engine.take_events();
+        engine.apply_client_snapshot(client_snapshot("Connected", None));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+    }
+
+    #[test]
+    fn a_successful_poll_clears_only_its_own_error() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.set_error("connect failed");
+        engine
+            .connection
+            .set_poll_error(Some("pgrep timed out".to_string()));
+        engine.take_events();
+
+        engine.apply_client_snapshot(client_snapshot("Unknown", Some("pgrep timed out")));
+        assert_eq!(engine.snapshot().error.as_deref(), Some("connect failed"));
+
+        engine.apply_client_snapshot(client_snapshot("Disconnected", None));
+        assert_eq!(engine.snapshot().error.as_deref(), Some("connect failed"));
+    }
+
+    #[test]
+    fn polling_errors_are_reported_and_clear_again() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.reset(VpnState::Disconnected);
+        engine.snapshot.state = VpnState::Disconnected;
+        engine.take_events();
+
+        engine.apply_client_snapshot(client_snapshot("Unknown", Some("ip timed out")));
+        assert_eq!(engine.snapshot().error.as_deref(), Some("ip timed out"));
+        assert!(engine
+            .take_events()
+            .contains(&EngineEvent::Error("ip timed out".to_string())));
+
+        engine.apply_client_snapshot(client_snapshot("Disconnected", None));
+        assert!(engine.snapshot().error.is_none());
+    }
+
+    #[test]
+    fn connecting_requires_a_configured_target_and_runs_nothing() {
+        let mut engine = Engine::new(Config::default());
+        engine.backend = Backend::Gpclient;
+        engine.preference = BackendPreference::Gpclient;
+        engine.connection.reset(VpnState::Disconnected);
+        engine.snapshot =
+            EngineSnapshot::from_config(&engine.config, engine.preference, Backend::Gpclient);
+        engine.snapshot.state = VpnState::Disconnected;
+        engine.events.clear();
+
+        engine.connect();
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Error(_))));
+        assert!(!events.contains(&EngineEvent::AuthStarted));
+    }
+
+    #[test]
+    fn connect_while_busy_is_only_logged() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.begin_auth();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.connect();
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+        assert_eq!(
+            events,
+            vec![EngineEvent::Log("already connected or busy".to_string())]
+        );
+    }
+
+    #[test]
+    fn take_events_drains_and_splits_log_lines() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.push_log("first\nsecond");
+        assert_eq!(
+            engine.take_events(),
+            vec![
+                EngineEvent::Log("first".to_string()),
+                EngineEvent::Log("second".to_string()),
+            ]
+        );
+        assert!(engine.take_events().is_empty());
+    }
+
+    #[test]
+    fn replacing_config_while_connected_keeps_the_connection_state() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.connected();
+        engine.snapshot.state = VpnState::Connected;
+        engine.take_events();
+
+        engine.replace_config(config_with("official"));
+
+        assert_eq!(engine.snapshot().state, VpnState::Connected);
+        assert_eq!(engine.snapshot().active_profile, "work");
     }
 }

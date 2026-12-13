@@ -4,9 +4,10 @@ User guide for the optional native desktop frontend in `crates/gp-gui`. It uses
 the same backends and configuration as the TUI and is not a separate VPN
 implementation.
 
-The desktop app is still being ported. Home and Settings › Connection are
-usable; Logs, Connection Details, server management, tray integration and a
-light theme are not implemented yet. The TUI remains the complete interface.
+The desktop app is still being ported. Home, Settings › Connection, Servers and
+Connection Details are usable. Server create/rename/delete, a separate log
+window, tray integration and a light theme are not implemented yet. The TUI
+remains the complete interface.
 
 ## Requirements
 
@@ -68,11 +69,16 @@ Home is a fixed 360×500 window and is the normal entry point.
   - **Cancel sign-in** stops a browser sign-in that is still waiting.
   - Busy states disable the button and show what is happening.
 - The footer shows the detected backend and preference, and the app version.
-- The overflow menu (`...`, top left) has **Refresh status**, **Settings**,
-  **About gp-tui** and **Quit**. Connection Details is visible there but
-  disabled until it is implemented.
+- The overflow menu (`...`, top left) has **Refresh status**, **Servers**,
+  **Connection Details**, **Settings**, **About gp-tui** and **Quit**.
+- Connection Details opens a scrollable sheet with the full error, live tunnel
+  fields and the buffered engine logs, plus copy actions. It is also reachable
+  from the error notice.
 - The help button (top right) opens the About card with the project link and
   the MIT/no-affiliation notice.
+- Closing the window or choosing Quit while connected/busy asks
+  **Disconnect and quit / Quit anyway / Stay**; an accidental close does not
+  silently drop the tunnel.
 
 ### Connect and disconnect
 
@@ -93,7 +99,7 @@ and does not use the free backend's `gpauth`/`gpclient` pair.
 ## Settings window
 
 Open **Settings** from the Home overflow menu. The window is resizable, with a
-1150×860 minimum, and has a left sidebar.
+1000×700 minimum, and has a left sidebar.
 
 | Category | State |
 |---|---|
@@ -118,9 +124,23 @@ The Connection page edits the active profile only:
 
 **Save changes** validates and writes the config atomically, then Home reloads
 the new values. An active tunnel keeps running. **Reload** re-reads the file
-from disk and discards unsaved field edits; use it after changing the config in
-the TUI or in an editor. **Back to Home** closes the Settings window; Home keeps
+from disk; if the form has unsaved edits, Stay / Discard / Save is shown first.
+Use Reload after changing the config in the TUI or in an editor. **Back to
+Home** also guards unsaved edits and closes the Settings window; Home keeps
 running if it is open.
+
+## Servers window
+
+Open **Servers** from the Home overflow menu. The 520×620 window lists the saved
+profiles with the active marker, name, portal, mode and backend.
+
+- Click a profile to make it active. The config is saved atomically and Home
+  reloads the new active profile immediately.
+- An active tunnel keeps running; the newly selected profile applies to the
+  next connection. The footer says this explicitly.
+- The list is scrollable and has an empty state.
+- Create, rename, delete and per-profile settings still live in the TUI for
+  now.
 
 ## Configuration
 
@@ -133,8 +153,8 @@ The desktop app loads the same file as the TUI:
 `XDG_CONFIG_HOME` is respected through the platform config directory. The
 format is unchanged; see [`docs/tui.md`](tui.md) for every field.
 
-- Only the active profile is edited by the GUI. Create, rename, switch and
-  delete servers in the TUI for now.
+- The GUI edits the active profile and can switch the active profile from the
+  Servers window. Create, rename and delete servers in the TUI for now.
 - A missing config file starts with defaults and no profile. Saving from
   Settings creates the `default` profile.
 - Writes use the TUI's atomic writer; a new config file is created at mode
@@ -195,14 +215,16 @@ TOML when possible.
 
 ### I need the logs
 
-The desktop app has no log window yet. Use the TUI's Logs tab, or read the free
-backend's client log:
+Open **Connection Details** from the Home overflow menu (or from an error
+notice). It shows the buffered engine logs and the full error, with copy
+actions. A separate log window and the TUI's filtered log viewer are still
+pending.
+
+For the free backend's raw client log:
 
 ```
 ~/.cache/gp-tui/gpclient.log
 ```
-
-Connection state and errors are still visible on Home.
 
 ## Related documentation
 

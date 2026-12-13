@@ -48,8 +48,9 @@ app yet.
 - [x] **Connection Details** — the overflow entry and the error notice open a
   scrollable sheet with the full error, live tunnel fields and buffered logs,
   plus copy actions for the error and logs.
-- [ ] **Servers list and activation** — the GUI has no server list; it edits only
-  the active profile. Create, switch, edit and delete stay in the TUI.
+- [x] **Servers list and activation** — the Servers window lists profiles and
+  switches the active one through the shared ConfigStore. Create, rename,
+  delete and per-profile settings still stay in the TUI.
 - [ ] **Remaining Settings categories** — General is mostly read-only, and HIP,
   Authentication, SSL/TLS and License are marked as planned.
 - [ ] **Tray and notifications** — no tray icon or desktop notifications.
@@ -217,13 +218,12 @@ in this config.
 
 ## Remaining work
 
-1. **Logs** — render the buffered engine events, then add the existing TUI log
-   tail and a refresh/copy flow.
-2. **Connection Details** — enable the overflow entry and show the live fields
-   already available (IP, gateway, protocol and uptime). Extend the shared
-   details type first if the backend exposes more.
-3. **Servers** — list saved profiles, switch the active one and add a CRUD
-   editor. Until this lands, server management stays in the TUI.
+1. **Logs** — a separate log window that renders the buffered engine events and
+   the existing TUI log tail, with refresh/copy. The current Connection Details
+   sheet already shows the buffered logs and full error.
+2. **Server CRUD** — add, rename and delete profiles from the Servers window,
+   with validation, confirmation and the last-profile guard. Activation and the
+   list already work.
 4. **Other Settings categories** — a real global settings layer for General,
    then HIP, client certificates and SSL/TLS once their backing fields exist.
 5. **Tray and notifications** — a tray/status surface and notifications for

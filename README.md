@@ -99,9 +99,11 @@ Current status:
 - Settings › Connection edits the active profile (portal, user, gateway, mode,
   client OS and backend), saves it and reloads it. The other Settings
   categories are marked as planned.
-- The TUI's Servers list and activation, Logs and Connection Details are not in
-  the desktop app yet; only the active profile can be edited there. There is no
-  tray integration yet.
+- The Servers window lists saved profiles and switches the active one.
+  Add/rename/delete and per-profile settings still live in the TUI.
+- Connection Details (including the full error and buffered logs) is available
+  from Home. A separate log window, tray integration and a light theme are not
+  implemented yet.
 
 GPUI is pinned to 0.3 in `crates/gp-gui/Cargo.toml`. There is no prebuilt
 desktop binary or Arch package yet. See [`docs/gpui.md`](docs/gpui.md) for the

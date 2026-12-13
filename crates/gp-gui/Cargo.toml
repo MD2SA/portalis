@@ -7,6 +7,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
+anyhow = "1"
 gp-tui = { path = "../.." }
-gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+# GPUI is pre-1.0. Keep the versions that were prototyped and locked.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }

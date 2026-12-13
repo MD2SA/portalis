@@ -1,8 +1,8 @@
 //! Embedded fonts and SVG icons.
 //!
-//! Assets are compiled into the binary so the prototype can run from any
-//! working directory. The production app can switch this to a directory-based
-//! `AssetSource` without changing call sites.
+//! Assets are compiled into the binary so the app runs from any working
+//! directory. `assets/fonts/LICENSE-Inter.txt` and
+//! `assets/icons/LICENSE-Lucide.txt` ship the upstream notices.
 
 use std::borrow::Cow;
 
@@ -136,6 +136,6 @@ pub fn load_fonts(cx: &App) {
         Cow::Borrowed(FONT_BOLD),
     ];
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("gpui-visual: failed to load Inter: {error:#}");
+        eprintln!("gp-gui: failed to load Inter: {error:#}");
     }
 }

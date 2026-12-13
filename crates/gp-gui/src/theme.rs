@@ -1,9 +1,9 @@
-//! Visual tokens for the GPUI spike.
+//! Visual tokens for the GPUI shell.
 //!
-//! These mirror the palette documented in `docs/gpui-migration.md` so the
-//! production `gp-gui` crate can lift this module with little change.
+//! These mirror the palette documented in `docs/gpui-migration.md` and stay the
+//! single source of truth for the production window.
 
-use gpui::{Hsla, rgb};
+use gpui::{rgb, Hsla};
 
 /// Bundled open-source UI face (Inter, SIL OFL).
 pub const FONT_UI: &str = "Inter";

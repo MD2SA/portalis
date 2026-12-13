@@ -1,21 +1,29 @@
-//! Static Home window, with a click-to-preview connected state.
+//! Production Home window.
+//!
+//! The visual composition comes from the static prototype. All values now come
+//! from the real `gp-tui` config, but the connection state and actions are not
+//! wired in this wave: Connect stays a disabled ghost button and the window
+//! never claims an active session.
 
 use gpui::prelude::*;
-use gpui::{BoxShadow, Context, Div, Render, Stateful, Window, div, px};
+use gpui::{div, px, BoxShadow, Context, Div, Render, Stateful, Window};
 
+use crate::config::ConfigView;
 use crate::theme;
 use crate::ui;
 
 pub struct HomeView {
-    connected: bool,
+    config: ConfigView,
+    preview_connected: bool,
     menu_open: bool,
     help_open: bool,
 }
 
 impl HomeView {
-    pub fn new(connected: bool) -> Self {
+    pub fn new(config: ConfigView, preview_connected: bool) -> Self {
         Self {
-            connected,
+            config,
+            preview_connected,
             menu_open: false,
             help_open: false,
         }
@@ -27,6 +35,12 @@ impl HomeView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
+        let help_color = if self.config.notice.is_some() {
+            theme::warning()
+        } else {
+            theme::muted()
+        };
+
         div()
             .flex()
             .items_center()
@@ -49,47 +63,63 @@ impl HomeView {
                     .text_color(theme::text())
                     .child("gp-tui"),
             )
-            .child(ui::icon_button(
-                "home-help",
-                "icons/circle-help.svg",
-                self.help_open,
-                cx.listener(|this, _, _, cx| {
-                    this.help_open = !this.help_open;
-                    this.menu_open = false;
-                    cx.notify();
-                }),
-            ))
+            .child(
+                div()
+                    .id("home-help")
+                    .size(px(30.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .when(self.help_open, |this| this.bg(theme::surface_raised()))
+                    .hover(|this| this.bg(theme::surface_raised()))
+                    .child(ui::icon(
+                        "icons/circle-help.svg",
+                        16.0,
+                        if self.help_open {
+                            theme::text()
+                        } else {
+                            help_color
+                        },
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.help_open = !this.help_open;
+                        this.menu_open = false;
+                        cx.notify();
+                    })),
+            )
     }
 
-    fn status_orb(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let tone = if self.connected {
+    fn status_orb(&self) -> Div {
+        let connected = self.preview_connected;
+        let tone = if connected {
             theme::success()
         } else {
             theme::muted()
         };
-        let ring = if self.connected {
+        let ring = if connected {
             theme::success().alpha(0.32)
         } else {
             theme::border()
         };
-        let middle_ring = if self.connected {
+        let middle_ring = if connected {
             theme::success().alpha(0.20)
         } else {
             theme::surface_raised()
         };
-        let core_bg = if self.connected {
+        let core_bg = if connected {
             theme::success().alpha(0.09)
         } else {
             theme::bg()
         };
-        let glow = if self.connected {
+        let glow = if connected {
             theme::success().alpha(0.16)
         } else {
             theme::shadow_soft()
         };
 
         div()
-            .id("status-orb")
             .relative()
             .size(px(132.0))
             .flex()
@@ -98,7 +128,7 @@ impl HomeView {
             .rounded_full()
             .border_1()
             .border_color(ring)
-            .bg(if self.connected {
+            .bg(if connected {
                 theme::success().alpha(0.04)
             } else {
                 theme::bg()
@@ -107,12 +137,6 @@ impl HomeView {
                 BoxShadow::new(px(0.0), px(10.0), glow).blur_radius(px(26.0)),
                 BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(8.0)),
             ])
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.connected = !this.connected;
-                this.close_overlays();
-                cx.notify();
-            }))
             .child(
                 div()
                     .size(px(110.0))
@@ -122,7 +146,7 @@ impl HomeView {
                     .rounded_full()
                     .border_1()
                     .border_color(middle_ring)
-                    .bg(if self.connected {
+                    .bg(if connected {
                         theme::success().alpha(0.06)
                     } else {
                         theme::surface()
@@ -147,7 +171,7 @@ impl HomeView {
                     .top(px(8.0))
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(if self.connected {
+                    .bg(if connected {
                         theme::success()
                     } else {
                         theme::accent()
@@ -160,7 +184,7 @@ impl HomeView {
                     .top(px(100.0))
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(if self.connected {
+                    .bg(if connected {
                         theme::success().alpha(0.5)
                     } else {
                         theme::border()
@@ -173,7 +197,7 @@ impl HomeView {
                     .top(px(100.0))
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(if self.connected {
+                    .bg(if connected {
                         theme::success().alpha(0.5)
                     } else {
                         theme::border()
@@ -183,244 +207,280 @@ impl HomeView {
 
     fn state_title(&self) -> Div {
         div()
-            .mt(px(15.0))
+            .mt(px(13.0))
             .text_size(px(21.0))
             .line_height(px(26.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme::text())
-            .child(if self.connected {
-                "Connected"
+            .child(if self.preview_connected {
+                "Connected (preview)"
             } else {
-                "Disconnected"
+                "Not Connected"
             })
     }
 
     fn state_chip(&self) -> Div {
-        if self.connected {
-            div()
-                .mt(px(8.0))
-                .h(px(27.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme::success().alpha(0.32))
-                .bg(theme::success_soft())
-                .text_size(px(11.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::success())
-                .child(ui::dot(5.0, theme::success()))
-                .child("Active for 00:04:20")
-                .child(ui::icon(
-                    "icons/chevron-down.svg",
-                    12.0,
-                    theme::success().alpha(0.8),
-                ))
+        let (label, color, background, border) = if self.preview_connected {
+            (
+                "Design preview · no VPN session",
+                theme::warning(),
+                theme::warning_soft(),
+                theme::warning().alpha(0.30),
+            )
         } else {
-            div()
-                .mt(px(8.0))
-                .h(px(27.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface())
-                .text_size(px(11.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::muted())
-                .child(ui::icon("icons/globe.svg", 12.0, theme::muted()))
-                .child("Auto select")
-                .child(ui::icon("icons/chevron-down.svg", 12.0, theme::muted()))
-        }
+            (
+                "Status not wired yet",
+                theme::muted(),
+                theme::surface(),
+                theme::border(),
+            )
+        };
+
+        div()
+            .mt(px(7.0))
+            .h(px(27.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(7.0))
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(color)
+            .child(ui::dot(5.0, color))
+            .child(label)
+    }
+
+    fn server_type_badge(&self) -> Div {
+        let glyph = if self.config.mode == "Gateway" {
+            "icons/server.svg"
+        } else {
+            "icons/globe.svg"
+        };
+
+        div()
+            .h(px(24.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .text_size(px(11.0))
+            .text_color(theme::text())
+            .child(ui::icon(glyph, 11.0, theme::muted()))
+            .child(self.config.mode)
     }
 
     fn server_block(&self) -> Div {
-        if self.connected {
-            div()
-                .w_full()
-                .overflow_hidden()
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface_raised())
-                .child(
-                    div()
-                        .h(px(44.0))
-                        .px(px(12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .border_b_1()
-                        .border_color(theme::border())
-                        .child(
-                            div()
-                                .w(px(64.0))
-                                .text_size(px(11.0))
-                                .text_color(theme::muted())
-                                .child("Gateway"),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(12.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .child("Default"),
-                        )
-                        .child(ui::icon("icons/chevron-down.svg", 13.0, theme::muted())),
-                )
-                .child(
-                    div()
-                        .h(px(44.0))
-                        .px(px(12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .w(px(64.0))
-                                .text_size(px(11.0))
-                                .text_color(theme::muted())
-                                .child("Server"),
-                        )
-                        .child(div().flex_1().text_size(px(12.5)).child("vpn.iscte-iul.pt"))
-                        .child(
-                            div()
-                                .id("copy-server")
-                                .size(px(24.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(5.0))
-                                .cursor_pointer()
-                                .hover(|this| this.bg(theme::border()))
-                                .child(ui::icon("icons/copy.svg", 13.0, theme::muted())),
-                        ),
-                )
-        } else {
-            div()
-                .w_full()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .h(px(24.0))
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme::muted())
-                                .child("Server address"),
-                        )
-                        .child(
-                            div()
-                                .id("server-type")
-                                .h(px(24.0))
-                                .px(px(8.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(theme::border())
-                                .bg(theme::surface())
-                                .text_size(px(11.0))
-                                .text_color(theme::text())
-                                .child(ui::icon("icons/globe.svg", 11.0, theme::muted()))
-                                .child("Portal")
-                                .child(ui::icon("icons/chevron-down.svg", 11.0, theme::muted())),
-                        ),
-                )
-                .child(
-                    div()
-                        .mt(px(6.0))
-                        .h(px(44.0))
-                        .px(px(12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(9.0))
-                        .rounded(px(9.0))
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::surface())
-                        .child(ui::icon("icons/globe.svg", 15.0, theme::muted()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(12.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme::text())
-                                .child("vpn.iscte-iul.pt"),
-                        )
-                        .child(ui::icon("icons/chevron-down.svg", 13.0, theme::muted())),
-                )
+        if self.preview_connected {
+            return self.connected_server_card();
         }
+
+        let configured = self.config.server_display() != "Not configured";
+
+        div()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(24.0))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::muted())
+                            .child("Server address"),
+                    )
+                    .child(self.server_type_badge()),
+            )
+            .child(
+                div()
+                    .mt(px(6.0))
+                    .h(px(44.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .child(ui::icon(
+                        if self.config.mode == "Gateway" {
+                            "icons/server.svg"
+                        } else {
+                            "icons/globe.svg"
+                        },
+                        15.0,
+                        theme::muted(),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if configured {
+                                theme::text()
+                            } else {
+                                theme::muted()
+                            })
+                            .child(self.config.server_display().to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(theme::muted())
+                            .child("read-only"),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(self.detail_row("Profile", self.config.profile_display().to_string()))
+                    .child(self.detail_row("Backend", self.config.backend_display())),
+            )
     }
 
-    fn primary_action(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        if self.connected {
-            div()
-                .id("home-disconnect")
-                .mt(px(12.0))
-                .h(px(44.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface_raised())
-                .text_size(px(13.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .cursor_pointer()
-                .hover(|this| this.bg(theme::border()))
-                .child(ui::icon("icons/power.svg", 15.0, theme::muted()))
-                .child("Disconnect")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connected = false;
-                    this.close_overlays();
-                    cx.notify();
-                }))
-        } else {
-            div()
-                .id("home-connect")
-                .mt(px(12.0))
-                .h(px(44.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .rounded(px(10.0))
-                .bg(theme::accent())
-                .text_size(px(13.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme::white())
-                .cursor_pointer()
-                .shadow(vec![
-                    BoxShadow::new(px(0.0), px(5.0), theme::accent().alpha(0.28))
-                        .blur_radius(px(18.0)),
-                ])
-                .hover(|this| this.bg(theme::accent_hover()))
-                .child(ui::icon("icons/power.svg", 15.0, theme::white()))
-                .child("Connect")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connected = true;
-                    this.close_overlays();
-                    cx.notify();
-                }))
-        }
+    fn connected_server_card(&self) -> Div {
+        div()
+            .w_full()
+            .overflow_hidden()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface_raised())
+            .child(
+                div()
+                    .h(px(44.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .text_size(px(11.0))
+                            .text_color(theme::muted())
+                            .child("Gateway"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(self.config.gateway_display().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(44.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .text_size(px(11.0))
+                            .text_color(theme::muted())
+                            .child("Server"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .child(self.config.server_display().to_string()),
+                    ),
+            )
     }
 
-    fn footer(&self) -> Div {
+    fn detail_row(&self, label: &'static str, value: String) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .text_size(px(10.5))
+            .child(div().text_color(theme::muted()).child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_right()
+                    .text_color(theme::text())
+                    .child(value),
+            )
+    }
+
+    fn primary_action(&self) -> Div {
+        let (id, label) = if self.preview_connected {
+            ("home-disconnect", "Disconnect")
+        } else {
+            ("home-connect", "Connect")
+        };
+        let (notice, notice_color) = if self.preview_connected {
+            (
+                "Design preview only — no VPN session is active.",
+                theme::warning(),
+            )
+        } else {
+            (
+                "Connection actions arrive in the next GPUI wave.",
+                theme::muted(),
+            )
+        };
+
+        div()
+            .mt(px(10.0))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id(id)
+                    .h(px(44.0))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface_raised())
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme::muted())
+                    .child(ui::icon("icons/power.svg", 15.0, theme::muted()))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(px(9.5))
+                    .text_color(notice_color)
+                    .text_center()
+                    .child(notice),
+            )
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
         div()
             .w_full()
             .flex()
@@ -429,11 +489,19 @@ impl HomeView {
             .h(px(18.0))
             .child(
                 div()
+                    .id("home-about")
                     .flex()
                     .items_center()
                     .gap(px(4.0))
                     .text_size(px(10.5))
                     .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|this| this.text_color(theme::text()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.menu_open = false;
+                        this.help_open = true;
+                        cx.notify();
+                    }))
                     .child(ui::icon("icons/info.svg", 11.0, theme::muted()))
                     .child("About"),
             )
@@ -441,17 +509,17 @@ impl HomeView {
                 div()
                     .text_size(px(10.0))
                     .text_color(theme::muted())
-                    .child("v0.12.2"),
+                    .child(format!("v{}", gp_tui::VERSION)),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(4.0))
-                    .text_size(px(10.5))
+                    .text_size(px(10.0))
                     .text_color(theme::muted())
-                    .child("Logs")
-                    .child(ui::icon("icons/file-text.svg", 11.0, theme::muted())),
+                    .child(ui::icon("icons/lock-keyhole.svg", 10.0, theme::muted()))
+                    .child("Read-only"),
             )
     }
 
@@ -516,8 +584,8 @@ impl HomeView {
                 "menu-details",
                 "icons/activity.svg",
                 "Connection details",
-                Some(if self.connected { "Open" } else { "Offline" }),
-                self.connected,
+                Some("Next wave"),
+                false,
             ))
             .child(
                 Self::menu_row(
@@ -529,7 +597,7 @@ impl HomeView {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.close_overlays();
-                    crate::open_settings(cx);
+                    crate::open_settings(cx, this.config.clone());
                     cx.notify();
                 })),
             )
@@ -605,7 +673,7 @@ impl HomeView {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(theme::muted())
-                                    .child("Visual prototype"),
+                                    .child(format!("v{} · GPUI shell", gp_tui::VERSION)),
                             ),
                     )
                     .child(
@@ -631,9 +699,23 @@ impl HomeView {
                     .line_height(px(16.5))
                     .text_color(theme::muted())
                     .child(
-                        "Unofficial GlobalProtect frontend for Arch Linux. This window uses mock data: no config is loaded and no VPN calls are made.",
+                        "Read-only visual shell. It loads your real gp-tui config, but connection status and actions are not wired yet — no VPN session is running.",
                     ),
             )
+            .when_some(self.config.notice.clone(), |this, notice| {
+                this.child(
+                    div()
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(theme::warning().alpha(0.30))
+                        .bg(theme::warning_soft())
+                        .p(px(9.0))
+                        .text_size(px(10.0))
+                        .line_height(px(15.0))
+                        .text_color(theme::warning())
+                        .child(notice),
+                )
+            })
             .child(div().h(px(1.0)).bg(theme::divider()))
             .child(
                 div()
@@ -679,7 +761,7 @@ impl HomeView {
     }
 
     fn body(&self, cx: &mut Context<Self>) -> Div {
-        let action = self.primary_action(cx);
+        let action = self.primary_action();
 
         div()
             .flex()
@@ -687,13 +769,13 @@ impl HomeView {
             .flex_1()
             .items_center()
             .pt(px(12.0))
-            .child(self.status_orb(cx))
+            .child(self.status_orb())
             .child(self.state_title())
             .child(self.state_chip())
             .child(div().flex_1())
             .child(self.server_block())
             .child(action)
-            .child(self.footer().mt(px(9.0)))
+            .child(self.footer(cx).mt(px(9.0)))
     }
 }
 

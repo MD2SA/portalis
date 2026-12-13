@@ -1,12 +1,18 @@
-//! Settings window: visual sidebar plus the real, read-only config page.
+//! Settings window: visual sidebar plus the real config page.
 //!
-//! Only Connection has real data in this wave. The other categories are
-//! deliberately marked as planned rather than showing mock toggles or buttons.
+//! Connection edits the active gp-tui profile and saves through
+//! [`ConfigView::save_connection`]. The other categories are deliberately
+//! marked as planned rather than showing mock toggles or buttons.
 
+use gp_tui::client::BackendPreference;
+use gp_tui::config::{ClientOs, ConnectMode};
 use gpui::prelude::*;
-use gpui::{div, px, BoxShadow, Context, Div, Render, Window};
+use gpui::{
+    div, px, App, BoxShadow, Context, CursorStyle, Div, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, Render, Stateful, Window,
+};
 
-use crate::config::ConfigView;
+use crate::config::{ConfigView, ConnectionDraft};
 use crate::theme;
 use crate::ui;
 
@@ -59,7 +65,9 @@ impl Section {
     fn subtitle(self) -> &'static str {
         match self {
             Section::General => "Appearance, launch behaviour and diagnostics.",
-            Section::Connection => "Read-only view of the active server profile.",
+            Section::Connection => {
+                "Edit the active server profile. Saves go to the same file as the TUI."
+            }
             Section::Hip => "Device posture reported to gateways that require it.",
             Section::Authentication => "Sign-in, browser and client certificate preferences.",
             Section::Tls => "Certificate validation policy for this device.",
@@ -81,16 +89,256 @@ impl Section {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Portal,
+    Username,
+    Gateway,
+}
+
+impl Field {
+    fn id(self) -> &'static str {
+        match self {
+            Field::Portal => "connection-portal",
+            Field::Username => "connection-user",
+            Field::Gateway => "connection-gateway",
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Field::Portal => "vpn.example.com",
+            Field::Username => "Optional username",
+            Field::Gateway => "Empty uses the portal host",
+        }
+    }
+}
+
+/// Minimal single-line text field built from GPUI 0.3 primitives.
+///
+/// GPUI ships no widget crate at this version, so the field tracks a focus
+/// handle, a byte cursor and the typed value. It supports typing, pasting,
+/// backspace/delete and the usual cursor movement keys.
+struct TextField {
+    value: String,
+    cursor: usize,
+    focus: Option<FocusHandle>,
+}
+
+impl TextField {
+    fn new(value: String) -> Self {
+        Self {
+            cursor: value.len(),
+            value,
+            focus: None,
+        }
+    }
+
+    fn set(&mut self, value: String) {
+        self.cursor = value.len();
+        self.value = value;
+    }
+
+    fn ensure_focus(&mut self, cx: &App) {
+        if self.focus.is_none() {
+            self.focus = Some(cx.focus_handle());
+        }
+    }
+
+    fn focus_handle(&self) -> FocusHandle {
+        self.focus
+            .clone()
+            .expect("text field focus handles are created before rendering")
+    }
+
+    fn is_focused(&self, window: &Window) -> bool {
+        self.focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
+    }
+
+    fn insert(&mut self, text: &str) {
+        let text: String = text
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        if text.is_empty() {
+            return;
+        }
+
+        let cursor = self.cursor.min(self.value.len());
+        self.value.insert_str(cursor, &text);
+        self.cursor = cursor + text.len();
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let start = self.previous_boundary(self.cursor);
+        self.value.replace_range(start..self.cursor, "");
+        self.cursor = start;
+    }
+
+    fn delete(&mut self) {
+        let end = self.next_boundary(self.cursor);
+        if end == self.cursor {
+            return;
+        }
+        self.value.replace_range(self.cursor..end, "");
+    }
+
+    fn move_left(&mut self) {
+        self.cursor = self.previous_boundary(self.cursor);
+    }
+
+    fn move_right(&mut self) {
+        self.cursor = self.next_boundary(self.cursor);
+    }
+
+    fn previous_boundary(&self, offset: usize) -> usize {
+        let offset = offset.min(self.value.len());
+        self.value[..offset]
+            .char_indices()
+            .next_back()
+            .map(|(index, _)| index)
+            .unwrap_or(0)
+    }
+
+    fn next_boundary(&self, offset: usize) -> usize {
+        let offset = offset.min(self.value.len());
+        self.value[offset..]
+            .chars()
+            .next()
+            .map(|ch| offset + ch.len_utf8())
+            .unwrap_or(self.value.len())
+    }
+}
+
+struct ConnectionForm {
+    portal: TextField,
+    username: TextField,
+    gateway: TextField,
+    mode: ConnectMode,
+    client_os: ClientOs,
+    backend: BackendPreference,
+}
+
+impl ConnectionForm {
+    fn new(view: &ConfigView) -> Self {
+        let draft = view.connection();
+        Self {
+            portal: TextField::new(draft.portal),
+            username: TextField::new(draft.username),
+            gateway: TextField::new(draft.gateway),
+            mode: draft.mode,
+            client_os: draft.client_os,
+            backend: draft.backend,
+        }
+    }
+
+    fn reset_from(&mut self, view: &ConfigView) {
+        let draft = view.connection();
+        self.portal.set(draft.portal);
+        self.username.set(draft.username);
+        self.gateway.set(draft.gateway);
+        self.mode = draft.mode;
+        self.client_os = draft.client_os;
+        self.backend = draft.backend;
+    }
+
+    fn ensure_focus(&mut self, cx: &App) {
+        self.portal.ensure_focus(cx);
+        self.username.ensure_focus(cx);
+        self.gateway.ensure_focus(cx);
+    }
+
+    fn field(&self, field: Field) -> &TextField {
+        match field {
+            Field::Portal => &self.portal,
+            Field::Username => &self.username,
+            Field::Gateway => &self.gateway,
+        }
+    }
+
+    fn field_mut(&mut self, field: Field) -> &mut TextField {
+        match field {
+            Field::Portal => &mut self.portal,
+            Field::Username => &mut self.username,
+            Field::Gateway => &mut self.gateway,
+        }
+    }
+
+    fn draft(&self) -> ConnectionDraft {
+        ConnectionDraft {
+            portal: self.portal.value.clone(),
+            username: self.username.value.clone(),
+            gateway: self.gateway.value.clone(),
+            mode: self.mode,
+            client_os: self.client_os,
+            backend: self.backend,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FeedbackKind {
+    Info,
+    Success,
+    Error,
+}
+
+struct Feedback {
+    kind: FeedbackKind,
+    message: String,
+}
+
+impl Feedback {
+    fn info(message: impl Into<String>) -> Self {
+        Self {
+            kind: FeedbackKind::Info,
+            message: message.into(),
+        }
+    }
+
+    fn success(message: impl Into<String>) -> Self {
+        Self {
+            kind: FeedbackKind::Success,
+            message: message.into(),
+        }
+    }
+
+    fn error(message: impl Into<String>) -> Self {
+        Self {
+            kind: FeedbackKind::Error,
+            message: message.into(),
+        }
+    }
+
+    fn tone(&self) -> Hsla {
+        match self.kind {
+            FeedbackKind::Info => theme::accent(),
+            FeedbackKind::Success => theme::success(),
+            FeedbackKind::Error => theme::error(),
+        }
+    }
+}
+
 pub struct SettingsView {
     section: Section,
     config: ConfigView,
+    form: ConnectionForm,
+    feedback: Option<Feedback>,
 }
 
 impl SettingsView {
     pub fn new(config: ConfigView) -> Self {
+        let form = ConnectionForm::new(&config);
         Self {
             section: Section::General,
             config,
+            form,
+            feedback: None,
         }
     }
 
@@ -247,7 +495,7 @@ impl SettingsView {
                     .text_size(px(10.0))
                     .text_color(theme::muted())
                     .child(ui::dot(5.0, theme::success()))
-                    .child("Real config · read-only"),
+                    .child("Real config · editable"),
             )
             .child(
                 div()
@@ -270,13 +518,17 @@ impl SettingsView {
                 .gap(px(6.0))
                 .rounded_full()
                 .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface())
+                .border_color(theme::accent_line())
+                .bg(theme::accent_soft())
                 .text_size(px(10.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::muted())
-                .child(ui::icon("icons/lock-keyhole.svg", 11.0, theme::muted()))
-                .child("Read-only config"),
+                .text_color(theme::accent())
+                .child(ui::icon(
+                    "icons/sliders-horizontal.svg",
+                    11.0,
+                    theme::accent(),
+                ))
+                .child("Editable config"),
             Section::About => div()
                 .mt(px(5.0))
                 .h(px(25.0))
@@ -331,36 +583,135 @@ impl SettingsView {
             .child(self.status_badge())
     }
 
-    fn footer(&self) -> Div {
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
+        let (tone, message) = self.footer_status();
+        let mut actions = div().flex().items_center().gap(px(8.0));
+
+        if self.section == Section::Connection {
+            actions = actions
+                .child(self.reload_button(cx))
+                .child(self.save_button(cx));
+        }
+        actions = actions.child(self.back_button(self.section != Section::Connection, cx));
+
         div()
             .h(px(62.0))
             .px(px(40.0))
             .flex()
             .items_center()
             .justify_between()
+            .gap(px(24.0))
             .border_t_1()
             .border_color(theme::divider())
             .bg(theme::bg())
             .child(
                 div()
-                    .text_size(px(10.0))
-                    .text_color(theme::muted())
-                    .child("Read-only in this wave · no settings are written"),
-            )
-            .child(
-                div()
-                    .id("settings-close")
-                    .h(px(32.0))
-                    .px(px(18.0))
                     .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .items_center()
-                    .justify_center()
-                    .rounded(px(7.0))
+                    .gap(px(8.0))
+                    .child(ui::dot(5.0, tone))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(10.0))
+                            .line_height(px(15.0))
+                            .line_clamp(2)
+                            .text_color(tone)
+                            .child(message),
+                    ),
+            )
+            .child(actions)
+    }
+
+    fn footer_status(&self) -> (Hsla, String) {
+        if let Some(feedback) = &self.feedback {
+            return (feedback.tone(), feedback.message.clone());
+        }
+
+        if self.section == Section::Connection {
+            if let Some(notice) = &self.config.notice {
+                return (theme::warning(), format!("Loaded with a warning: {notice}"));
+            }
+            let message = if self.config.profile.is_some() {
+                "Connection fields save to the gp-tui config file"
+            } else {
+                "No profile yet; saving creates the 'default' profile"
+            };
+            return (theme::muted(), message.to_string());
+        }
+
+        (
+            theme::muted(),
+            "Read-only in this wave · other categories arrive in the next GPUI wave".to_string(),
+        )
+    }
+
+    fn save_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("settings-save")
+            .h(px(32.0))
+            .px(px(18.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .bg(theme::accent())
+            .text_size(px(11.5))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme::white())
+            .cursor_pointer()
+            .shadow(vec![BoxShadow::new(
+                px(0.0),
+                px(4.0),
+                theme::accent().alpha(0.22),
+            )
+            .blur_radius(px(14.0))])
+            .hover(|this| this.bg(theme::accent_hover()))
+            .child("Save changes")
+            .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+    }
+
+    fn reload_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("settings-reload")
+            .h(px(32.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .text_size(px(10.5))
+            .text_color(theme::muted())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+            .child(ui::icon("icons/rotate-ccw.svg", 12.0, theme::muted()))
+            .child("Reload")
+            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+    }
+
+    fn back_button(&self, primary: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("settings-close")
+            .h(px(32.0))
+            .px(px(18.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .border_1()
+            .text_size(px(11.5))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .when(primary, |this| {
+                this.border_color(theme::transparent())
                     .bg(theme::accent())
-                    .text_size(px(11.5))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme::white())
-                    .cursor_pointer()
                     .shadow(vec![BoxShadow::new(
                         px(0.0),
                         px(4.0),
@@ -368,11 +719,111 @@ impl SettingsView {
                     )
                     .blur_radius(px(14.0))])
                     .hover(|this| this.bg(theme::accent_hover()))
-                    .child("Back to Home")
-                    .on_click(|_, window, _| {
-                        window.remove_window();
-                    }),
-            )
+            })
+            .when(!primary, |this| {
+                this.border_color(theme::border())
+                    .bg(theme::surface())
+                    .text_color(theme::text())
+                    .hover(|this| this.bg(theme::surface_raised()))
+            })
+            .child("Back to Home")
+            .on_click(cx.listener(|_, _, window, _| {
+                window.remove_window();
+            }))
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let draft = self.form.draft();
+        match self.config.save_connection(&draft) {
+            Ok(()) => {
+                let profile = self.config.profile_display().to_string();
+                self.form.reset_from(&self.config);
+                self.feedback = Some(Feedback::success(format!(
+                    "Saved profile '{profile}' to the gp-tui config"
+                )));
+            }
+            Err(message) => {
+                // Keep the window and the typed values so the user can fix the
+                // field or retry after a transient write failure.
+                self.feedback = Some(Feedback::error(message));
+            }
+        }
+        cx.notify();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.config.reload();
+        self.form.reset_from(&self.config);
+        self.feedback = Some(Feedback::info("Reloaded the active profile from disk"));
+        cx.notify();
+    }
+
+    fn handle_field_key(&mut self, field: Field, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let command = keystroke.modifiers.control || keystroke.modifiers.platform;
+
+        if command {
+            if keystroke.key.eq_ignore_ascii_case("v") {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.form.field_mut(field).insert(&text);
+                    self.feedback = None;
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        if keystroke.modifiers.alt {
+            return;
+        }
+
+        let handled = match keystroke.key.as_str() {
+            "backspace" => {
+                self.form.field_mut(field).backspace();
+                true
+            }
+            "delete" => {
+                self.form.field_mut(field).delete();
+                true
+            }
+            "left" => {
+                self.form.field_mut(field).move_left();
+                true
+            }
+            "right" => {
+                self.form.field_mut(field).move_right();
+                true
+            }
+            "home" => {
+                self.form.field_mut(field).cursor = 0;
+                true
+            }
+            "end" => {
+                let end = self.form.field_mut(field).value.len();
+                self.form.field_mut(field).cursor = end;
+                true
+            }
+            "enter" => {
+                self.save(cx);
+                true
+            }
+            _ => match keystroke.key_char.as_deref() {
+                Some(text) if !text.is_empty() => {
+                    self.form.field_mut(field).insert(text);
+                    true
+                }
+                _ => false,
+            },
+        };
+
+        if handled {
+            if keystroke.key != "enter" {
+                self.feedback = None;
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     fn general_page(&self) -> Div {
@@ -433,7 +884,7 @@ impl SettingsView {
                                     .text_size(px(11.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme::text())
-                                    .child("No general settings are written yet"),
+                                    .child("Only Connection writes config in this wave"),
                             )
                             .child(
                                 div()
@@ -441,73 +892,110 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "The TUI remains the source of truth. This page avoids mock toggles until the global settings layer exists.",
+                                        "Connection edits the active profile through the TUI's config setters. General preferences avoid mock toggles until the global settings layer exists.",
                                     ),
                             ),
                     ),
             )
     }
 
-    fn connection_page(&self) -> Div {
+    fn connection_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let profile = self.config.profile_display().to_string();
+        let mode = self.form.mode;
+        let client_os = self.form.client_os;
+        let backend = self.form.backend;
+
         div()
             .flex()
             .flex_col()
             .gap(px(22.0))
+            .when_some(self.config.notice.clone(), |this, notice| {
+                this.child(self.notice_banner(notice))
+            })
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .child(ui::section_heading(
                         "Active profile",
-                        "Loaded from the same config file as the TUI. Values cannot be edited here.",
+                        "Edits save to the same config file the TUI reads.",
                     ))
                     .child(ui::card(vec![
                         ui::setting_row(
                             "Profile",
                             "The active gp-tui server profile.",
-                            ui::read_only_value(self.config.profile_display().to_string(), 360.0),
+                            ui::read_only_value(profile, 360.0),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "Portal",
                             "Portal host used in Portal mode.",
-                            ui::read_only_value(self.config.portal_display().to_string(), 360.0),
+                            self.text_input(Field::Portal, 360.0, window, cx),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "User",
                             "Optional username passed to the selected backend.",
-                            ui::read_only_value(self.config.username_display().to_string(), 360.0),
+                            self.text_input(Field::Username, 300.0, window, cx),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "Mode",
                             "Portal discovers gateways; Gateway connects directly.",
-                            ui::read_only_value(self.config.mode, 120.0),
+                            self.selector(
+                                "connection-mode",
+                                &[
+                                    (ConnectMode::Portal, "Portal"),
+                                    (ConnectMode::Gateway, "Gateway"),
+                                ],
+                                mode,
+                                |this, mode| this.form.mode = mode,
+                                cx,
+                            ),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "Gateway",
                             "Direct-mode gateway. Empty means the portal host is used.",
-                            ui::read_only_value(self.config.gateway_display().to_string(), 360.0),
+                            self.text_input(Field::Gateway, 360.0, window, cx),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "Client OS",
                             "Operating system reported to the gateway.",
-                            ui::read_only_value(self.config.client_os, 120.0),
+                            self.selector(
+                                "connection-client-os",
+                                &[
+                                    (ClientOs::Linux, "Linux"),
+                                    (ClientOs::Windows, "Windows"),
+                                    (ClientOs::Mac, "Mac"),
+                                ],
+                                client_os,
+                                |this, client_os| this.form.client_os = client_os,
+                                cx,
+                            ),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "Backend",
-                            "Backend preference from the profile plus its TUI label.",
-                            ui::read_only_value(self.config.backend_display(), 360.0),
+                            "Backend preference used by gp-tui. Auto prefers the official CLI.",
+                            self.selector(
+                                "connection-backend",
+                                &[
+                                    (BackendPreference::Auto, "auto"),
+                                    (BackendPreference::Official, "official"),
+                                    (BackendPreference::Gpclient, "gpclient"),
+                                ],
+                                backend,
+                                |this, backend| this.form.backend = backend,
+                                cx,
+                            ),
                             true,
                         )
                         .into_any_element(),
@@ -534,7 +1022,7 @@ impl SettingsView {
                                     .text_size(px(11.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme::text())
-                                    .child("Editing arrives with real connection actions"),
+                                    .child("Saved to the same config as the TUI"),
                             )
                             .child(
                                 div()
@@ -542,11 +1030,157 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "This wave only reads config. Validation, saving and the server selector land in the next GPUI wave.",
+                                        "Save changes updates Portal, User, Gateway, Mode, Client OS and Backend on the active profile. Passwords and session data are never stored here, and the running tunnel is not changed. Home reloads the new values in a later wave.",
                                     ),
                             ),
                     ),
             )
+    }
+
+    fn notice_banner(&self, notice: String) -> Div {
+        div()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(theme::warning().alpha(0.30))
+            .bg(theme::warning_soft())
+            .p(px(14.0))
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .child(ui::icon("icons/info.svg", 16.0, theme::warning()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::text())
+                            .child("Config loaded with a warning"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(16.0))
+                            .text_color(theme::muted())
+                            .child(notice),
+                    ),
+            )
+    }
+
+    fn text_input(
+        &self,
+        field: Field,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let input = self.form.field(field);
+        let focused = input.is_focused(window);
+        let cursor = input.cursor.min(input.value.len());
+        let (before, after) = input.value.split_at(cursor);
+        let empty = input.value.is_empty();
+        let input_handle = input.focus_handle();
+        let placeholder = field.placeholder();
+
+        let mut content = div()
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .text_size(px(11.5))
+            .text_color(theme::text())
+            .child(before.to_string());
+
+        if focused {
+            content = content.child(div().w(px(1.5)).h(px(14.0)).flex_none().bg(theme::accent()));
+        }
+
+        content = content.child(after.to_string());
+
+        div()
+            .id(field.id())
+            .w(px(width))
+            .h(px(32.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(if focused {
+                theme::accent()
+            } else {
+                theme::border()
+            })
+            .bg(theme::bg())
+            .cursor(CursorStyle::IBeam)
+            .track_focus(&input_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    let handle = this.form.field(field).focus_handle();
+                    window.focus(&handle, cx);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event, _, cx| {
+                this.handle_field_key(field, event, cx);
+            }))
+            .child(content.when(empty && !focused, |this| {
+                this.text_color(theme::muted()).child(placeholder)
+            }))
+    }
+
+    fn selector<T: Copy + PartialEq + 'static>(
+        &self,
+        id_prefix: &'static str,
+        options: &[(T, &'static str)],
+        selected: T,
+        apply: fn(&mut SettingsView, T),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::bg())
+            .children(options.iter().enumerate().map(|(index, (value, label))| {
+                let value = *value;
+                let active = value == selected;
+                div()
+                    .id(gpui::ElementId::named_usize(id_prefix, index))
+                    .h(px(24.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .when(active, |this| {
+                        this.bg(theme::accent_soft()).text_color(theme::accent())
+                    })
+                    .when(!active, |this| {
+                        this.text_color(theme::muted()).hover(|this| {
+                            this.bg(theme::surface_raised()).text_color(theme::text())
+                        })
+                    })
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.blur(cx);
+                        apply(this, value);
+                        this.feedback = None;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }))
     }
 
     fn coming_page(
@@ -949,10 +1583,10 @@ impl SettingsView {
             )
     }
 
-    fn page(&self, cx: &mut Context<Self>) -> Div {
+    fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match self.section {
             Section::General => self.general_page(),
-            Section::Connection => self.connection_page(),
+            Section::Connection => self.connection_page(window, cx),
             Section::Hip => self.hip_page(),
             Section::Authentication => self.authentication_page(),
             Section::Tls => self.tls_page(),
@@ -963,7 +1597,9 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.form.ensure_focus(cx);
+
         div()
             .flex()
             .size_full()
@@ -989,9 +1625,63 @@ impl Render for SettingsView {
                             .px(px(40.0))
                             .pt(px(22.0))
                             .pb(px(26.0))
-                            .child(self.page(cx)),
+                            .child(self.page(window, cx)),
                     )
-                    .child(self.footer()),
+                    .child(self.footer(cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TextField;
+
+    #[test]
+    fn text_field_edits_at_the_cursor() {
+        let mut field = TextField::new("ab".to_string());
+
+        field.move_left();
+        field.insert("X");
+        assert_eq!(field.value, "aXb");
+        assert_eq!(field.cursor, 2);
+
+        field.backspace();
+        assert_eq!(field.value, "ab");
+        assert_eq!(field.cursor, 1);
+
+        field.delete();
+        assert_eq!(field.value, "a");
+        assert_eq!(field.cursor, 1);
+
+        field.move_left();
+        field.backspace();
+        assert_eq!(field.value, "a");
+        assert_eq!(field.cursor, 0);
+    }
+
+    #[test]
+    fn text_field_keeps_utf8_boundaries() {
+        let mut field = TextField::new("é🙂".to_string());
+
+        field.backspace();
+        assert_eq!(field.value, "é");
+        assert_eq!(field.cursor, 2);
+
+        field.backspace();
+        assert_eq!(field.value, "");
+        assert_eq!(field.cursor, 0);
+
+        field.insert("漢");
+        assert_eq!(field.value, "漢");
+        assert_eq!(field.cursor, 3);
+    }
+
+    #[test]
+    fn text_field_paste_flattens_control_characters() {
+        let mut field = TextField::new(String::new());
+
+        field.insert("a\nb\tc\r");
+        assert_eq!(field.value, "a b c ");
+        assert_eq!(field.cursor, field.value.len());
     }
 }

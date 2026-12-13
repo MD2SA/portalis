@@ -99,8 +99,8 @@ Current status:
 - Settings › Connection edits the active profile (portal, user, gateway, mode,
   client OS and backend), saves it and reloads it. The other Settings
   categories are marked as planned.
-- The Servers window lists saved profiles and switches the active one.
-  Add/rename/delete and per-profile settings still live in the TUI.
+- The Servers window lists, adds, renames, deletes and activates profiles.
+  Per-profile settings beyond Connection still live in the TUI.
 - Connection Details and a separate Logs window are available from Home.
   Logs include live engine events, copy/clear, pause/follow and a one-shot
   `gpclient.log` tail. Tray integration and a light theme are not implemented

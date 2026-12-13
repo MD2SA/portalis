@@ -5,9 +5,9 @@ the same backends and configuration as the TUI and is not a separate VPN
 implementation.
 
 The desktop app is still being ported. Home, Settings › Connection, Servers,
-Connection Details and Logs are usable. Server create/rename/delete, tray
-integration and a light theme are not implemented yet. The TUI remains the
-complete interface.
+Connection Details and Logs are usable. Tray integration, a light theme and
+per-profile settings beyond Connection are not implemented yet. The TUI remains
+the complete interface.
 
 ## Requirements
 
@@ -138,9 +138,13 @@ profiles with the active marker, name, portal, mode and backend.
   reloads the new active profile immediately.
 - An active tunnel keeps running; the newly selected profile applies to the
   next connection. The footer says this explicitly.
-- The list is scrollable and has an empty state.
-- Create, rename, delete and per-profile settings still live in the TUI for
-  now.
+- **Add server** opens a name + optional portal form.
+- **Rename** edits the selected name; **Delete** asks for confirmation and
+  refuses to remove the last profile.
+- Add/rename/delete are refused while a tunnel is connected; the window
+  re-checks at submit time.
+- The list is scrollable and has an empty state. Per-profile settings beyond
+  Connection still live in the TUI.
 
 ## Logs window
 
@@ -167,8 +171,9 @@ The desktop app loads the same file as the TUI:
 `XDG_CONFIG_HOME` is respected through the platform config directory. The
 format is unchanged; see [`docs/tui.md`](tui.md) for every field.
 
-- The GUI edits the active profile and can switch the active profile from the
-  Servers window. Create, rename and delete servers in the TUI for now.
+- The GUI edits the active profile, switches profiles in the Servers window and
+  can add, rename or delete profiles there. Per-profile settings beyond
+  Connection remain in the TUI.
 - A missing config file starts with defaults and no profile. Saving from
   Settings creates the `default` profile.
 - Writes use the TUI's atomic writer; a new config file is created at mode

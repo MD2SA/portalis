@@ -50,9 +50,9 @@ app yet.
   plus copy actions for the error and logs.
 - [x] **Logs window** — 900×600 scrollable view with pause/follow, clear, copy
   all and a one-shot `gpclient.log` tail. Search and live file tailing remain.
-- [x] **Servers list and activation** — the Servers window lists profiles and
-  switches the active one through the shared ConfigStore. Create, rename,
-  delete and per-profile settings still stay in the TUI.
+- [x] **Servers** — the Servers window lists, activates, adds, renames and
+  deletes profiles through the shared ConfigStore, with validation and the
+  last-profile guard. Per-profile settings beyond Connection stay in the TUI.
 - [ ] **Remaining Settings categories** — General is mostly read-only, and HIP,
   Authentication, SSL/TLS and License are marked as planned.
 - [ ] **Tray and notifications** — no tray icon or desktop notifications.
@@ -223,9 +223,9 @@ in this config.
 1. **Logs polish** — search/filter, live file tailing and optional log
    persistence. The shared buffer, Logs window and one-shot gpclient tail are
    implemented.
-2. **Server CRUD** — add, rename and delete profiles from the Servers window,
-   with validation, confirmation and the last-profile guard. Activation and the
-   list already work; CRUD is being finished in the current wave.
+2. **Per-profile settings** — the Connection page edits the active profile;
+   expand the Servers window or a server detail view for per-profile settings
+   beyond Connection.
 4. **Other Settings categories** — a real global settings layer for General,
    then HIP, client certificates and SSL/TLS once their backing fields exist.
 5. **Tray and notifications** — a tray/status surface and notifications for

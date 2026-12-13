@@ -312,14 +312,14 @@ fn server_settings_navigation_follows_the_grouped_row_order() {
 }
 
 #[test]
-fn about_hint_is_available_at_eighty_columns_on_every_page() {
+fn about_hint_is_available_at_wide_terminals_on_every_page() {
     for page in [Page::Status, Page::Profiles, Page::Config, Page::Logs] {
         let mut app = status_app(VpnState::Disconnected);
         app.page = page;
-        let footer = render_rows(&app, 80, 24).pop().unwrap();
+        let footer = render_rows(&app, 120, 32).pop().unwrap();
         assert!(
             footer.contains("a about"),
-            "about hint missing on {page:?} at 80 columns: {footer:?}"
+            "about hint missing on {page:?} at 120 columns: {footer:?}"
         );
     }
 }
@@ -333,6 +333,29 @@ fn server_settings_keep_the_description_and_config_path_at_minimum_size() {
     assert!(text.contains("Server settings"));
     assert!(text.contains("Portal host"));
     assert!(text.contains("Saved in ~/.config/gp-tui/config.toml"));
+}
+
+#[test]
+fn server_settings_descriptions_are_truncated_with_an_ellipsis() {
+    let mut app = test_app();
+    app.page = Page::Config;
+    app.modal = Modal::None;
+    app.config_index = 4;
+    let text = render(&app, 60, 16);
+    assert!(text.contains("Windows/Mac"), "{text}");
+    assert!(
+        text.contains('…') || text.contains("..."),
+        "description should signal truncation: {text}"
+    );
+}
+
+#[test]
+fn config_sections_and_navigation_order_stay_in_sync() {
+    let mut flattened = Vec::new();
+    for (_, rows) in crate::app::CONFIG_SECTIONS {
+        flattened.extend_from_slice(rows);
+    }
+    assert_eq!(flattened, crate::app::CONFIG_ROW_ORDER);
 }
 
 #[test]

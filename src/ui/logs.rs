@@ -341,12 +341,26 @@ fn page_footer_hints(app: &App) -> Vec<&'static str> {
 
 fn status_footer_hints(app: &App) -> Vec<&'static str> {
     match app.state() {
-        VpnState::NoBackend => return vec!["2 servers", "? all keys", "1/2/3 pages", "q quit"],
+        VpnState::NoBackend => {
+            return vec![
+                "2 servers",
+                "? all keys",
+                "1/2/3 pages",
+                "q quit",
+                "a about",
+            ]
+        }
         VpnState::WaitingBrowser => {
-            return vec!["Esc cancel auth", "3 logs", "y diagnostics", "? all keys"]
+            return vec![
+                "Esc cancel auth",
+                "3 logs",
+                "y diagnostics",
+                "? all keys",
+                "a about",
+            ]
         }
         VpnState::WaitingSudo | VpnState::Connecting | VpnState::Disconnecting => {
-            return vec!["3 logs", "? all keys", "q quit"]
+            return vec!["3 logs", "? all keys", "q quit", "a about"]
         }
         _ => {}
     }

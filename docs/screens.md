@@ -180,15 +180,15 @@ An error, if present, is appended as `Problem: …` in red.)
 
 | State | State block | Action line (one filled primary + dim secondaries) | Extra hint line | Footer hints (120 columns) |
 |---|---|---|---|---|
-| Disconnected | `○ Disconnected` | `[c] Connect   2 servers   r refresh` | — | `c connect · r refresh · 1/2/3 pages · a about · ? all keys · q quit · y diagnostics · g gpa · Space toggle` |
+| Disconnected | `○ Disconnected` | `[c] Connect   2 servers   r refresh` | — | `c connect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
 | Connected | `● Connected` + `Active for <uptime>` | `[d] Disconnect   2 servers   r refresh` | — | same, primary `d disconnect`; no `c connect` |
-| Waiting for browser | `◐ Waiting for browser` | `[Esc] Cancel auth   ? help` | `Browser opened. Complete SSO/MFA; this window updates automatically.` | `Esc cancel auth · 3 logs · y diagnostics · ? all keys` |
-| Waiting for sudo | `◐ Waiting for sudo` | `⠋ Working…   3 logs   ? help` | `Enter your sudo password in the prompt to start the tunnel.` | `3 logs · ? all keys · q quit` |
+| Waiting for browser | `◐ Waiting for browser` | `[Esc] Cancel auth   ? help` | `Browser opened. Complete SSO/MFA; this window updates automatically.` | `Esc cancel auth · 3 logs · y diagnostics · ? all keys · a about` |
+| Waiting for sudo | `◐ Waiting for sudo` | `⠋ Working…   3 logs   ? help` | `Enter your sudo password in the prompt to start the tunnel.` | `3 logs · ? all keys · q quit · a about` |
 | Connecting | `◐ Connecting` | same as waiting for sudo | `Starting the tunnel...` | same |
 | Disconnecting | `◐ Disconnecting` | same | `Stopping the tunnel...` | same |
-| Error | `✗ Error` | `[c] Retry   3 logs   2 servers` | `Something failed. Check the logs, then retry.` (red) | `c retry · r refresh · 1/2/3 pages · a about · ? all keys · q quit · y diagnostics · g gpa · Space toggle` |
-| No backend | `! No backend` | `[2] Servers   ? help` | `Install a client or choose another backend.` | `2 servers · ? all keys · 1/2/3 pages · q quit` (Setup page instead of the normal content) |
-| Unknown | `? Unknown` | `[r] Refresh   c connect   2 servers` | `Status unavailable (last update Ns ago). Press r to refresh.`, or `Status is stale (last update Ns ago). Press r to refresh.` once the age reaches 12 s | `r refresh · c connect · 1/2/3 pages · a about · ? all keys · q quit · y diagnostics · g gpa · Space toggle` |
+| Error | `✗ Error` | `[c] Retry   3 logs   2 servers` | `Something failed. Check the logs, then retry.` (red) | `c retry · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
+| No backend | `! No backend` | `[2] Servers   ? help` | `Install a client or choose another backend.` | `2 servers · ? all keys · 1/2/3 pages · q quit · a about` (Setup page instead of the normal content) |
+| Unknown | `? Unknown` | `[r] Refresh   c connect   2 servers` | `Status unavailable (last update Ns ago). Press r to refresh.`, or `Status is stale (last update Ns ago). Press r to refresh.` once the age reaches 12 s | `r refresh · c connect · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle` |
 
 `⠋ Working…` (an ASCII spinner when `GP_TUI_ASCII=1`) is yellow bold and acts
 as the action line: connect and disconnect are not offered while an operation
@@ -241,7 +241,7 @@ Key behaviour on this page:
   a warning notice `Disconnect before switching servers`; choosing the already
   active server shows `Server '<name>' is already active`.
 - `n`: create a server with an auto-generated unique name (e.g.
-  `profile-2`), save it, jump to Server settings and immediately open the
+  `server-2`), save it, jump to Server settings and immediately open the
   Portal editor. Blocked while connected/busy
   (`Disconnect before creating a server`).
 - `R`: inline rename. The selected row's name becomes an editable field with a
@@ -254,7 +254,7 @@ Key behaviour on this page:
   while the active server is connected/busy.
 
 Footer at 120 columns:
-`Enter activate · n/R/D servers · e settings · 1/2/3 pages · a about · ? all keys · j/k move/scroll · q quit`
+`Enter activate · n/R/D servers · e settings · ? all keys · j/k move/scroll · 1/2/3 pages · q quit · a about`
 (truncated to the terminal width; at 100 columns it ends with `· … ? more`).
 
 ---
@@ -342,8 +342,8 @@ Interaction:
 - `Esc` on this page returns to Servers.
 
 Footer at 120 columns:
-`Enter edit/cycle · b backend · 1/2/3 pages · a about · ? all keys · j/k move/scroll · q quit · g gateway · … ? more`
-(the full set fits from 121 columns; `g gateway`, `m mode` and `o OS` appear
+`Enter edit/cycle · b backend · ? all keys · j/k move/scroll · 1/2/3 pages · q quit · a about · g gateway`
+(the full set fits at 120 columns; `g gateway`, `m mode` and `o OS` appear
 when they fit).
 
 Side effects are reported as notices: `Backend: <pref>`,
@@ -404,7 +404,7 @@ Keys on this page:
 
 Title and footer examples:
 
-- Footer at 120 columns: `/ search · L load · 1/2/3 pages · a about · ? all keys · f follow · w wrap · Ctrl+d/u · j/k move/scroll · q quit`
+- Footer at 120 columns: `/ search · L load · ? all keys · f follow · w wrap · Ctrl+d/u · j/k move/scroll · 1/2/3 pages · q quit · a about`
 - Log file for the free backend: `~/.cache/gp-tui/gpclient.log`.
 
 ---
@@ -703,12 +703,12 @@ Environment: `GP_TUI_ASCII=1` (ASCII symbols/plain borders), `NO_COLOR=1`
 
 `~/.config/gp-tui/config.toml`, written atomically. A broken file is backed up
 as `config.toml.bak`; the app starts with defaults and reports
-`Config warning; see logs`. Legacy single-profile configs are migrated to a
-profile named `default`. The file still stores saved servers as `[[profiles]]`;
+`Config warning; see logs`. Legacy single-server configs are migrated to a
+server named `default`. The file still stores saved servers as `[[profiles]]`;
 this internal key is kept for compatibility, while the UI calls them servers.
-A brand-new install may have zero profiles: the Servers page then shows its
-empty state, and entering a portal from the startup prompt creates the
-`default` profile. Deleting the last profile is refused
+A brand-new install may have zero saved servers: the Servers page then shows
+its empty state, and entering a portal from the startup prompt creates the
+`default` server. Deleting the last server is refused
 (`At least one server is required`), so once one exists it stays.
 
 ```toml
@@ -763,7 +763,7 @@ trimmed here.
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-c connect · r refresh · 1/2/3 pages · a about · ? all keys · q quit · … ? more
+c connect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · … ? more
 ```
 
 ### Home, 120×32, connected (wide layout)
@@ -800,7 +800,7 @@ c connect · r refresh · 1/2/3 pages · a about · ? all keys · q quit · … 
 │                                                     ││                                                               │
 │                                                     ││                                                               │
 ╰─────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────╯
-d disconnect · r refresh · 1/2/3 pages · a about · ? all keys · q quit · y diagnostics · g gpa · Space toggle
+d disconnect · r refresh · ? all keys · 1/2/3 pages · q quit · a about · y diagnostics · g gpa · Space toggle
 ```
 
 (The left/right split is 46%/54%; long lines wrap inside each panel.)
@@ -833,7 +833,7 @@ d disconnect · r refresh · 1/2/3 pages · a about · ? all keys · q quit · y
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-Enter activate · n/R/D servers · e settings · 1/2/3 pages · a about · ? all keys · … ? more
+Enter activate · n/R/D servers · e settings · ? all keys · j/k move/scroll · 1/2/3 pages · … ? more
 ```
 
 ### Server settings, 100×28
@@ -866,7 +866,7 @@ Enter activate · n/R/D servers · e settings · 1/2/3 pages · a about · ? all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-Enter edit/cycle · b backend · 1/2/3 pages · a about · ? all keys · j/k move/scroll · … ? more
+Enter edit/cycle · b backend · ? all keys · j/k move/scroll · 1/2/3 pages · q quit · … ? more
 ```
 
 ### Logs, 100×24, following
@@ -895,7 +895,7 @@ Enter edit/cycle · b backend · 1/2/3 pages · a about · ? all keys · j/k mov
 │                                                                                                  █
 │                                                                                                  ↓
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-/ search · L load · 1/2/3 pages · a about · ? all keys · f follow · w wrap · Ctrl+d/u · … ? more
+/ search · L load · ? all keys · f follow · w wrap · Ctrl+d/u · j/k move/scroll · … ? more
 ```
 
 ### Logs search prompt

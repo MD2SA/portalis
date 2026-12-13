@@ -164,28 +164,28 @@ impl Migration {
     fn describe(&self) -> String {
         let mut notes = Vec::new();
         if self.legacy_migrated {
-            notes.push("migrated legacy settings to profile 'default'".to_string());
+            notes.push("migrated legacy settings to server 'default'".to_string());
         }
         if !self.legacy_discarded.is_empty() {
             notes.push(format!(
-                "ignored legacy {} because profiles are defined",
+                "ignored legacy {} because servers are defined",
                 self.legacy_discarded.join("/")
             ));
         }
         if self.dropped_profiles > 0 {
             notes.push(format!(
-                "removed {} profile(s) with an empty name",
+                "removed {} server(s) with an empty name",
                 self.dropped_profiles
             ));
         }
         if self.duplicate_profiles > 0 {
             notes.push(format!(
-                "removed {} duplicate profile(s)",
+                "removed {} duplicate server(s)",
                 self.duplicate_profiles
             ));
         }
         if self.lost_profiles {
-            notes.push("no usable profiles remained".to_string());
+            notes.push("no usable servers remained".to_string());
         }
         if notes.is_empty() {
             "normalized config".to_string()
@@ -655,7 +655,7 @@ impl Config {
     pub fn unique_profile_name(&self) -> String {
         let mut index = 1;
         loop {
-            let name = format!("profile-{index}");
+            let name = format!("server-{index}");
             if !self.profiles.iter().any(|profile| profile.name == name) {
                 return name;
             }
@@ -666,10 +666,10 @@ impl Config {
     pub fn add_profile(&mut self, name: String, portal: String) -> Result<(), String> {
         let name = name.trim().to_string();
         if name.is_empty() {
-            return Err("profile name cannot be empty".to_string());
+            return Err("server name cannot be empty".to_string());
         }
         if self.profiles.iter().any(|profile| profile.name == name) {
-            return Err(format!("profile '{name}' already exists"));
+            return Err(format!("server '{name}' already exists"));
         }
         self.profiles.push(Profile {
             name: name.clone(),
@@ -687,13 +687,13 @@ impl Config {
     pub fn rename_profile(&mut self, old: &str, new: &str) -> Result<(), String> {
         let new = new.trim();
         if new.is_empty() {
-            return Err("profile name cannot be empty".to_string());
+            return Err("server name cannot be empty".to_string());
         }
         if new != old && self.profiles.iter().any(|profile| profile.name == new) {
-            return Err(format!("profile '{new}' already exists"));
+            return Err(format!("server '{new}' already exists"));
         }
         let Some(profile) = self.profiles.iter_mut().find(|profile| profile.name == old) else {
-            return Err(format!("profile '{old}' not found"));
+            return Err(format!("server '{old}' not found"));
         };
         profile.name = new.to_string();
         if self.active == old {
@@ -994,7 +994,7 @@ portal = "vpn.example.com"
         let (config, warning) = Config::load_from(&path);
         let warning = warning.expect("unusable profiles should warn");
         assert!(warning.contains("empty name"));
-        assert!(warning.contains("no usable profiles"));
+        assert!(warning.contains("no usable servers"));
         assert!(config.profiles.is_empty());
         assert!(config.active.is_empty());
         assert_eq!(

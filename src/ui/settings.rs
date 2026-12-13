@@ -120,7 +120,7 @@ pub(super) fn draw_config_page(frame: &mut Frame, app: &App, area: Rect) {
         _ => "Force SSL when IPSec/UDP 4501 is blocked (official backend).".to_string(),
     };
     lines.push(Line::from(Span::styled(
-        description,
+        truncate(&description, inner_width),
         Style::default().fg(tint(Color::Gray)),
     )));
     lines.push(Line::from(Span::styled(

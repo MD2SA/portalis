@@ -242,7 +242,7 @@ avoid a prompt, and the free backend passes it as `--user` to `gpclient`. With
 `gpauth` cookies it is usually unnecessary. `mode`, `gateway` and `client_os`
 only affect the free backend. VPN passwords and MFA are handled by the browser;
 the sudo password is only passed to `sudo -v` from memory and is never persisted.
-Old single-profile configs are migrated automatically to a profile named
+Old single-server configs are migrated automatically to a server named
 `default`; the new fields default to `portal`, an empty gateway and `linux`.
 
 Writes are atomic. If `config.toml` cannot be parsed, the TUI keeps a copy at

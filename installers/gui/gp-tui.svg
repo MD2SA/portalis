@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Original gp-tui icon: a shield with a terminal prompt.
+
+  Created for this repository. It is not derived from GP Connect, Palo Alto
+  Networks or any other proprietary artwork, and no third-party icon asset is
+  reused here.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>gp-tui</title>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#18181b"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="25.5" fill="none" stroke="#27272a" stroke-width="1"/>
+  <path d="M64 18 L104 33 V62 C104 84.5 87.5 100.5 64 110 C40.5 100.5 24 84.5 24 62 V33 Z" fill="#3b82f6"/>
+  <path d="M46 52 L60 66 L46 80" fill="none" stroke="#f4f4f5" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68 80 H84" fill="none" stroke="#f4f4f5" stroke-width="7" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=gp-tui
+GenericName=GlobalProtect Client
+Comment=Unofficial GlobalProtect desktop client
+Exec=gp-gui
+Icon=gp-tui
+Terminal=false
+Categories=Network;Dialup;
+Keywords=VPN;GlobalProtect;Gateway;Portal;
+StartupNotify=true
+StartupWMClass=gp-tui

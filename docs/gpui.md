@@ -35,7 +35,7 @@ From the repository root:
 cargo run -p gp-gui
 ```
 
-To open Settings without the Home window:
+To open Settings at startup (Home remains available underneath):
 
 ```bash
 cargo run -p gp-gui -- --settings

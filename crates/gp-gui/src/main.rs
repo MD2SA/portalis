@@ -1,8 +1,8 @@
 //! GPUI desktop shell for gp-tui.
 //!
-//! This binary promotes the static visual prototype into the production shell.
-//! It loads the real `gp-tui` config and displays it read-only; connection
-//! actions and live status stay in the TUI until the next wave.
+//! This binary loads the real `gp-tui` config, displays it read-only and polls
+//! the live backend status on Home; connection actions stay in the TUI until
+//! the next wave.
 
 mod assets;
 mod config;
@@ -51,12 +51,10 @@ fn window_options(
     }
 }
 
-fn open_home(cx: &mut App, config: ConfigView, preview_connected: bool) {
+fn open_home(cx: &mut App, config: ConfigView) {
     let options = window_options(cx, HOME_WIDTH, HOME_HEIGHT, "gp-tui", false);
-    cx.open_window(options, move |_, cx| {
-        cx.new(|_| HomeView::new(config, preview_connected))
-    })
-    .detach_and_log_err(cx);
+    cx.open_window(options, move |_, cx| cx.new(|cx| HomeView::new(config, cx)))
+        .detach_and_log_err(cx);
 }
 
 pub(crate) fn open_settings(cx: &mut App, config: ConfigView) {
@@ -68,8 +66,6 @@ pub(crate) fn open_settings(cx: &mut App, config: ConfigView) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let settings_only = args.iter().any(|arg| arg == "--settings");
-    // Debug-only design review path. It never reports a real VPN session.
-    let preview_connected = args.iter().any(|arg| arg == "--preview-connected");
     let config = ConfigView::load();
 
     application()
@@ -80,7 +76,7 @@ fn main() {
             if settings_only {
                 open_settings(cx, config);
             } else {
-                open_home(cx, config, preview_connected);
+                open_home(cx, config);
             }
 
             cx.activate(true);

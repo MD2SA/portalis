@@ -9,10 +9,12 @@ use gp_tui::config::{Config, ConnectMode};
 /// Owned snapshot of the active profile, taken once when the app starts.
 #[derive(Debug, Clone)]
 pub struct ConfigView {
+    /// The full config, kept so the GUI can build an engine from the same
+    /// values the TUI would use.
+    config: Config,
     pub profile: Option<String>,
     pub portal: String,
     pub gateway: String,
-    pub server: String,
     pub mode: &'static str,
     pub client_os: &'static str,
     pub username: String,
@@ -25,10 +27,10 @@ impl ConfigView {
     /// Load the same file the TUI loads, including its migration warning.
     pub fn load() -> Self {
         let (config, notice) = Config::load();
-        Self::from_config(&config, notice)
+        Self::from_owned_config(config, notice)
     }
 
-    pub fn from_config(config: &Config, notice: Option<String>) -> Self {
+    fn from_owned_config(config: Config, notice: Option<String>) -> Self {
         let profile = config.active_profile();
         let mode = profile.map(|profile| profile.mode).unwrap_or_default();
         let portal = profile
@@ -37,30 +39,34 @@ impl ConfigView {
         let gateway = profile
             .map(|profile| profile.gateway.clone())
             .unwrap_or_default();
-        let server = match mode {
-            ConnectMode::Portal => portal.clone(),
-            ConnectMode::Gateway => config.effective_gateway(None),
-        };
         let backend = profile
             .map(|profile| profile.backend.clone())
             .unwrap_or_else(|| "auto".to_string());
         let preference = BackendPreference::parse(&backend);
+        let profile_name = profile.map(|profile| profile.name.clone());
+        let client_os = config.client_os().as_arg();
+        let username = config.username().to_string();
 
         Self {
-            profile: profile.map(|profile| profile.name.clone()),
+            config,
+            profile: profile_name,
             portal,
             gateway,
-            server,
             mode: match mode {
                 ConnectMode::Portal => "Portal",
                 ConnectMode::Gateway => "Gateway",
             },
-            client_os: config.client_os().as_arg(),
-            username: config.username().to_string(),
+            client_os,
+            username,
             backend_label: preference.label().to_string(),
             backend,
             notice,
         }
+    }
+
+    /// The full config behind this view. Used to build the status engine.
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
     pub fn profile_display(&self) -> &str {
@@ -73,10 +79,6 @@ impl ConfigView {
 
     pub fn gateway_display(&self) -> &str {
         display_or(&self.gateway, "(portal host)")
-    }
-
-    pub fn server_display(&self) -> &str {
-        display_or(&self.server, "Not configured")
     }
 
     pub fn username_display(&self) -> &str {

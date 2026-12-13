@@ -1,31 +1,117 @@
 //! Production Home window.
 //!
-//! The visual composition comes from the static prototype. All values now come
-//! from the real `gp-tui` config, but the connection state and actions are not
-//! wired in this wave: Connect stays a disabled ghost button and the window
-//! never claims an active session.
+//! The visual composition comes from the static prototype and the values now
+//! come from a live [`EngineSnapshot`]. A background refresh loop polls the
+//! backend off the UI thread; connection actions are still disabled in this
+//! wave.
 
+use std::time::Duration;
+
+use gp_tui::config::ConnectMode;
+use gp_tui::engine::{Engine, EngineSnapshot};
+use gp_tui::model::VpnState;
 use gpui::prelude::*;
-use gpui::{div, px, BoxShadow, Context, Div, Render, Stateful, Window};
+use gpui::{div, px, BoxShadow, Context, Div, Hsla, Render, Stateful, Task, Window};
 
 use crate::config::ConfigView;
 use crate::theme;
 use crate::ui;
 
+/// Fast enough to follow a sign-in or tunnel transition.
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// Slow enough to stay cheap while idle.
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+fn poll_interval(state: VpnState) -> Duration {
+    if state.is_active() {
+        ACTIVE_POLL_INTERVAL
+    } else {
+        IDLE_POLL_INTERVAL
+    }
+}
+
+fn state_tone(state: VpnState) -> Hsla {
+    match state {
+        VpnState::Connected => theme::success(),
+        VpnState::WaitingBrowser
+        | VpnState::WaitingSudo
+        | VpnState::Connecting
+        | VpnState::Disconnecting
+        | VpnState::NoBackend => theme::warning(),
+        VpnState::Error => theme::error(),
+        VpnState::Disconnected | VpnState::Unknown => theme::muted(),
+    }
+}
+
+fn mode_label(mode: ConnectMode) -> &'static str {
+    match mode {
+        ConnectMode::Portal => "Portal",
+        ConnectMode::Gateway => "Gateway",
+    }
+}
+
+fn mode_icon(mode: ConnectMode) -> &'static str {
+    match mode {
+        ConnectMode::Portal => "icons/globe.svg",
+        ConnectMode::Gateway => "icons/server.svg",
+    }
+}
+
+fn display_or(value: &str, fallback: &str) -> String {
+    if value.trim().is_empty() {
+        fallback.to_string()
+    } else {
+        value.to_string()
+    }
+}
+
 pub struct HomeView {
     config: ConfigView,
-    preview_connected: bool,
+    snapshot: EngineSnapshot,
     menu_open: bool,
     help_open: bool,
+    /// Dropping the view drops the task, which stops the polling loop.
+    _poll_task: Task<()>,
 }
 
 impl HomeView {
-    pub fn new(config: ConfigView, preview_connected: bool) -> Self {
+    pub fn new(config: ConfigView, cx: &mut Context<Self>) -> Self {
+        // `Engine::new` only detects the backend on PATH; the first real
+        // `client::snapshot` call runs in the background loop below.
+        let engine = Engine::new(config.config().clone());
+        let snapshot = engine.snapshot().clone();
+        let poll_task = cx.spawn(async move |this, cx| {
+            let mut engine = engine;
+            loop {
+                let (returned, snapshot) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        engine.refresh();
+                        let snapshot = engine.snapshot().clone();
+                        (engine, snapshot)
+                    })
+                    .await;
+                engine = returned;
+
+                let delay = poll_interval(snapshot.state);
+                let updated = this.update(cx, |this, cx| {
+                    this.snapshot = snapshot;
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+
+                cx.background_executor().timer(delay).await;
+            }
+        });
+
         Self {
             config,
-            preview_connected,
+            snapshot,
             menu_open: false,
             help_open: false,
+            _poll_task: poll_task,
         }
     }
 
@@ -34,8 +120,12 @@ impl HomeView {
         self.help_open = false;
     }
 
+    fn state(&self) -> VpnState {
+        self.snapshot.state
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let help_color = if self.config.notice.is_some() {
+        let help_color = if self.config.notice.is_some() || self.snapshot.error.is_some() {
             theme::warning()
         } else {
             theme::muted()
@@ -92,31 +182,28 @@ impl HomeView {
     }
 
     fn status_orb(&self) -> Div {
-        let connected = self.preview_connected;
-        let tone = if connected {
-            theme::success()
-        } else {
-            theme::muted()
-        };
-        let ring = if connected {
-            theme::success().alpha(0.32)
-        } else {
+        let state = self.state();
+        let neutral = matches!(state, VpnState::Disconnected | VpnState::Unknown);
+        let tone = state_tone(state);
+        let ring = if neutral {
             theme::border()
-        };
-        let middle_ring = if connected {
-            theme::success().alpha(0.20)
         } else {
+            tone.alpha(0.32)
+        };
+        let middle_ring = if neutral {
             theme::surface_raised()
-        };
-        let core_bg = if connected {
-            theme::success().alpha(0.09)
         } else {
+            tone.alpha(0.20)
+        };
+        let core_bg = if neutral {
             theme::bg()
-        };
-        let glow = if connected {
-            theme::success().alpha(0.16)
         } else {
+            tone.alpha(0.09)
+        };
+        let glow = if neutral {
             theme::shadow_soft()
+        } else {
+            tone.alpha(0.16)
         };
 
         div()
@@ -128,10 +215,10 @@ impl HomeView {
             .rounded_full()
             .border_1()
             .border_color(ring)
-            .bg(if connected {
-                theme::success().alpha(0.04)
-            } else {
+            .bg(if neutral {
                 theme::bg()
+            } else {
+                tone.alpha(0.04)
             })
             .shadow(vec![
                 BoxShadow::new(px(0.0), px(10.0), glow).blur_radius(px(26.0)),
@@ -146,10 +233,10 @@ impl HomeView {
                     .rounded_full()
                     .border_1()
                     .border_color(middle_ring)
-                    .bg(if connected {
-                        theme::success().alpha(0.06)
-                    } else {
+                    .bg(if neutral {
                         theme::surface()
+                    } else {
+                        tone.alpha(0.06)
                     })
                     .child(
                         div()
@@ -171,11 +258,7 @@ impl HomeView {
                     .top(px(8.0))
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(if connected {
-                        theme::success()
-                    } else {
-                        theme::accent()
-                    }),
+                    .bg(if neutral { theme::accent() } else { tone }),
             )
             .child(
                 div()
@@ -184,10 +267,10 @@ impl HomeView {
                     .top(px(100.0))
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(if connected {
-                        theme::success().alpha(0.5)
-                    } else {
+                    .bg(if neutral {
                         theme::border()
+                    } else {
+                        tone.alpha(0.5)
                     }),
             )
             .child(
@@ -197,47 +280,69 @@ impl HomeView {
                     .top(px(100.0))
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(if connected {
-                        theme::success().alpha(0.5)
-                    } else {
+                    .bg(if neutral {
                         theme::border()
+                    } else {
+                        tone.alpha(0.5)
                     }),
             )
     }
 
     fn state_title(&self) -> Div {
-        div()
-            .mt(px(13.0))
-            .text_size(px(21.0))
-            .line_height(px(26.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(theme::text())
-            .child(if self.preview_connected {
-                "Connected (preview)"
-            } else {
-                "Not Connected"
-            })
-    }
-
-    fn state_chip(&self) -> Div {
-        let (label, color, background, border) = if self.preview_connected {
-            (
-                "Design preview · no VPN session",
-                theme::warning(),
-                theme::warning_soft(),
-                theme::warning().alpha(0.30),
-            )
+        let state = self.state();
+        let color = if state.is_busy()
+            || matches!(
+                state,
+                VpnState::Connected | VpnState::Error | VpnState::NoBackend
+            ) {
+            state_tone(state)
         } else {
-            (
-                "Status not wired yet",
-                theme::muted(),
-                theme::surface(),
-                theme::border(),
-            )
+            theme::text()
         };
 
         div()
-            .mt(px(7.0))
+            .mt(px(11.0))
+            .text_size(px(21.0))
+            .line_height(px(26.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(state.label())
+    }
+
+    fn chip_label(&self) -> String {
+        match self.state() {
+            VpnState::Connected if !self.snapshot.details.uptime.is_empty() => {
+                format!("Active for {}", self.snapshot.details.uptime)
+            }
+            VpnState::Connected => "Tunnel established".to_string(),
+            VpnState::WaitingBrowser => "Complete SSO/MFA in your browser".to_string(),
+            VpnState::WaitingSudo => "Enter your sudo password".to_string(),
+            VpnState::Connecting => "Starting the tunnel".to_string(),
+            VpnState::Disconnecting => "Stopping the tunnel".to_string(),
+            VpnState::Error => "Connection error".to_string(),
+            VpnState::NoBackend => "No backend installed".to_string(),
+            VpnState::Unknown => "Status unavailable".to_string(),
+            VpnState::Disconnected => self.gateway_label(),
+        }
+    }
+
+    fn state_chip(&self) -> Div {
+        let state = self.state();
+        let neutral = matches!(state, VpnState::Disconnected | VpnState::Unknown);
+        let tone = state_tone(state);
+        let background = if neutral {
+            theme::surface()
+        } else {
+            tone.alpha(0.10)
+        };
+        let border = if neutral {
+            theme::border()
+        } else {
+            tone.alpha(0.30)
+        };
+
+        div()
+            .mt(px(6.0))
             .h(px(27.0))
             .px(px(10.0))
             .flex()
@@ -249,17 +354,13 @@ impl HomeView {
             .bg(background)
             .text_size(px(11.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(color)
-            .child(ui::dot(5.0, color))
-            .child(label)
+            .text_color(if neutral { theme::muted() } else { tone })
+            .child(ui::dot(5.0, if neutral { theme::muted() } else { tone }))
+            .child(self.chip_label())
     }
 
     fn server_type_badge(&self) -> Div {
-        let glyph = if self.config.mode == "Gateway" {
-            "icons/server.svg"
-        } else {
-            "icons/globe.svg"
-        };
+        let mode = self.snapshot.mode;
 
         div()
             .h(px(24.0))
@@ -273,16 +374,17 @@ impl HomeView {
             .bg(theme::surface())
             .text_size(px(11.0))
             .text_color(theme::text())
-            .child(ui::icon(glyph, 11.0, theme::muted()))
-            .child(self.config.mode)
+            .child(ui::icon(mode_icon(mode), 11.0, theme::muted()))
+            .child(mode_label(mode))
     }
 
     fn server_block(&self) -> Div {
-        if self.preview_connected {
+        if self.state() == VpnState::Connected {
             return self.connected_server_card();
         }
 
-        let configured = self.config.server_display() != "Not configured";
+        let server = self.server_address();
+        let configured = server != "Not configured";
 
         div()
             .w_full()
@@ -311,14 +413,14 @@ impl HomeView {
                     .gap(px(9.0))
                     .rounded(px(9.0))
                     .border_1()
-                    .border_color(theme::border())
+                    .border_color(if self.snapshot.installed {
+                        theme::border()
+                    } else {
+                        theme::warning().alpha(0.40)
+                    })
                     .bg(theme::surface())
                     .child(ui::icon(
-                        if self.config.mode == "Gateway" {
-                            "icons/server.svg"
-                        } else {
-                            "icons/globe.svg"
-                        },
+                        mode_icon(self.snapshot.mode),
                         15.0,
                         theme::muted(),
                     ))
@@ -333,7 +435,7 @@ impl HomeView {
                             } else {
                                 theme::muted()
                             })
-                            .child(self.config.server_display().to_string()),
+                            .child(server),
                     )
                     .child(
                         div()
@@ -344,114 +446,279 @@ impl HomeView {
             )
             .child(
                 div()
-                    .mt(px(8.0))
+                    .mt(px(6.0))
                     .flex()
                     .flex_col()
-                    .gap(px(3.0))
-                    .child(self.detail_row("Profile", self.config.profile_display().to_string()))
-                    .child(self.detail_row("Backend", self.config.backend_display())),
+                    .gap(px(2.0))
+                    .child(self.detail_pair(
+                        "Profile",
+                        self.profile_display(),
+                        "Mode",
+                        mode_label(self.snapshot.mode).to_string(),
+                    ))
+                    .child(self.detail_row("Portal", self.portal_display()))
+                    .child(self.detail_row("Gateway", self.gateway_label())),
             )
     }
 
     fn connected_server_card(&self) -> Div {
         div()
             .w_full()
-            .overflow_hidden()
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::surface_raised())
             .child(
                 div()
-                    .h(px(44.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .border_b_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .rounded(px(10.0))
+                    .border_1()
                     .border_color(theme::border())
+                    .bg(theme::surface_raised())
                     .child(
                         div()
-                            .w(px(64.0))
-                            .text_size(px(11.0))
-                            .text_color(theme::muted())
-                            .child("Gateway"),
+                            .h(px(44.0))
+                            .px(px(12.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .border_b_1()
+                            .border_color(theme::border())
+                            .child(
+                                div()
+                                    .w(px(64.0))
+                                    .text_size(px(11.0))
+                                    .text_color(theme::muted())
+                                    .child("Gateway"),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child(self.live_gateway()),
+                            ),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(self.config.gateway_display().to_string()),
+                            .h(px(44.0))
+                            .px(px(12.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w(px(64.0))
+                                    .text_size(px(11.0))
+                                    .text_color(theme::muted())
+                                    .child("Server"),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(12.5))
+                                    .child(self.portal_display()),
+                            ),
                     ),
             )
             .child(
                 div()
-                    .h(px(44.0))
-                    .px(px(12.0))
+                    .mt(px(6.0))
                     .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(64.0))
-                            .text_size(px(11.0))
-                            .text_color(theme::muted())
-                            .child("Server"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .child(self.config.server_display().to_string()),
-                    ),
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(self.detail_pair(
+                        "IP",
+                        display_or(&self.snapshot.details.ip, "—"),
+                        "Protocol",
+                        display_or(&self.snapshot.details.protocol, "—"),
+                    ))
+                    .child(self.detail_pair(
+                        "Profile",
+                        self.profile_display(),
+                        "Mode",
+                        mode_label(self.snapshot.mode).to_string(),
+                    )),
             )
     }
 
+    /// Full-width label/value line, kept compact so the fixed 360x500 window
+    /// can show every config field without scrolling.
     fn detail_row(&self, label: &'static str, value: String) -> Div {
         div()
+            .h(px(13.0))
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .gap(px(8.0))
             .text_size(px(10.5))
-            .child(div().text_color(theme::muted()).child(label))
+            .line_height(px(13.0))
+            .child(
+                div()
+                    .w(px(46.0))
+                    .flex_none()
+                    .text_size(px(9.5))
+                    .line_height(px(13.0))
+                    .text_color(theme::muted())
+                    .child(label),
+            )
             .child(
                 div()
                     .flex_1()
                     .truncate()
-                    .text_right()
                     .text_color(theme::text())
                     .child(value),
             )
     }
 
+    /// Two compact label/value cells on one line.
+    fn detail_pair(
+        &self,
+        left_label: &'static str,
+        left_value: String,
+        right_label: &'static str,
+        right_value: String,
+    ) -> Div {
+        div()
+            .h(px(13.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(self.detail_cell(left_label, left_value))
+            .child(self.detail_cell(right_label, right_value))
+    }
+
+    fn detail_cell(&self, label: &'static str, value: String) -> Div {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .text_size(px(10.5))
+            .line_height(px(13.0))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(9.5))
+                    .line_height(px(13.0))
+                    .text_color(theme::muted())
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_color(theme::text())
+                    .child(value),
+            )
+    }
+
+    fn server_address(&self) -> String {
+        match self.snapshot.mode {
+            ConnectMode::Portal => self.portal_display(),
+            ConnectMode::Gateway => {
+                let gateway = self.effective_gateway();
+                if gateway.is_empty() {
+                    "Not configured".to_string()
+                } else {
+                    gateway
+                }
+            }
+        }
+    }
+
+    /// Gateway as the TUI resolves it: the profile gateway, falling back to the
+    /// portal host in direct-gateway mode.
+    fn effective_gateway(&self) -> String {
+        if !self.snapshot.gateway.trim().is_empty() {
+            self.snapshot.gateway.clone()
+        } else if self.snapshot.mode == ConnectMode::Gateway {
+            self.snapshot.portal.clone()
+        } else {
+            String::new()
+        }
+    }
+
+    fn gateway_label(&self) -> String {
+        match self.snapshot.mode {
+            ConnectMode::Portal => "Auto select".to_string(),
+            ConnectMode::Gateway => {
+                let gateway = self.effective_gateway();
+                if gateway.is_empty() {
+                    "Auto select".to_string()
+                } else {
+                    gateway
+                }
+            }
+        }
+    }
+
+    /// Prefer the live gateway reported by the backend once connected.
+    fn live_gateway(&self) -> String {
+        if self.snapshot.details.gateway.trim().is_empty() {
+            self.gateway_label()
+        } else {
+            self.snapshot.details.gateway.clone()
+        }
+    }
+
+    fn portal_display(&self) -> String {
+        display_or(&self.snapshot.portal, "Not configured")
+    }
+
+    fn profile_display(&self) -> String {
+        display_or(&self.snapshot.active_profile, "No profile")
+    }
+
+    fn backend_summary(&self) -> String {
+        format!(
+            "{} · {}",
+            self.snapshot.backend_label,
+            self.snapshot.preference.label()
+        )
+    }
+
+    fn error_notice(&self) -> Option<Div> {
+        let error = self.snapshot.error.as_ref()?;
+        let tone = if self.state() == VpnState::Error {
+            theme::error()
+        } else {
+            theme::warning()
+        };
+
+        Some(
+            div()
+                .mt(px(5.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(9.5))
+                .line_height(px(12.0))
+                .text_color(tone)
+                .child(ui::icon("icons/info.svg", 10.0, tone))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .child(error.clone()),
+                ),
+        )
+    }
+
     fn primary_action(&self) -> Div {
-        let (id, label) = if self.preview_connected {
+        let (id, label) = if self.state() == VpnState::Connected {
             ("home-disconnect", "Disconnect")
         } else {
             ("home-connect", "Connect")
         };
-        let (notice, notice_color) = if self.preview_connected {
-            (
-                "Design preview only — no VPN session is active.",
-                theme::warning(),
-            )
-        } else {
-            (
-                "Connection actions arrive in the next GPUI wave.",
-                theme::muted(),
-            )
-        };
 
         div()
-            .mt(px(10.0))
+            .mt(px(7.0))
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .child(
                 div()
                     .id(id)
@@ -474,9 +741,10 @@ impl HomeView {
             .child(
                 div()
                     .text_size(px(9.5))
-                    .text_color(notice_color)
+                    .line_height(px(12.0))
+                    .text_color(theme::muted())
                     .text_center()
-                    .child(notice),
+                    .child("Actions arrive next wave"),
             )
     }
 
@@ -507,19 +775,33 @@ impl HomeView {
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.0))
                     .text_size(px(10.0))
-                    .text_color(theme::muted())
-                    .child(format!("v{}", gp_tui::VERSION)),
+                    .text_color(if self.snapshot.installed {
+                        theme::muted()
+                    } else {
+                        theme::warning()
+                    })
+                    .child(ui::dot(
+                        4.0,
+                        if self.snapshot.installed {
+                            theme::success()
+                        } else {
+                            theme::warning()
+                        },
+                    ))
+                    .child(div().truncate().child(self.backend_summary())),
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
                     .text_size(px(10.0))
                     .text_color(theme::muted())
-                    .child(ui::icon("icons/lock-keyhole.svg", 10.0, theme::muted()))
-                    .child("Read-only"),
+                    .child(format!("v{}", gp_tui::VERSION)),
             )
     }
 
@@ -699,7 +981,7 @@ impl HomeView {
                     .line_height(px(16.5))
                     .text_color(theme::muted())
                     .child(
-                        "Read-only visual shell. It loads your real gp-tui config, but connection status and actions are not wired yet — no VPN session is running.",
+                        "Read-only visual shell. It loads your real gp-tui config and polls the live backend status; connect and disconnect actions arrive in the next wave.",
                     ),
             )
             .when_some(self.config.notice.clone(), |this, notice| {
@@ -761,21 +1043,20 @@ impl HomeView {
     }
 
     fn body(&self, cx: &mut Context<Self>) -> Div {
-        let action = self.primary_action();
-
         div()
             .flex()
             .flex_col()
             .flex_1()
             .items_center()
-            .pt(px(12.0))
+            .pt(px(4.0))
             .child(self.status_orb())
             .child(self.state_title())
             .child(self.state_chip())
             .child(div().flex_1())
             .child(self.server_block())
-            .child(action)
-            .child(self.footer(cx).mt(px(9.0)))
+            .when_some(self.error_notice(), |this, notice| this.child(notice))
+            .child(self.primary_action())
+            .child(self.footer(cx).mt(px(5.0)))
     }
 }
 
@@ -801,5 +1082,32 @@ impl Render for HomeView {
             .when(overlays_open, |this| this.child(self.overlay(cx)))
             .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
             .when(self.help_open, |this| this.child(self.help_card(cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polls_fast_while_active_and_slow_while_idle() {
+        for state in [
+            VpnState::Connected,
+            VpnState::WaitingBrowser,
+            VpnState::WaitingSudo,
+            VpnState::Connecting,
+            VpnState::Disconnecting,
+        ] {
+            assert_eq!(poll_interval(state), ACTIVE_POLL_INTERVAL, "{state:?}");
+        }
+
+        for state in [
+            VpnState::Disconnected,
+            VpnState::Error,
+            VpnState::NoBackend,
+            VpnState::Unknown,
+        ] {
+            assert_eq!(poll_interval(state), IDLE_POLL_INTERVAL, "{state:?}");
+        }
     }
 }

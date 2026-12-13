@@ -1,32 +1,264 @@
 //! Production Home window.
 //!
-//! The visual composition comes from the static prototype and the values now
-//! come from a live [`EngineSnapshot`]. A background refresh loop polls the
-//! backend off the UI thread; connection actions are still disabled in this
-//! wave.
+//! The visual composition comes from the static prototype and the values come
+//! from a live [`EngineSnapshot`]. A dedicated worker thread owns the engine and
+//! receives commands over a channel; this view only holds a snapshot and the
+//! worker handle, and drains updates on a short UI timer.
 
 use std::time::Duration;
 
 use gp_tui::config::ConnectMode;
-use gp_tui::engine::{Engine, EngineSnapshot};
+use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
 use gpui::prelude::*;
-use gpui::{div, px, BoxShadow, Context, Div, Hsla, Render, Stateful, Task, Window};
+use gpui::{
+    div, px, BoxShadow, ClickEvent, Context, CursorStyle, Div, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, Render, Stateful, Task, Window,
+};
 
 use crate::config::ConfigView;
 use crate::theme;
 use crate::ui;
+use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
 
-/// Fast enough to follow a sign-in or tunnel transition.
-const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
-/// Slow enough to stay cheap while idle.
-const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// How often the GUI drains finished engine work. The worker itself polls the
+/// backend on the 2s active / 5s idle cadence; this timer only moves messages
+/// across the thread boundary.
+const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
+/// Keep a bounded local history for the future log window.
+const MAX_LOG_LINES: usize = 200;
 
-fn poll_interval(state: VpnState) -> Duration {
-    if state.is_active() {
-        ACTIVE_POLL_INTERVAL
-    } else {
-        IDLE_POLL_INTERVAL
+/// What the primary button should send to the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimaryCommand {
+    Connect,
+    Disconnect,
+    CancelAuth,
+}
+
+/// Presentation and command mapping for the current connection state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrimaryAction {
+    pub command: Option<PrimaryCommand>,
+    pub label: &'static str,
+    pub enabled: bool,
+    pub hint: Option<&'static str>,
+}
+
+/// Pure state -> primary action mapping, kept separate for tests and so the
+/// click handler can never act on a stale label.
+pub fn primary_action(state: VpnState) -> PrimaryAction {
+    match state {
+        VpnState::Disconnected | VpnState::Unknown | VpnState::Error => PrimaryAction {
+            command: Some(PrimaryCommand::Connect),
+            label: "Connect",
+            enabled: true,
+            hint: None,
+        },
+        VpnState::NoBackend => PrimaryAction {
+            command: Some(PrimaryCommand::Connect),
+            label: "Connect",
+            enabled: false,
+            hint: Some("Install globalprotect or globalprotect-openconnect"),
+        },
+        VpnState::Connected => PrimaryAction {
+            command: Some(PrimaryCommand::Disconnect),
+            label: "Disconnect",
+            enabled: true,
+            hint: None,
+        },
+        VpnState::WaitingBrowser => PrimaryAction {
+            command: Some(PrimaryCommand::CancelAuth),
+            label: "Cancel sign-in",
+            enabled: true,
+            hint: Some("Complete SSO/MFA in your browser"),
+        },
+        VpnState::WaitingSudo => PrimaryAction {
+            command: None,
+            label: "Waiting for sudo",
+            enabled: false,
+            hint: Some("Enter the sudo password in the prompt"),
+        },
+        VpnState::Connecting => PrimaryAction {
+            command: None,
+            label: "Connecting…",
+            enabled: false,
+            hint: Some("Starting the tunnel"),
+        },
+        VpnState::Disconnecting => PrimaryAction {
+            command: None,
+            label: "Disconnecting…",
+            enabled: false,
+            hint: Some("Stopping the tunnel"),
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeTone {
+    Info,
+    Success,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub tone: NoticeTone,
+}
+
+impl Notice {
+    fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: NoticeTone::Info,
+        }
+    }
+
+    fn success(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: NoticeTone::Success,
+        }
+    }
+
+    fn warning(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: NoticeTone::Warning,
+        }
+    }
+}
+
+/// The open sudo prompt. `password` only lives here until Submit moves it into
+/// the worker command channel; it is never logged or copied into the snapshot.
+///
+/// Deliberately not `Debug`: a derived formatter would print the password.
+#[derive(PartialEq, Eq)]
+pub struct SudoPrompt {
+    pub purpose: SudoPurpose,
+    pub password: String,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl SudoPrompt {
+    fn new(purpose: SudoPurpose) -> Self {
+        Self {
+            purpose,
+            password: String::new(),
+            busy: false,
+            error: None,
+        }
+    }
+}
+
+impl Drop for SudoPrompt {
+    fn drop(&mut self) {
+        // Overwrite the heap buffer before releasing it. Submit already moves
+        // the buffer into the worker, so this only fires for cancellations,
+        // replacements and a closed window.
+        let mut bytes = std::mem::take(&mut self.password).into_bytes();
+        bytes.fill(0);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptChange {
+    None,
+    Opened,
+    Closed,
+}
+
+/// Reducer for engine events that do not belong in the immutable snapshot:
+/// the sudo prompt, the live notice line and the (future) log history.
+#[derive(Default)]
+pub struct HomeEvents {
+    pub prompt: Option<SudoPrompt>,
+    pub notice: Option<Notice>,
+    #[allow(dead_code)] // Kept for the log window; not rendered yet.
+    logs: Vec<String>,
+}
+
+impl HomeEvents {
+    /// Apply a worker update and report whether the sudo prompt appeared or
+    /// disappeared because of it.
+    pub fn apply_update(
+        &mut self,
+        state: VpnState,
+        sudo_purpose: Option<SudoPurpose>,
+        events: &[EngineEvent],
+    ) -> PromptChange {
+        let was_open = self.prompt.is_some();
+        for event in events {
+            self.apply_event(event);
+        }
+        self.sync_prompt(state, sudo_purpose);
+
+        match (was_open, self.prompt.is_some()) {
+            (false, true) => PromptChange::Opened,
+            (true, false) => PromptChange::Closed,
+            _ => PromptChange::None,
+        }
+    }
+
+    fn apply_event(&mut self, event: &EngineEvent) {
+        match event {
+            EngineEvent::AuthStarted => {
+                self.notice = Some(Notice::info("Browser sign-in started"));
+            }
+            EngineEvent::SudoRequired { purpose } => {
+                self.prompt = Some(SudoPrompt::new(*purpose));
+                self.notice = Some(Notice::warning(format!(
+                    "sudo password required to {}",
+                    purpose.label()
+                )));
+            }
+            EngineEvent::Connected => {
+                self.prompt = None;
+                self.notice = Some(Notice::success("Tunnel connected"));
+            }
+            EngineEvent::Disconnected => {
+                self.prompt = None;
+                self.notice = Some(Notice::info("Disconnected"));
+            }
+            EngineEvent::Error(message) => {
+                self.notice = None;
+                if let Some(prompt) = self.prompt.as_mut() {
+                    prompt.busy = false;
+                    prompt.error = Some(message.clone());
+                }
+            }
+            EngineEvent::Log(line) => {
+                if self.logs.len() == MAX_LOG_LINES {
+                    self.logs.remove(0);
+                }
+                self.logs.push(line.clone());
+            }
+            EngineEvent::StateChanged(state) => {
+                if *state != VpnState::WaitingSudo {
+                    self.prompt = None;
+                }
+                if *state == VpnState::WaitingBrowser {
+                    self.notice = Some(Notice::info("Waiting for browser sign-in"));
+                }
+            }
+        }
+    }
+
+    /// A poll can report `WaitingSudo` without a fresh event (for example when
+    /// the GUI starts while the TUI is already waiting). Use the worker's
+    /// `sudo_purpose` to open the prompt in that case.
+    fn sync_prompt(&mut self, state: VpnState, sudo_purpose: Option<SudoPurpose>) {
+        if state != VpnState::WaitingSudo {
+            self.prompt = None;
+            return;
+        }
+        match (&mut self.prompt, sudo_purpose) {
+            (Some(prompt), Some(purpose)) => prompt.purpose = purpose,
+            (None, Some(purpose)) => self.prompt = Some(SudoPrompt::new(purpose)),
+            _ => {}
+        }
     }
 }
 
@@ -67,51 +299,175 @@ fn display_or(value: &str, fallback: &str) -> String {
 
 pub struct HomeView {
     config: ConfigView,
+    worker: WorkerHandle,
     snapshot: EngineSnapshot,
+    events: HomeEvents,
+    root_focus: FocusHandle,
+    sudo_focus: FocusHandle,
     menu_open: bool,
     help_open: bool,
-    /// Dropping the view drops the task, which stops the polling loop.
-    _poll_task: Task<()>,
+    /// Dropping the task stops the UI timer; dropping the view drops the
+    /// worker handle, which stops and joins the engine thread.
+    _worker_task: Task<()>,
 }
 
 impl HomeView {
     pub fn new(config: ConfigView, cx: &mut Context<Self>) -> Self {
-        // `Engine::new` only detects the backend on PATH; the first real
-        // `client::snapshot` call runs in the background loop below.
+        // `Engine::new` only detects the backend on PATH; the worker runs the
+        // first real `client::snapshot` poll on its own thread.
         let engine = Engine::new(config.config().clone());
         let snapshot = engine.snapshot().clone();
-        let poll_task = cx.spawn(async move |this, cx| {
-            let mut engine = engine;
-            loop {
-                let (returned, snapshot) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        engine.refresh();
-                        let snapshot = engine.snapshot().clone();
-                        (engine, snapshot)
-                    })
-                    .await;
-                engine = returned;
+        let worker = WorkerHandle::spawn(engine);
+        let root_focus = cx.focus_handle();
+        let sudo_focus = cx.focus_handle();
 
-                let delay = poll_interval(snapshot.state);
-                let updated = this.update(cx, |this, cx| {
-                    this.snapshot = snapshot;
-                    cx.notify();
-                });
-                if updated.is_err() {
-                    break;
+        let worker_task = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(WORKER_PUMP_INTERVAL).await;
+
+            let updated = this.update_in(cx, |this, window, cx| {
+                let mut changed = false;
+                let mut prompt_opened = false;
+                let mut prompt_closed = false;
+
+                while let Some(message) = this.worker.try_recv() {
+                    changed = true;
+                    match message {
+                        WorkerMessage::Update(update) => match this.apply_update(*update) {
+                            PromptChange::Opened => prompt_opened = true,
+                            PromptChange::Closed => prompt_closed = true,
+                            PromptChange::None => {}
+                        },
+                        WorkerMessage::CommandFailed(error) => {
+                            if let Some(prompt) = this.events.prompt.as_mut() {
+                                prompt.busy = false;
+                                prompt.error = Some(error);
+                            }
+                        }
+                    }
                 }
 
-                cx.background_executor().timer(delay).await;
+                if prompt_opened && this.events.prompt.is_some() {
+                    this.close_overlays();
+                    window.focus(&this.sudo_focus, cx);
+                } else if prompt_closed && this.events.prompt.is_none() {
+                    window.focus(&this.root_focus, cx);
+                }
+                if changed {
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                break;
             }
         });
 
         Self {
             config,
+            worker,
             snapshot,
+            events: HomeEvents::default(),
+            root_focus,
+            sudo_focus,
             menu_open: false,
             help_open: false,
-            _poll_task: poll_task,
+            _worker_task: worker_task,
+        }
+    }
+
+    /// Merge one engine update into the view state.
+    fn apply_update(&mut self, update: WorkerUpdate) -> PromptChange {
+        let change =
+            self.events
+                .apply_update(update.snapshot.state, update.sudo_purpose, &update.events);
+        self.snapshot = update.snapshot;
+        change
+    }
+
+    /// Send the action behind the primary button; the enabled flag and command
+    /// both come from [`primary_action`] so the label and action cannot drift.
+    fn on_primary_click(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let action = primary_action(self.state());
+        if !action.enabled {
+            return;
+        }
+        match action.command {
+            Some(PrimaryCommand::Connect) => {
+                self.events.notice = None;
+                self.worker.connect();
+            }
+            Some(PrimaryCommand::Disconnect) => {
+                self.events.notice = None;
+                self.worker.disconnect();
+            }
+            Some(PrimaryCommand::CancelAuth) => self.worker.cancel_auth(),
+            None => return,
+        }
+        cx.notify();
+    }
+
+    fn submit_sudo(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.events.prompt.as_mut() else {
+            return;
+        };
+        if prompt.busy {
+            return;
+        }
+        if prompt.password.is_empty() {
+            prompt.error = Some("password cannot be empty".to_string());
+            cx.notify();
+            return;
+        }
+
+        // Move the buffer into the worker: no clone, and the engine zeroes the
+        // bytes after `sudo -S -v` finishes.
+        let password = std::mem::take(&mut prompt.password);
+        prompt.busy = true;
+        prompt.error = None;
+        self.worker.submit_sudo(password.into_bytes());
+        cx.notify();
+    }
+
+    fn cancel_sudo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.events.prompt.take().is_some() {
+            self.worker.cancel_auth();
+        }
+        window.focus(&self.root_focus, cx);
+        cx.notify();
+    }
+
+    fn on_sudo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.events.prompt.is_none() {
+            return;
+        }
+
+        match event.keystroke.key.as_str() {
+            "escape" => self.cancel_sudo(window, cx),
+            "enter" => self.submit_sudo(cx),
+            "backspace" => {
+                if let Some(prompt) = self.events.prompt.as_mut() {
+                    prompt.password.pop();
+                    prompt.error = None;
+                    cx.notify();
+                }
+            }
+            _ => {
+                let modifiers = &event.keystroke.modifiers;
+                if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+                    return;
+                }
+                let Some(text) = event.keystroke.key_char.as_deref() else {
+                    return;
+                };
+                let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                if printable.is_empty() {
+                    return;
+                }
+                if let Some(prompt) = self.events.prompt.as_mut() {
+                    prompt.password.push_str(&printable);
+                    prompt.error = None;
+                }
+                cx.notify();
+            }
         }
     }
 
@@ -706,11 +1062,39 @@ impl HomeView {
         )
     }
 
-    fn primary_action(&self) -> Div {
-        let (id, label) = if self.state() == VpnState::Connected {
-            ("home-disconnect", "Disconnect")
+    fn primary_button(&self, cx: &mut Context<Self>) -> Div {
+        let action = primary_action(self.state());
+        let glyph = match action.command {
+            Some(PrimaryCommand::CancelAuth) => "icons/x.svg",
+            _ => "icons/power.svg",
+        };
+        let text_color = if action.enabled {
+            theme::text()
         } else {
-            ("home-connect", "Connect")
+            theme::muted().alpha(0.65)
+        };
+
+        let (hint, hint_color) = if let Some(hint) = action.hint {
+            let tone = if self.state() == VpnState::NoBackend {
+                theme::warning()
+            } else {
+                theme::muted()
+            };
+            (hint.to_string(), tone)
+        } else if self.snapshot.error.is_none() {
+            match self.events.notice.as_ref() {
+                Some(notice) => (
+                    notice.text.clone(),
+                    match notice.tone {
+                        NoticeTone::Success => theme::success(),
+                        NoticeTone::Warning => theme::warning(),
+                        NoticeTone::Info => theme::muted(),
+                    },
+                ),
+                None => (String::new(), theme::muted()),
+            }
+        } else {
+            (String::new(), theme::muted())
         };
 
         div()
@@ -721,7 +1105,7 @@ impl HomeView {
             .gap(px(5.0))
             .child(
                 div()
-                    .id(id)
+                    .id("home-primary")
                     .h(px(44.0))
                     .w_full()
                     .flex()
@@ -730,21 +1114,32 @@ impl HomeView {
                     .gap(px(8.0))
                     .rounded(px(10.0))
                     .border_1()
-                    .border_color(theme::border())
+                    .border_color(if action.enabled {
+                        theme::border()
+                    } else {
+                        theme::border().alpha(0.6)
+                    })
                     .bg(theme::surface_raised())
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme::muted())
-                    .child(ui::icon("icons/power.svg", 15.0, theme::muted()))
-                    .child(label),
+                    .text_color(text_color)
+                    .when(action.enabled, |this| {
+                        this.cursor_pointer()
+                            .hover(|this| this.bg(theme::border().alpha(0.55)))
+                            .on_click(cx.listener(Self::on_primary_click))
+                    })
+                    .child(ui::icon(glyph, 15.0, text_color))
+                    .child(action.label),
             )
             .child(
                 div()
+                    .h(px(12.0))
                     .text_size(px(9.5))
                     .line_height(px(12.0))
-                    .text_color(theme::muted())
+                    .text_color(hint_color)
                     .text_center()
-                    .child("Actions arrive next wave"),
+                    .truncate()
+                    .child(hint),
             )
     }
 
@@ -862,6 +1257,20 @@ impl HomeView {
                 BoxShadow::new(px(0.0), px(16.0), theme::shadow_soft()).blur_radius(px(32.0)),
                 BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
             ])
+            .child(
+                Self::menu_row(
+                    "menu-refresh",
+                    "icons/rotate-ccw.svg",
+                    "Refresh status",
+                    None,
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_overlays();
+                    this.worker.refresh();
+                    cx.notify();
+                })),
+            )
             .child(Self::menu_row(
                 "menu-details",
                 "icons/activity.svg",
@@ -981,7 +1390,7 @@ impl HomeView {
                     .line_height(px(16.5))
                     .text_color(theme::muted())
                     .child(
-                        "Read-only visual shell. It loads your real gp-tui config and polls the live backend status; connect and disconnect actions arrive in the next wave.",
+                        "Native GPUI shell. It loads your real gp-tui config and drives the same gpauth/gpclient backend as the TUI, including the sudo prompt.",
                     ),
             )
             .when_some(self.config.notice.clone(), |this, notice| {
@@ -1042,6 +1451,231 @@ impl HomeView {
             }))
     }
 
+    /// Modal sudo prompt. The password lives only in this struct until Submit
+    /// moves it into the worker; the field shows bullets and is never logged.
+    fn sudo_modal(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let Some(prompt) = self.events.prompt.as_ref() else {
+            return div();
+        };
+
+        let masked = "•".repeat(prompt.password.chars().count());
+        let empty = prompt.password.is_empty();
+        let busy = prompt.busy;
+        let can_submit = !busy && !empty;
+        let purpose = prompt.purpose.label();
+        let focused = self.sudo_focus.is_focused(window);
+
+        div()
+            .absolute()
+            .top(px(-14.0))
+            .left(px(-20.0))
+            .w(px(400.0))
+            .h(px(530.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::bg().alpha(0.66))
+            // Swallow clicks outside the card so the main window stays inert.
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .child(
+                div()
+                    .w(px(312.0))
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
+                            .blur_radius(px(36.0)),
+                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                    ])
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .child(
+                                div()
+                                    .size(px(30.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::surface_raised())
+                                    .child(ui::icon(
+                                        "icons/lock-keyhole.svg",
+                                        15.0,
+                                        theme::accent(),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme::text())
+                                            .child("sudo password"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(theme::muted())
+                                            .child(format!("Required to {purpose} the tunnel")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("sudo-close")
+                                    .size(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.0))
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_sudo(window, cx);
+                                    }))
+                                    .child(ui::icon("icons/x.svg", 13.0, theme::muted())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("sudo-password")
+                            .track_focus(&self.sudo_focus)
+                            .h(px(40.0))
+                            .px(px(11.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(if focused {
+                                theme::accent_line()
+                            } else {
+                                theme::border()
+                            })
+                            .bg(theme::bg())
+                            .cursor(CursorStyle::IBeam)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.sudo_focus, cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .on_key_down(cx.listener(Self::on_sudo_key))
+                            .child(ui::icon("icons/key-round.svg", 14.0, theme::muted()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .text_color(if empty { theme::muted() } else { theme::text() })
+                                    .child(if busy {
+                                        "Authenticating…".to_string()
+                                    } else if empty {
+                                        "Password".to_string()
+                                    } else {
+                                        masked
+                                    }),
+                            )
+                            .when(focused && !busy, |this| {
+                                this.child(div().w(px(1.5)).h(px(16.0)).bg(theme::accent()))
+                            }),
+                    )
+                    .when_some(prompt.error.clone(), |this, error| {
+                        this.child(
+                            div()
+                                .text_size(px(10.0))
+                                .line_height(px(14.0))
+                                .text_color(theme::error())
+                                .child(error),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("sudo-cancel")
+                                    .flex_1()
+                                    .h(px(38.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::surface_raised())
+                                    .text_size(px(11.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::muted())
+                                    .cursor_pointer()
+                                    .hover(|this| this.text_color(theme::text()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_sudo(window, cx);
+                                    }))
+                                    .child("Cancel"),
+                            )
+                            .child(
+                                div()
+                                    .id("sudo-submit")
+                                    .flex_1()
+                                    .h(px(38.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.0))
+                                    .bg(if can_submit {
+                                        theme::accent()
+                                    } else {
+                                        theme::surface_raised()
+                                    })
+                                    .text_size(px(11.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if can_submit {
+                                        theme::white()
+                                    } else {
+                                        theme::muted().alpha(0.65)
+                                    })
+                                    .when(can_submit, |this| {
+                                        this.cursor_pointer()
+                                            .hover(|this| this.bg(theme::accent_hover()))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.submit_sudo(cx);
+                                            }))
+                                    })
+                                    .child(if busy {
+                                        "Authenticating…"
+                                    } else {
+                                        "Continue"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(theme::muted())
+                            .text_center()
+                            .child("Esc cancels · Enter submits"),
+                    ),
+            )
+    }
+
     fn body(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
@@ -1055,14 +1689,16 @@ impl HomeView {
             .child(div().flex_1())
             .child(self.server_block())
             .when_some(self.error_notice(), |this, notice| this.child(notice))
-            .child(self.primary_action())
+            .child(self.primary_button(cx))
             .child(self.footer(cx).mt(px(5.0)))
     }
 }
 
 impl Render for HomeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlays_open = self.menu_open || self.help_open;
+        let sudo_open = self.events.prompt.is_some();
+        let sudo_modal = self.sudo_modal(window, cx);
 
         div()
             .relative()
@@ -1077,11 +1713,13 @@ impl Render for HomeView {
             .px(px(20.0))
             .pt(px(14.0))
             .pb(px(14.0))
+            .track_focus(&self.root_focus)
             .child(self.header(cx))
             .child(self.body(cx))
             .when(overlays_open, |this| this.child(self.overlay(cx)))
             .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
             .when(self.help_open, |this| this.child(self.help_card(cx)))
+            .when(sudo_open, |this| this.child(sudo_modal))
     }
 }
 
@@ -1090,24 +1728,150 @@ mod tests {
     use super::*;
 
     #[test]
-    fn polls_fast_while_active_and_slow_while_idle() {
-        for state in [
-            VpnState::Connected,
-            VpnState::WaitingBrowser,
+    fn primary_action_maps_every_state() {
+        let connect = primary_action(VpnState::Disconnected);
+        assert_eq!(connect.command, Some(PrimaryCommand::Connect));
+        assert!(connect.enabled);
+        assert_eq!(connect.label, "Connect");
+        assert_eq!(
+            primary_action(VpnState::Error).command,
+            Some(PrimaryCommand::Connect)
+        );
+        assert_eq!(
+            primary_action(VpnState::Unknown).command,
+            Some(PrimaryCommand::Connect)
+        );
+
+        let no_backend = primary_action(VpnState::NoBackend);
+        assert_eq!(no_backend.command, Some(PrimaryCommand::Connect));
+        assert!(!no_backend.enabled);
+        assert!(no_backend.hint.unwrap().contains("globalprotect"));
+
+        let disconnect = primary_action(VpnState::Connected);
+        assert_eq!(disconnect.command, Some(PrimaryCommand::Disconnect));
+        assert!(disconnect.enabled);
+
+        let cancel = primary_action(VpnState::WaitingBrowser);
+        assert_eq!(cancel.command, Some(PrimaryCommand::CancelAuth));
+        assert!(cancel.enabled);
+
+        let sudo = primary_action(VpnState::WaitingSudo);
+        assert_eq!(sudo.command, None);
+        assert!(!sudo.enabled);
+
+        for state in [VpnState::Connecting, VpnState::Disconnecting] {
+            let working = primary_action(state);
+            assert_eq!(working.command, None);
+            assert!(!working.enabled);
+        }
+    }
+
+    #[test]
+    fn sudo_required_opens_the_prompt_and_errors_keep_it_open() {
+        let mut events = HomeEvents::default();
+        let change = events.apply_update(
             VpnState::WaitingSudo,
-            VpnState::Connecting,
-            VpnState::Disconnecting,
-        ] {
-            assert_eq!(poll_interval(state), ACTIVE_POLL_INTERVAL, "{state:?}");
+            Some(SudoPurpose::Connect),
+            &[EngineEvent::SudoRequired {
+                purpose: SudoPurpose::Connect,
+            }],
+        );
+
+        assert_eq!(change, PromptChange::Opened);
+        let prompt = events.prompt.as_ref().unwrap();
+        assert_eq!(prompt.purpose, SudoPurpose::Connect);
+        assert!(prompt.password.is_empty());
+        assert!(!prompt.busy);
+
+        // A failed sudo attempt stays in WaitingSudo and keeps the modal up.
+        let change = events.apply_update(
+            VpnState::WaitingSudo,
+            Some(SudoPurpose::Connect),
+            &[EngineEvent::Error("incorrect password".to_string())],
+        );
+        assert_eq!(change, PromptChange::None);
+        let prompt = events.prompt.as_ref().unwrap();
+        assert_eq!(prompt.error.as_deref(), Some("incorrect password"));
+        assert!(!prompt.busy);
+        assert!(events.notice.is_none());
+
+        // A later poll without events must not clear the error or prompt.
+        assert_eq!(
+            events.apply_update(VpnState::WaitingSudo, Some(SudoPurpose::Connect), &[]),
+            PromptChange::None
+        );
+        assert_eq!(
+            events.prompt.as_ref().unwrap().error.as_deref(),
+            Some("incorrect password")
+        );
+    }
+
+    #[test]
+    fn poll_only_waiting_sudo_opens_a_prompt() {
+        let mut events = HomeEvents::default();
+        let change = events.apply_update(VpnState::WaitingSudo, Some(SudoPurpose::Disconnect), &[]);
+
+        assert_eq!(change, PromptChange::Opened);
+        assert_eq!(
+            events.prompt.as_ref().unwrap().purpose,
+            SudoPurpose::Disconnect
+        );
+    }
+
+    #[test]
+    fn leaving_waiting_sudo_closes_the_prompt() {
+        let mut events = HomeEvents::default();
+        events.apply_update(
+            VpnState::WaitingSudo,
+            Some(SudoPurpose::Connect),
+            &[EngineEvent::SudoRequired {
+                purpose: SudoPurpose::Connect,
+            }],
+        );
+
+        let change = events.apply_update(
+            VpnState::Connected,
+            None,
+            &[
+                EngineEvent::StateChanged(VpnState::Connected),
+                EngineEvent::Connected,
+            ],
+        );
+
+        assert_eq!(change, PromptChange::Closed);
+        assert!(events.prompt.is_none());
+        assert_eq!(
+            events.notice.as_ref().map(|notice| notice.text.as_str()),
+            Some("Tunnel connected")
+        );
+    }
+
+    #[test]
+    fn logs_are_collected_and_capped() {
+        let mut events = HomeEvents::default();
+        for index in 0..MAX_LOG_LINES + 5 {
+            let event = EngineEvent::Log(format!("line {index}"));
+            events.apply_update(VpnState::Disconnected, None, &[event]);
         }
 
-        for state in [
-            VpnState::Disconnected,
-            VpnState::Error,
-            VpnState::NoBackend,
-            VpnState::Unknown,
-        ] {
-            assert_eq!(poll_interval(state), IDLE_POLL_INTERVAL, "{state:?}");
-        }
+        assert_eq!(events.logs.len(), MAX_LOG_LINES);
+        assert_eq!(events.logs.first().unwrap(), "line 5");
+        assert_eq!(events.logs.last().unwrap(), "line 204");
+    }
+
+    #[test]
+    fn semantic_events_become_notices() {
+        let mut events = HomeEvents::default();
+        events.apply_update(VpnState::WaitingBrowser, None, &[EngineEvent::AuthStarted]);
+        assert_eq!(
+            events.notice.as_ref().map(|notice| notice.text.as_str()),
+            Some("Browser sign-in started")
+        );
+
+        events.apply_update(VpnState::Disconnected, None, &[EngineEvent::Disconnected]);
+        assert_eq!(
+            events.notice.as_ref().map(|notice| notice.text.as_str()),
+            Some("Disconnected")
+        );
     }
 }

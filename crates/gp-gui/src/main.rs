@@ -10,6 +10,7 @@ mod home;
 mod settings;
 mod theme;
 mod ui;
+mod worker;
 
 use gpui::prelude::*;
 use gpui::{

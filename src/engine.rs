@@ -40,6 +40,10 @@ pub struct EngineSnapshot {
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
+    /// True while an owned tunnel child is still tracked after the last state
+    /// change. A frontend should offer Disconnect even when the visible state
+    /// is Error if this is set.
+    pub has_child: bool,
 }
 
 impl EngineSnapshot {
@@ -68,6 +72,7 @@ impl EngineSnapshot {
             details: Details::default(),
             gpa_active: false,
             error: None,
+            has_child: false,
         }
     }
 
@@ -92,6 +97,7 @@ impl EngineSnapshot {
             details: snapshot.details.clone(),
             gpa_active: snapshot.gpa_active,
             error: snapshot.error.clone(),
+            has_child: false,
         }
     }
 }
@@ -371,6 +377,7 @@ impl Engine {
             snapshot.details = self.snapshot.details.clone();
             snapshot.error = self.snapshot.error.clone();
             snapshot.gpa_active = self.snapshot.gpa_active;
+            snapshot.has_child = self.connection.has_child();
         } else {
             self.pending_connect_target = None;
             self.sudo_inflight = None;
@@ -737,6 +744,7 @@ impl Engine {
             }
         }
         mapped.state = self.connection.state();
+        mapped.has_child = self.connection.has_child();
         self.snapshot = mapped;
         self.transition_state(previous_state, self.snapshot.state);
 

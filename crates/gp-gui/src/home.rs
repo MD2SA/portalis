@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use crate::config::ConfigStore;
+use crate::logs::{LogBuffer, LogStore};
 use crate::theme;
 use crate::ui;
 use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
@@ -25,8 +26,6 @@ use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
 /// backend on the 2s active / 5s idle cadence; this timer only moves messages
 /// across the thread boundary.
 const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
-/// Keep a bounded local history for the details sheet.
-const MAX_LOG_LINES: usize = 200;
 /// How long "Disconnect and quit" waits for the worker to report a clean
 /// shutdown before returning to the confirmation instead of dropping a tunnel.
 const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -202,26 +201,16 @@ pub enum PromptChange {
 }
 
 /// Reducer for engine events that do not belong in the immutable snapshot:
-/// the sudo prompt, the live notice line and the (future) log history.
+/// the sudo prompt and the live notice line. Every engine log line and local
+/// notice is appended to the shared [`LogBuffer`] so Home Details and the Logs
+/// window always render the same history.
 #[derive(Default)]
 pub struct HomeEvents {
     pub prompt: Option<SudoPrompt>,
     pub notice: Option<Notice>,
-    logs: Vec<String>,
 }
 
 impl HomeEvents {
-    /// Buffered engine lines, oldest first. The details sheet renders these and
-    /// the copy action joins them without truncation.
-    pub fn logs(&self) -> &[String] {
-        &self.logs
-    }
-
-    /// All buffered lines as plain text, one event per line.
-    pub fn logs_text(&self) -> String {
-        self.logs.join("\n")
-    }
-
     /// Apply a worker update and report whether the sudo prompt appeared or
     /// disappeared because of it.
     pub fn apply_update(
@@ -229,10 +218,11 @@ impl HomeEvents {
         state: VpnState,
         sudo_purpose: Option<SudoPurpose>,
         events: &[EngineEvent],
+        logs: &mut LogBuffer,
     ) -> PromptChange {
         let was_open = self.prompt.is_some();
         for event in events {
-            self.apply_event(event);
+            self.apply_event(event, logs);
         }
         self.sync_prompt(state, sudo_purpose);
 
@@ -243,25 +233,30 @@ impl HomeEvents {
         }
     }
 
-    fn apply_event(&mut self, event: &EngineEvent) {
+    fn apply_event(&mut self, event: &EngineEvent, logs: &mut LogBuffer) {
         match event {
             EngineEvent::AuthStarted => {
-                self.notice = Some(Notice::info("Browser sign-in started"));
+                let text = "Browser sign-in started";
+                self.notice = Some(Notice::info(text));
+                logs.push_now(text);
             }
             EngineEvent::SudoRequired { purpose } => {
+                let text = format!("sudo password required to {}", purpose.label());
                 self.prompt = Some(SudoPrompt::new(*purpose));
-                self.notice = Some(Notice::warning(format!(
-                    "sudo password required to {}",
-                    purpose.label()
-                )));
+                self.notice = Some(Notice::warning(text.clone()));
+                logs.push_now(text);
             }
             EngineEvent::Connected => {
+                let text = "Tunnel connected";
                 self.prompt = None;
-                self.notice = Some(Notice::success("Tunnel connected"));
+                self.notice = Some(Notice::success(text));
+                logs.push_now(text);
             }
             EngineEvent::Disconnected => {
+                let text = "Disconnected";
                 self.prompt = None;
-                self.notice = Some(Notice::info("Disconnected"));
+                self.notice = Some(Notice::info(text));
+                logs.push_now(text);
             }
             EngineEvent::Error(message) => {
                 self.notice = None;
@@ -269,19 +264,17 @@ impl HomeEvents {
                     prompt.busy = false;
                     prompt.error = Some(message.clone());
                 }
+                logs.push_now(format!("Error: {message}"));
             }
-            EngineEvent::Log(line) => {
-                if self.logs.len() == MAX_LOG_LINES {
-                    self.logs.remove(0);
-                }
-                self.logs.push(line.clone());
-            }
+            EngineEvent::Log(line) => logs.push_now(line.clone()),
             EngineEvent::StateChanged(state) => {
                 if *state != VpnState::WaitingSudo {
                     self.prompt = None;
                 }
                 if *state == VpnState::WaitingBrowser {
-                    self.notice = Some(Notice::info("Waiting for browser sign-in"));
+                    let text = "Waiting for browser sign-in";
+                    self.notice = Some(Notice::info(text));
+                    logs.push_now(text);
                 }
             }
         }
@@ -409,6 +402,8 @@ fn details_section(title: &'static str, body: Div) -> Div {
 pub struct HomeView {
     /// The same store Settings saves through.
     store: Entity<ConfigStore>,
+    /// Bounded history shared with the standalone Logs window.
+    logs: Entity<LogStore>,
     /// Store revision currently loaded into the worker.
     config_revision: u64,
     worker: WorkerHandle,
@@ -429,13 +424,16 @@ pub struct HomeView {
     allow_quit: bool,
     /// Dropping the subscription stops config updates to the worker.
     _config_subscription: Subscription,
+    /// Repaint the open details sheet when another window clears or appends to
+    /// the shared log.
+    _logs_subscription: Subscription,
     /// Dropping the task stops the UI timer; dropping the view drops the
     /// worker handle, which asks the engine to stop without freezing teardown.
     _worker_task: Task<()>,
 }
 
 impl HomeView {
-    pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<ConfigStore>, logs: Entity<LogStore>, cx: &mut Context<Self>) -> Self {
         let (config, config_revision) = {
             let store = store.read(cx);
             (store.config().clone(), store.revision())
@@ -453,6 +451,7 @@ impl HomeView {
         let config_subscription = cx.observe(&store, |this, store, cx| {
             this.apply_config(&store, cx);
         });
+        let logs_subscription = cx.observe(&logs, |_, _, cx| cx.notify());
 
         let worker_task = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(WORKER_PUMP_INTERVAL).await;
@@ -465,7 +464,7 @@ impl HomeView {
                 while let Some(message) = this.worker.try_recv() {
                     changed = true;
                     match message {
-                        WorkerMessage::Update(update) => match this.apply_update(*update) {
+                        WorkerMessage::Update(update) => match this.apply_update(*update, cx) {
                             PromptChange::Opened => prompt_opened = true,
                             PromptChange::Closed => prompt_closed = true,
                             PromptChange::None => {}
@@ -503,6 +502,7 @@ impl HomeView {
 
         Self {
             store,
+            logs,
             config_revision,
             worker,
             snapshot,
@@ -518,6 +518,7 @@ impl HomeView {
             quit_error: None,
             allow_quit: false,
             _config_subscription: config_subscription,
+            _logs_subscription: logs_subscription,
             _worker_task: worker_task,
         }
     }
@@ -537,12 +538,21 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Merge one engine update into the view state.
-    fn apply_update(&mut self, update: WorkerUpdate) -> PromptChange {
-        let change =
-            self.events
-                .apply_update(update.snapshot.state, update.sudo_purpose, &update.events);
-        self.snapshot = update.snapshot;
+    /// Merge one engine update into the view state and append its log lines and
+    /// local notices to the shared buffer.
+    fn apply_update(&mut self, update: WorkerUpdate, cx: &mut Context<Self>) -> PromptChange {
+        let WorkerUpdate {
+            snapshot,
+            sudo_purpose,
+            events,
+        } = update;
+        let home_events = &mut self.events;
+        let change = self.logs.update(cx, |store, cx| {
+            store.mutate(cx, |logs| {
+                home_events.apply_update(snapshot.state, sudo_purpose, &events, logs)
+            })
+        });
+        self.snapshot = snapshot;
         change
     }
 
@@ -718,7 +728,7 @@ impl HomeView {
     }
 
     fn copy_logs(&mut self, cx: &mut Context<Self>) {
-        let logs = self.events.logs_text();
+        let logs = self.logs.read(cx).text();
         if logs.is_empty() {
             return;
         }
@@ -768,8 +778,10 @@ impl HomeView {
     fn details_sheet(&self, cx: &mut Context<Self>) -> Div {
         let error = self.snapshot.error.clone();
         let has_error = error.is_some();
-        let logs = self.events.logs_text();
-        let has_logs = !self.events.logs().is_empty();
+        let (logs, has_logs) = {
+            let store = self.logs.read(cx);
+            (store.text(), !store.is_empty())
+        };
         let feedback = self.details_feedback.clone();
         let state = self.state();
         let tone = if state == VpnState::Error {
@@ -2139,6 +2151,15 @@ impl HomeView {
                 .on_click(cx.listener(|this, _, _, cx| this.open_details(cx))),
             )
             .child(
+                Self::menu_row("menu-logs", "icons/file-text.svg", "Logs", None, true).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.close_overlays();
+                        crate::open_logs(cx, this.logs.clone());
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
                 Self::menu_row("menu-servers", "icons/server.svg", "Servers", None, true).on_click(
                     cx.listener(|this, _, _, cx| {
                         let home = cx.entity();
@@ -2701,6 +2722,7 @@ mod tests {
     fn error_and_logs_are_available_untruncated_for_details() {
         let error = "A long backend failure: ".to_string() + &"detail ".repeat(80);
         let mut events = HomeEvents::default();
+        let mut logs = LogBuffer::default();
         events.apply_update(
             VpnState::Error,
             None,
@@ -2709,25 +2731,28 @@ mod tests {
                 EngineEvent::Log("gpclient exited with status 1".to_string()),
                 EngineEvent::Log("gateway refused the session".to_string()),
             ],
+            &mut logs,
         );
 
-        assert_eq!(events.logs().len(), 2);
-        assert_eq!(
-            events.logs_text(),
-            "gpclient exited with status 1\ngateway refused the session"
-        );
+        assert_eq!(logs.len(), 3);
+        let text = logs.text();
+        assert!(text.contains(&error));
+        assert!(text.contains("gpclient exited with status 1"));
+        assert!(text.contains("gateway refused the session"));
         assert!(error.len() > 200);
     }
 
     #[test]
     fn sudo_required_opens_the_prompt_and_errors_keep_it_open() {
         let mut events = HomeEvents::default();
+        let mut logs = LogBuffer::default();
         let change = events.apply_update(
             VpnState::WaitingSudo,
             Some(SudoPurpose::Connect),
             &[EngineEvent::SudoRequired {
                 purpose: SudoPurpose::Connect,
             }],
+            &mut logs,
         );
 
         assert_eq!(change, PromptChange::Opened);
@@ -2741,6 +2766,7 @@ mod tests {
             VpnState::WaitingSudo,
             Some(SudoPurpose::Connect),
             &[EngineEvent::Error("incorrect password".to_string())],
+            &mut logs,
         );
         assert_eq!(change, PromptChange::None);
         let prompt = events.prompt.as_ref().unwrap();
@@ -2750,7 +2776,12 @@ mod tests {
 
         // A later poll without events must not clear the error or prompt.
         assert_eq!(
-            events.apply_update(VpnState::WaitingSudo, Some(SudoPurpose::Connect), &[]),
+            events.apply_update(
+                VpnState::WaitingSudo,
+                Some(SudoPurpose::Connect),
+                &[],
+                &mut logs,
+            ),
             PromptChange::None
         );
         assert_eq!(
@@ -2762,7 +2793,12 @@ mod tests {
     #[test]
     fn poll_only_waiting_sudo_opens_a_prompt() {
         let mut events = HomeEvents::default();
-        let change = events.apply_update(VpnState::WaitingSudo, Some(SudoPurpose::Disconnect), &[]);
+        let change = events.apply_update(
+            VpnState::WaitingSudo,
+            Some(SudoPurpose::Disconnect),
+            &[],
+            &mut LogBuffer::default(),
+        );
 
         assert_eq!(change, PromptChange::Opened);
         assert_eq!(
@@ -2774,12 +2810,14 @@ mod tests {
     #[test]
     fn leaving_waiting_sudo_closes_the_prompt() {
         let mut events = HomeEvents::default();
+        let mut logs = LogBuffer::default();
         events.apply_update(
             VpnState::WaitingSudo,
             Some(SudoPurpose::Connect),
             &[EngineEvent::SudoRequired {
                 purpose: SudoPurpose::Connect,
             }],
+            &mut logs,
         );
 
         let change = events.apply_update(
@@ -2789,6 +2827,7 @@ mod tests {
                 EngineEvent::StateChanged(VpnState::Connected),
                 EngineEvent::Connected,
             ],
+            &mut logs,
         );
 
         assert_eq!(change, PromptChange::Closed);
@@ -2800,28 +2839,52 @@ mod tests {
     }
 
     #[test]
-    fn logs_are_collected_and_capped() {
+    fn home_events_append_engine_logs_and_local_notices() {
         let mut events = HomeEvents::default();
-        for index in 0..MAX_LOG_LINES + 5 {
-            let event = EngineEvent::Log(format!("line {index}"));
-            events.apply_update(VpnState::Disconnected, None, &[event]);
-        }
+        let mut logs = LogBuffer::default();
+        events.apply_update(
+            VpnState::WaitingBrowser,
+            None,
+            &[
+                EngineEvent::AuthStarted,
+                EngineEvent::Log("gpclient: waiting for callback".to_string()),
+            ],
+            &mut logs,
+        );
 
-        assert_eq!(events.logs.len(), MAX_LOG_LINES);
-        assert_eq!(events.logs.first().unwrap(), "line 5");
-        assert_eq!(events.logs.last().unwrap(), "line 204");
+        let texts: Vec<&str> = logs
+            .entries()
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["Browser sign-in started", "gpclient: waiting for callback"]
+        );
+        assert!(logs.entries().iter().all(|entry| entry.at.len() == 8));
     }
 
     #[test]
     fn semantic_events_become_notices() {
         let mut events = HomeEvents::default();
-        events.apply_update(VpnState::WaitingBrowser, None, &[EngineEvent::AuthStarted]);
+        let mut logs = LogBuffer::default();
+        events.apply_update(
+            VpnState::WaitingBrowser,
+            None,
+            &[EngineEvent::AuthStarted],
+            &mut logs,
+        );
         assert_eq!(
             events.notice.as_ref().map(|notice| notice.text.as_str()),
             Some("Browser sign-in started")
         );
 
-        events.apply_update(VpnState::Disconnected, None, &[EngineEvent::Disconnected]);
+        events.apply_update(
+            VpnState::Disconnected,
+            None,
+            &[EngineEvent::Disconnected],
+            &mut logs,
+        );
         assert_eq!(
             events.notice.as_ref().map(|notice| notice.text.as_str()),
             Some("Disconnected")

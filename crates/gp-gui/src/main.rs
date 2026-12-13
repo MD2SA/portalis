@@ -2,13 +2,15 @@
 //!
 //! This binary loads the real `gp-tui` config and drives the same backend as the
 //! TUI. Home owns connect, disconnect, cancel sign-in and the sudo prompt, shows
-//! connection details with the buffered error/log text, and guards quitting
-//! while a tunnel is active. Settings edits the active profile; Servers lists
-//! and activates saved profiles.
+//! connection details with the shared buffered log, and guards quitting while a
+//! tunnel is active. Settings edits the active profile; Servers lists and
+//! activates saved profiles; Logs renders the same buffer plus the free
+//! backend's on-demand `gpclient.log` tail.
 
 mod assets;
 mod config;
 mod home;
+mod logs;
 mod servers;
 mod settings;
 mod theme;
@@ -24,6 +26,7 @@ use gpui_platform::application;
 
 use crate::config::ConfigStore;
 use crate::home::HomeView;
+use crate::logs::{LogStore, LogsView};
 use crate::servers::ServersView;
 use crate::settings::SettingsView;
 
@@ -31,6 +34,10 @@ const HOME_WIDTH: f32 = 360.0;
 const HOME_HEIGHT: f32 = 500.0;
 const SETTINGS_WIDTH: f32 = 1150.0;
 const SETTINGS_HEIGHT: f32 = 860.0;
+const LOGS_WIDTH: f32 = 900.0;
+const LOGS_HEIGHT: f32 = 600.0;
+const LOGS_MIN_WIDTH: f32 = 680.0;
+const LOGS_MIN_HEIGHT: f32 = 420.0;
 /// Minimum Settings size that still fits a 1366x768 display. The layout is
 /// already responsive down to this width.
 const SETTINGS_MIN_WIDTH: f32 = 1000.0;
@@ -65,7 +72,7 @@ fn window_options(
     }
 }
 
-fn open_home(cx: &mut App, store: Entity<ConfigStore>) {
+fn open_home(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>) {
     let options = window_options(
         cx,
         HOME_WIDTH,
@@ -75,8 +82,10 @@ fn open_home(cx: &mut App, store: Entity<ConfigStore>) {
         "gp-tui",
         false,
     );
-    cx.open_window(options, move |_, cx| cx.new(|cx| HomeView::new(store, cx)))
-        .detach_and_log_err(cx);
+    cx.open_window(options, move |_, cx| {
+        cx.new(|cx| HomeView::new(store, logs, cx))
+    })
+    .detach_and_log_err(cx);
 }
 
 pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
@@ -114,6 +123,24 @@ pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entit
     .detach_and_log_err(cx);
 }
 
+/// Open the standalone log viewer. It shares Home's log entity, so every engine
+/// event is visible without a second buffer. The transparent window background
+/// lets the rounded content corners define the window edge.
+pub(crate) fn open_logs(cx: &mut App, logs: Entity<LogStore>) {
+    let mut options = window_options(
+        cx,
+        LOGS_WIDTH,
+        LOGS_HEIGHT,
+        LOGS_MIN_WIDTH,
+        LOGS_MIN_HEIGHT,
+        "Logs",
+        true,
+    );
+    options.window_background = WindowBackgroundAppearance::Transparent;
+    cx.open_window(options, move |_, cx| cx.new(|cx| LogsView::new(logs, cx)))
+        .detach_and_log_err(cx);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let settings_only = args.iter().any(|arg| arg == "--settings");
@@ -133,10 +160,13 @@ fn main() {
             .detach();
 
             let store = cx.new(|_| ConfigStore::load());
+            // One bounded in-memory log history shared by Home Details and the
+            // Logs window.
+            let logs = cx.new(|_| LogStore::new());
             // Home is always the entry point. `--settings` opens Settings on top
             // so its "Back to Home" action is truthful rather than closing the
             // only window.
-            open_home(cx, store.clone());
+            open_home(cx, store.clone(), logs);
             if settings_only {
                 open_settings(cx, store);
             }

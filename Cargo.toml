@@ -1,3 +1,8 @@
+[workspace]
+members = ["crates/gp-gui"]
+default-members = ["."]
+resolver = "2"
+
 [package]
 name = "gp-tui"
 version = "0.12.2"

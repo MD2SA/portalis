@@ -7,4 +7,5 @@ pub mod client;
 pub mod clock;
 pub mod config;
 pub mod connection;
+pub mod engine;
 pub mod model;

@@ -4,10 +4,10 @@ User guide for the optional native desktop frontend in `crates/gp-gui`. It uses
 the same backends and configuration as the TUI and is not a separate VPN
 implementation.
 
-The desktop app is still being ported. Home, Settings › Connection, Servers and
-Connection Details are usable. Server create/rename/delete, a separate log
-window, tray integration and a light theme are not implemented yet. The TUI
-remains the complete interface.
+The desktop app is still being ported. Home, Settings › Connection, Servers,
+Connection Details and Logs are usable. Server create/rename/delete, tray
+integration and a light theme are not implemented yet. The TUI remains the
+complete interface.
 
 ## Requirements
 
@@ -142,6 +142,20 @@ profiles with the active marker, name, portal, mode and backend.
 - Create, rename, delete and per-profile settings still live in the TUI for
   now.
 
+## Logs window
+
+Open **Logs** from the Home overflow menu. The 900×600 window reads a shared
+log buffer that Home fills from the engine and local notices.
+
+- Lines carry the local receipt time, not the timestamp inside the backend log.
+- **Pause/Follow** controls auto-scroll; **Clear** empties the shared buffer;
+  **Copy all** copies the visible timestamped text.
+- **Load gpclient tail** appends the last 40 lines of
+  `~/.cache/gp-tui/gpclient.log` as a one-shot load. There is no live file tail,
+  search or persistence yet.
+- Connection Details reads the same buffer and keeps the full error plus copy
+  actions.
+
 ## Configuration
 
 The desktop app loads the same file as the TUI:
@@ -215,16 +229,16 @@ TOML when possible.
 
 ### I need the logs
 
-Open **Connection Details** from the Home overflow menu (or from an error
-notice). It shows the buffered engine logs and the full error, with copy
-actions. A separate log window and the TUI's filtered log viewer are still
-pending.
-
-For the free backend's raw client log:
+Open **Logs** from the Home overflow menu for the live buffered engine log with
+pause/follow and copy, or **Load gpclient tail** for the last 40 lines of the
+free backend's client log:
 
 ```
 ~/.cache/gp-tui/gpclient.log
 ```
+
+Connection Details shows the full error plus the same buffered logs. Search and
+live file tailing are not implemented yet.
 
 ## Related documentation
 

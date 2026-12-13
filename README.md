@@ -101,9 +101,10 @@ Current status:
   categories are marked as planned.
 - The Servers window lists saved profiles and switches the active one.
   Add/rename/delete and per-profile settings still live in the TUI.
-- Connection Details (including the full error and buffered logs) is available
-  from Home. A separate log window, tray integration and a light theme are not
-  implemented yet.
+- Connection Details and a separate Logs window are available from Home.
+  Logs include live engine events, copy/clear, pause/follow and a one-shot
+  `gpclient.log` tail. Tray integration and a light theme are not implemented
+  yet.
 
 GPUI is pinned to 0.3 in `crates/gp-gui/Cargo.toml`. There is no prebuilt
 desktop binary or Arch package yet. See [`docs/gpui.md`](docs/gpui.md) for the

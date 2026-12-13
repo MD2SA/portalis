@@ -43,11 +43,13 @@ app yet.
 - [x] **Shared config reload** — one `ConfigStore` is shared by Home and
   Settings; a successful save or a manual reload bumps its revision and Home
   replaces the engine config without dropping a live tunnel.
-- [x] **Logs in details** — engine events are buffered in memory and shown in
-  the Connection Details sheet; there is no separate log window yet.
+- [x] **Shared log store** — engine events and Home notices feed a bounded,
+  timestamped buffer shared by Connection Details and Logs.
 - [x] **Connection Details** — the overflow entry and the error notice open a
   scrollable sheet with the full error, live tunnel fields and buffered logs,
   plus copy actions for the error and logs.
+- [x] **Logs window** — 900×600 scrollable view with pause/follow, clear, copy
+  all and a one-shot `gpclient.log` tail. Search and live file tailing remain.
 - [x] **Servers list and activation** — the Servers window lists profiles and
   switches the active one through the shared ConfigStore. Create, rename,
   delete and per-profile settings still stay in the TUI.
@@ -218,12 +220,12 @@ in this config.
 
 ## Remaining work
 
-1. **Logs** — a separate log window that renders the buffered engine events and
-   the existing TUI log tail, with refresh/copy. The current Connection Details
-   sheet already shows the buffered logs and full error.
+1. **Logs polish** — search/filter, live file tailing and optional log
+   persistence. The shared buffer, Logs window and one-shot gpclient tail are
+   implemented.
 2. **Server CRUD** — add, rename and delete profiles from the Servers window,
    with validation, confirmation and the last-profile guard. Activation and the
-   list already work.
+   list already work; CRUD is being finished in the current wave.
 4. **Other Settings categories** — a real global settings layer for General,
    then HIP, client certificates and SSL/TLS once their backing fields exist.
 5. **Tray and notifications** — a tray/status surface and notifications for

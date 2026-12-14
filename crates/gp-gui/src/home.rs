@@ -7,16 +7,16 @@
 
 use std::time::{Duration, Instant};
 
-use gp_tui::config::ConnectMode;
+use gp_tui::config::{normalize_server, ConnectMode};
 use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
 use gpui::prelude::*;
 use gpui::{
     div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
-    Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
+    Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, TextRun, Window,
 };
 
-use crate::config::ConfigStore;
+use crate::config::{ConfigStore, ConnectionDraft};
 use crate::logs::{LogBuffer, LogStore};
 use crate::theme;
 use crate::ui;
@@ -31,6 +31,16 @@ const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
 const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// Long gateway names must not push the fixed-width status chip out of Home.
 const CHIP_MAX_WIDTH: f32 = 300.0;
+/// Home's editable address card is as wide as the 360px window content.
+const ADDRESS_CARD_WIDTH: f32 = 320.0;
+const ADDRESS_CARD_HEIGHT: f32 = 44.0;
+const ADDRESS_FIELD_TEXT_SIZE: f32 = 12.5;
+const ADDRESS_FIELD_PAD_X: f32 = 12.0;
+const ADDRESS_FIELD_ICON_SIZE: f32 = 15.0;
+const ADDRESS_FIELD_GAP: f32 = 9.0;
+const ADDRESS_CARET_WIDTH: f32 = 1.5;
+const ADDRESS_SCROLL_PAD: f32 = 2.0;
+const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
 
 /// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,14 +64,21 @@ pub struct PrimaryAction {
 ///
 /// `has_child` comes from [`EngineSnapshot::has_child`]. A tracked tunnel child
 /// outlives a visible `Error` or stale `Disconnected` state, so it must still
-/// offer Disconnect instead of starting a second Connect.
-pub fn primary_action(state: VpnState, has_child: bool) -> PrimaryAction {
+/// offer Disconnect instead of starting a second Connect. `auth_cancelling`
+/// disables the button while a requested sign-in cancellation is winding down.
+pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -> PrimaryAction {
     match state {
         VpnState::Connected => PrimaryAction {
             command: Some(PrimaryCommand::Disconnect),
             label: "Disconnect",
             enabled: true,
             hint: None,
+        },
+        VpnState::WaitingBrowser if auth_cancelling => PrimaryAction {
+            command: None,
+            label: "Cancelling…",
+            enabled: false,
+            hint: Some("Stopping sign-in"),
         },
         VpnState::WaitingBrowser => PrimaryAction {
             command: Some(PrimaryCommand::CancelAuth),
@@ -75,10 +92,11 @@ pub fn primary_action(state: VpnState, has_child: bool) -> PrimaryAction {
             enabled: false,
             hint: Some("Enter the sudo password in the prompt"),
         },
+        // Connecting is cancellable, before any generic tracked-child branch.
         VpnState::Connecting => PrimaryAction {
-            command: None,
-            label: "Connecting…",
-            enabled: false,
+            command: Some(PrimaryCommand::CancelAuth),
+            label: "Cancel",
+            enabled: true,
             hint: Some("Starting the tunnel"),
         },
         VpnState::Disconnecting => PrimaryAction {
@@ -115,6 +133,141 @@ pub fn primary_action(state: VpnState, has_child: bool) -> PrimaryAction {
             enabled: false,
             hint: Some("Install globalprotect or globalprotect-openconnect"),
         },
+    }
+}
+
+fn state_title_label(state: VpnState, auth_cancelling: bool) -> &'static str {
+    if state == VpnState::WaitingBrowser && auth_cancelling {
+        "Cancelling…"
+    } else {
+        state.label()
+    }
+}
+
+/// Address shown in Home's editable card for the current mode.
+fn displayed_address(draft: &ConnectionDraft) -> String {
+    match draft.mode {
+        ConnectMode::Portal => draft.portal.clone(),
+        ConnectMode::Gateway => {
+            if draft.gateway.trim().is_empty() {
+                draft.portal.clone()
+            } else {
+                draft.gateway.clone()
+            }
+        }
+    }
+}
+
+/// Whether the typed address differs from the normalized store value.
+fn address_is_dirty(typed: &str, stored: &str) -> bool {
+    normalize_server(typed) != normalize_server(stored)
+}
+
+fn empty_address_message(mode: ConnectMode) -> &'static str {
+    match mode {
+        ConnectMode::Portal => "Portal cannot be empty. Enter a portal host.",
+        ConnectMode::Gateway => "Gateway cannot be empty. Enter a gateway host.",
+    }
+}
+
+/// Horizontal pixel offset for a single-line field so the caret stays visible.
+fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
+    let viewport = viewport_width.max(1.0);
+    if text_width + ADDRESS_CARET_WIDTH <= viewport {
+        return 0.0;
+    }
+
+    let max_offset = (text_width + ADDRESS_CARET_WIDTH + ADDRESS_SCROLL_PAD - viewport).max(0.0);
+    let centred = caret_x + ADDRESS_CARET_WIDTH * 0.5 - viewport * 0.5;
+    centred.clamp(0.0, max_offset)
+}
+
+/// Single-line editable address field backed by a byte cursor and focus handle.
+struct AddressField {
+    value: String,
+    cursor: usize,
+    focus: FocusHandle,
+    /// Store-derived displayed address at the last config sync.
+    synced: String,
+    error: Option<String>,
+}
+
+impl AddressField {
+    fn new(value: String, focus: FocusHandle) -> Self {
+        let cursor = value.len();
+        Self {
+            synced: value.clone(),
+            value,
+            cursor,
+            focus,
+            error: None,
+        }
+    }
+
+    fn sync(&mut self, value: String) {
+        self.cursor = value.len();
+        self.value = value.clone();
+        self.synced = value;
+        self.error = None;
+    }
+
+    fn is_dirty(&self) -> bool {
+        address_is_dirty(&self.value, &self.synced)
+    }
+
+    fn insert(&mut self, text: &str) {
+        let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if text.is_empty() {
+            return;
+        }
+        self.cursor = self.cursor.min(self.value.len());
+        self.value.insert_str(self.cursor, &text);
+        self.cursor += text.len();
+    }
+
+    fn backspace(&mut self) {
+        self.cursor = self.cursor.min(self.value.len());
+        if self.cursor == 0 {
+            return;
+        }
+        let start = self.previous_boundary(self.cursor);
+        self.value.replace_range(start..self.cursor, "");
+        self.cursor = start;
+    }
+
+    fn delete(&mut self) {
+        self.cursor = self.cursor.min(self.value.len());
+        let end = self.next_boundary(self.cursor);
+        if end == self.cursor {
+            return;
+        }
+        self.value.replace_range(self.cursor..end, "");
+    }
+
+    fn move_left(&mut self) {
+        self.cursor = self.previous_boundary(self.cursor);
+    }
+
+    fn move_right(&mut self) {
+        self.cursor = self.next_boundary(self.cursor);
+    }
+
+    fn previous_boundary(&self, offset: usize) -> usize {
+        let offset = offset.min(self.value.len());
+        self.value[..offset]
+            .char_indices()
+            .next_back()
+            .map(|(index, _)| index)
+            .unwrap_or(0)
+    }
+
+    fn next_boundary(&self, offset: usize) -> usize {
+        let offset = offset.min(self.value.len());
+        self.value[offset..]
+            .chars()
+            .next()
+            .map(|ch| offset + ch.len_utf8())
+            .unwrap_or(self.value.len())
     }
 }
 
@@ -411,11 +564,18 @@ pub struct HomeView {
     events: HomeEvents,
     root_focus: FocusHandle,
     sudo_focus: FocusHandle,
+    address: AddressField,
+    /// Shown in the profile row after a Home edit detaches from a saved profile.
+    profile_notice: bool,
     menu_open: bool,
     help_open: bool,
     /// Full connection/error/log sheet.
     details_open: bool,
     details_feedback: Option<String>,
+    mode_modal_open: bool,
+    mode_modal_error: Option<String>,
+    profile_modal_open: bool,
+    profile_modal_error: Option<String>,
     /// Close guard state: the platform close hook or menu Quit opens this
     /// overlay, then either waits for Disconnect or quits immediately.
     quit_prompt: bool,
@@ -434,9 +594,13 @@ pub struct HomeView {
 
 impl HomeView {
     pub fn new(store: Entity<ConfigStore>, logs: Entity<LogStore>, cx: &mut Context<Self>) -> Self {
-        let (config, config_revision) = {
+        let (config, config_revision, initial_address) = {
             let store = store.read(cx);
-            (store.config().clone(), store.revision())
+            (
+                store.config().clone(),
+                store.revision(),
+                displayed_address(&store.connection()),
+            )
         };
         // `Engine::new` only detects the backend on PATH; the worker runs the
         // first real `client::snapshot` poll on its own thread.
@@ -445,6 +609,7 @@ impl HomeView {
         let worker = WorkerHandle::spawn(engine);
         let root_focus = cx.focus_handle();
         let sudo_focus = cx.focus_handle();
+        let address_focus = cx.focus_handle();
 
         // Settings writes notify this entity. Only a new revision touches the
         // worker, so unrelated repaints cannot reset a live connection.
@@ -485,7 +650,9 @@ impl HomeView {
                 if prompt_opened && this.events.prompt.is_some() {
                     this.close_overlays();
                     window.focus(&this.sudo_focus, cx);
-                } else if prompt_closed && this.events.prompt.is_none() {
+                } else if (prompt_closed && this.events.prompt.is_none())
+                    || (!this.editing_enabled() && this.address.focus.is_focused(window))
+                {
                     window.focus(&this.root_focus, cx);
                 }
                 if changed {
@@ -509,10 +676,16 @@ impl HomeView {
             events: HomeEvents::default(),
             root_focus,
             sudo_focus,
+            address: AddressField::new(initial_address, address_focus),
+            profile_notice: false,
             menu_open: false,
             help_open: false,
             details_open: false,
             details_feedback: None,
+            mode_modal_open: false,
+            mode_modal_error: None,
+            profile_modal_open: false,
+            profile_modal_error: None,
             quit_prompt: false,
             quit_pending: None,
             quit_error: None,
@@ -526,16 +699,166 @@ impl HomeView {
     /// Push a new store revision to the worker; the returned update refreshes
     /// the visible profile, portal, gateway and backend.
     fn apply_config(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
-        let (revision, config) = {
+        let (revision, config, draft) = {
             let store = store.read(cx);
-            (store.revision(), store.config().clone())
+            (store.revision(), store.config().clone(), store.connection())
         };
         if revision == self.config_revision {
             return;
         }
         self.config_revision = revision;
+        self.address.sync(displayed_address(&draft));
+        self.profile_notice = false;
         self.worker.replace_config(config);
         cx.notify();
+    }
+
+    fn sync_address_from_store(&mut self, cx: &mut Context<Self>) {
+        let address = displayed_address(&self.store.read(cx).connection());
+        self.address.sync(address);
+    }
+
+    /// The server card is editable only when no connection operation is live.
+    fn editing_enabled(&self) -> bool {
+        !self.state().is_active() && !self.snapshot.has_child
+    }
+
+    /// Commit the Home address edit into the shared store (detaching a saved
+    /// profile into No profile) and push the new config to the worker first.
+    ///
+    /// Untouched text (including a fresh empty address) is not validated here:
+    /// a first-run No profile can open the mode/profile pickers before typing a
+    /// host. Editing the field to an empty value does show inline validation.
+    fn commit_address(&mut self, cx: &mut Context<Self>) -> bool {
+        let draft = self.store.read(cx).connection();
+        if self.address.value == self.address.synced {
+            self.address.error = None;
+            cx.notify();
+            return true;
+        }
+
+        let normalized = normalize_server(&self.address.value);
+        if normalized.is_empty() {
+            self.address.error = Some(empty_address_message(draft.mode).to_string());
+            cx.notify();
+            return false;
+        }
+
+        // Only cosmetic differences (scheme, spaces, trailing slash): snap the
+        // field back to the canonical store value without writing or detaching.
+        if !self.address.is_dirty() {
+            let synced = self.address.synced.clone();
+            self.address.value = synced;
+            self.address.cursor = self.address.value.len();
+            self.address.error = None;
+            cx.notify();
+            return true;
+        }
+
+        let was_saved_profile = !self.store.read(cx).is_no_profile();
+        let mut next = draft;
+        match next.mode {
+            ConnectMode::Portal => next.portal = normalized,
+            ConnectMode::Gateway => next.gateway = normalized,
+        }
+        let result = self.store.update(cx, |store, cx| {
+            let result = store.save_home_connection(&next);
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(()) => {
+                let store = self.store.clone();
+                self.apply_config(&store, cx);
+                self.sync_address_from_store(cx);
+                self.address.error = None;
+                if was_saved_profile && self.store.read(cx).is_no_profile() {
+                    self.profile_notice = true;
+                }
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.address.error = Some(error);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn on_address_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_enabled() {
+            return;
+        }
+        let keystroke = &event.keystroke;
+        let command = keystroke.modifiers.control || keystroke.modifiers.platform;
+
+        if command {
+            if keystroke.key.eq_ignore_ascii_case("v") {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.address.insert(&text);
+                    self.address.error = None;
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        if keystroke.modifiers.alt {
+            return;
+        }
+
+        match keystroke.key.as_str() {
+            "escape" => {
+                if self.quit_prompt
+                    || self.mode_modal_open
+                    || self.profile_modal_open
+                    || self.menu_open
+                    || self.help_open
+                    || self.details_open
+                {
+                    // Let the root Escape handler close the active overlay.
+                    return;
+                }
+                self.sync_address_from_store(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "enter" => {
+                self.commit_address(cx);
+                cx.stop_propagation();
+            }
+            "backspace" | "delete" | "left" | "right" | "home" | "end" => {
+                let input = &mut self.address;
+                match keystroke.key.as_str() {
+                    "backspace" => input.backspace(),
+                    "delete" => input.delete(),
+                    "left" => input.move_left(),
+                    "right" => input.move_right(),
+                    "home" => input.cursor = 0,
+                    "end" => input.cursor = input.value.len(),
+                    _ => {}
+                }
+                input.error = None;
+                cx.stop_propagation();
+                cx.notify();
+            }
+            _ => {
+                let Some(text) = keystroke.key_char.as_deref() else {
+                    return;
+                };
+                if text.is_empty() {
+                    return;
+                }
+                self.address.insert(text);
+                self.address.error = None;
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }
     }
 
     /// Merge one engine update into the view state and append its log lines and
@@ -558,34 +881,48 @@ impl HomeView {
 
     /// Send the action behind the primary button; the enabled flag and command
     /// both come from [`primary_action`] so the label and action cannot drift.
-    fn on_primary_click(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_primary_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let action = self.primary_action();
         if !action.enabled {
             return;
         }
         match action.command {
             Some(PrimaryCommand::Connect) => {
+                // Commit a dirty address before Connect; FIFO commands ensure
+                // the config replacement reaches the worker first.
+                if !self.commit_address(cx) {
+                    window.focus(&self.address.focus, cx);
+                    return;
+                }
                 self.events.notice = None;
                 self.worker.connect();
+                window.focus(&self.root_focus, cx);
             }
             Some(PrimaryCommand::Disconnect) => {
                 self.events.notice = None;
                 self.worker.disconnect();
+                window.focus(&self.root_focus, cx);
             }
-            Some(PrimaryCommand::CancelAuth) => self.worker.cancel_auth(),
+            Some(PrimaryCommand::CancelAuth) => {
+                self.worker.cancel_auth();
+                window.focus(&self.root_focus, cx);
+            }
             None => return,
         }
         cx.notify();
     }
 
     fn primary_action(&self) -> PrimaryAction {
-        primary_action(self.state(), self.snapshot.has_child)
+        primary_action(
+            self.state(),
+            self.snapshot.has_child,
+            self.snapshot.auth_cancelling,
+        )
     }
 
     /// Open the full details sheet from the error notice or the overflow menu.
     fn open_details(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        self.help_open = false;
+        self.close_overlays();
         self.details_open = true;
         self.details_feedback = None;
         cx.notify();
@@ -594,9 +931,7 @@ impl HomeView {
     /// Quit action shared by the overflow menu and the platform close hook.
     /// If a tunnel is active, show the confirmation instead of dropping it.
     fn request_quit(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        self.help_open = false;
-        self.details_open = false;
+        self.close_overlays();
 
         if self.allow_quit || !quit_needs_confirmation(self.state(), self.snapshot.has_child) {
             self.allow_quit = true;
@@ -620,6 +955,7 @@ impl HomeView {
             return false;
         }
         if quit_needs_confirmation(self.state(), self.snapshot.has_child) {
+            self.close_overlays();
             self.quit_prompt = true;
             self.quit_pending = None;
             self.quit_error = None;
@@ -699,7 +1035,10 @@ impl HomeView {
         let mut cancel = false;
         let mut disconnect = false;
         if let Some(pending) = self.quit_pending.as_mut() {
-            if matches!(state, VpnState::WaitingBrowser | VpnState::WaitingSudo) {
+            if matches!(
+                state,
+                VpnState::WaitingBrowser | VpnState::WaitingSudo | VpnState::Connecting
+            ) {
                 if !pending.cancel_sent {
                     pending.cancel_sent = true;
                     cancel = true;
@@ -1278,6 +1617,149 @@ impl HomeView {
         self.help_open = false;
         self.details_open = false;
         self.details_feedback = None;
+        self.mode_modal_open = false;
+        self.mode_modal_error = None;
+        self.profile_modal_open = false;
+        self.profile_modal_error = None;
+    }
+
+    fn close_mode_modal(&mut self, cx: &mut Context<Self>) {
+        self.mode_modal_open = false;
+        self.mode_modal_error = None;
+        cx.notify();
+    }
+
+    fn close_profile_modal(&mut self, cx: &mut Context<Self>) {
+        self.profile_modal_open = false;
+        self.profile_modal_error = None;
+        cx.notify();
+    }
+
+    fn open_mode_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_enabled() {
+            return;
+        }
+        if !self.commit_address(cx) {
+            window.focus(&self.address.focus, cx);
+            return;
+        }
+        self.menu_open = false;
+        self.help_open = false;
+        self.details_open = false;
+        self.details_feedback = None;
+        self.profile_modal_open = false;
+        self.profile_modal_error = None;
+        self.mode_modal_open = true;
+        self.mode_modal_error = None;
+        window.focus(&self.root_focus, cx);
+        cx.notify();
+    }
+
+    fn open_profile_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_enabled() {
+            return;
+        }
+        if !self.commit_address(cx) {
+            window.focus(&self.address.focus, cx);
+            return;
+        }
+        self.menu_open = false;
+        self.help_open = false;
+        self.details_open = false;
+        self.details_feedback = None;
+        self.mode_modal_open = false;
+        self.mode_modal_error = None;
+        self.profile_modal_open = true;
+        self.profile_modal_error = None;
+        window.focus(&self.root_focus, cx);
+        cx.notify();
+    }
+
+    fn select_home_mode(&mut self, mode: ConnectMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.read(cx).connection().mode == mode {
+            self.mode_modal_open = false;
+            self.mode_modal_error = None;
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+            return;
+        }
+
+        let was_saved_profile = !self.store.read(cx).is_no_profile();
+        let result = self.store.update(cx, |store, cx| {
+            let result = store.set_home_mode(mode);
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(()) => {
+                let store = self.store.clone();
+                self.apply_config(&store, cx);
+                self.sync_address_from_store(cx);
+                self.address.error = None;
+                if was_saved_profile && self.store.read(cx).is_no_profile() {
+                    self.profile_notice = true;
+                }
+                self.mode_modal_open = false;
+                self.mode_modal_error = None;
+                window.focus(&self.root_focus, cx);
+                cx.notify();
+            }
+            Err(error) => {
+                self.mode_modal_error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn select_home_profile(
+        &mut self,
+        name: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(name) = name {
+            let already_active = {
+                let store = self.store.read(cx);
+                !store.is_no_profile() && store.config().active == name
+            };
+            if already_active {
+                self.profile_modal_open = false;
+                self.profile_modal_error = None;
+                window.focus(&self.root_focus, cx);
+                cx.notify();
+                return;
+            }
+        }
+
+        let result = self.store.update(cx, |store, cx| {
+            let result = match name {
+                None => store.select_no_profile(),
+                Some(name) => store.select_profile(name),
+            };
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(()) => {
+                let store = self.store.clone();
+                self.apply_config(&store, cx);
+                self.sync_address_from_store(cx);
+                self.address.error = None;
+                self.profile_notice = false;
+                self.profile_modal_open = false;
+                self.profile_modal_error = None;
+                window.focus(&self.root_focus, cx);
+                cx.notify();
+            }
+            Err(error) => {
+                self.profile_modal_error = Some(error);
+                cx.notify();
+            }
+        }
     }
 
     fn on_home_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1286,6 +1768,10 @@ impl HomeView {
         }
         if self.quit_prompt {
             self.stay(cx);
+        } else if self.mode_modal_open {
+            self.close_mode_modal(cx);
+        } else if self.profile_modal_open {
+            self.close_profile_modal(cx);
         } else if self.menu_open || self.help_open || self.details_open {
             self.close_overlays();
             cx.notify();
@@ -1321,8 +1807,9 @@ impl HomeView {
                 "icons/ellipsis.svg",
                 self.menu_open,
                 cx.listener(|this, _, _, cx| {
-                    this.menu_open = !this.menu_open;
-                    this.help_open = false;
+                    let open = !this.menu_open;
+                    this.close_overlays();
+                    this.menu_open = open;
                     cx.notify();
                 }),
             ))
@@ -1354,8 +1841,9 @@ impl HomeView {
                         },
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.help_open = !this.help_open;
-                        this.menu_open = false;
+                        let open = !this.help_open;
+                        this.close_overlays();
+                        this.help_open = open;
                         cx.notify();
                     })),
             )
@@ -1486,7 +1974,7 @@ impl HomeView {
             .line_height(px(26.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(state.label())
+            .child(state_title_label(state, self.snapshot.auth_cancelling))
     }
 
     fn chip_label(&self) -> String {
@@ -1495,6 +1983,9 @@ impl HomeView {
                 format!("Active for {}", self.snapshot.details.uptime)
             }
             VpnState::Connected => "Tunnel established".to_string(),
+            VpnState::WaitingBrowser if self.snapshot.auth_cancelling => {
+                "Stopping sign-in".to_string()
+            }
             VpnState::WaitingBrowser => "Complete SSO/MFA in your browser".to_string(),
             VpnState::WaitingSudo => "Enter your sudo password".to_string(),
             VpnState::Connecting => "Starting the tunnel".to_string(),
@@ -1547,41 +2038,145 @@ impl HomeView {
             )
     }
 
-    fn server_type_badge(&self) -> Div {
-        let mode = self.snapshot.mode;
+    fn profile_row(&self, profile: String, editing: bool, cx: &mut Context<Self>) -> Div {
+        let notice = self.profile_notice;
+        let label = if notice {
+            "Using No profile · saved profiles unchanged"
+        } else {
+            "Profile"
+        };
+        let pill_text_color = if editing {
+            theme::text()
+        } else {
+            theme::muted().alpha(0.65)
+        };
+        let chevron_color = if editing {
+            theme::muted()
+        } else {
+            theme::muted().alpha(0.5)
+        };
 
         div()
+            .w_full()
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(if notice { 9.5 } else { 11.5 }))
+                    .line_height(px(16.0))
+                    .when(!notice, |this| this.font_weight(gpui::FontWeight::MEDIUM))
+                    .text_color(theme::muted())
+                    .child(label),
+            )
+            .child(
+                div()
+                    .id("home-profile-pill")
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(if editing {
+                        theme::border()
+                    } else {
+                        theme::border().alpha(0.6)
+                    })
+                    .bg(theme::surface())
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(pill_text_color)
+                    .when(editing, |this| {
+                        this.cursor_pointer()
+                            .hover(|this| {
+                                this.border_color(theme::accent_line())
+                                    .bg(theme::surface_raised())
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_profile_modal(window, cx);
+                            }))
+                    })
+                    .child(div().max_w(px(150.0)).truncate().child(profile))
+                    .child(ui::icon("icons/chevron-down.svg", 10.0, chevron_color)),
+            )
+    }
+
+    fn mode_pill(&self, mode: ConnectMode, editing: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let text_color = if editing {
+            theme::text()
+        } else {
+            theme::muted().alpha(0.65)
+        };
+        let icon_color = if editing {
+            theme::muted()
+        } else {
+            theme::muted().alpha(0.5)
+        };
+
+        div()
+            .id("home-mode-pill")
             .h(px(24.0))
             .px(px(8.0))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(theme::border())
+            .border_color(if editing {
+                theme::border()
+            } else {
+                theme::border().alpha(0.6)
+            })
             .bg(theme::surface())
             .text_size(px(11.0))
-            .text_color(theme::text())
-            .child(ui::icon(mode_icon(mode), 11.0, theme::muted()))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(text_color)
+            .when(editing, |this| {
+                this.cursor_pointer()
+                    .hover(|this| {
+                        this.border_color(theme::accent_line())
+                            .bg(theme::surface_raised())
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_mode_modal(window, cx);
+                    }))
+            })
+            .child(ui::icon(mode_icon(mode), 11.0, icon_color))
             .child(mode_label(mode))
+            .child(ui::icon("icons/chevron-down.svg", 10.0, icon_color))
     }
 
-    fn server_block(&self) -> Div {
+    fn server_block(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         if self.state() == VpnState::Connected {
             return self.connected_server_card();
         }
 
-        let server = self.server_address();
-        let configured = server != "Not configured";
+        let editing = self.editing_enabled();
+        let (mode, profile) = {
+            let store = self.store.read(cx);
+            (store.connection().mode, store.profile_display().to_string())
+        };
 
         div()
             .w_full()
+            .flex()
+            .flex_col()
+            .child(self.profile_row(profile, editing, cx))
             .child(
                 div()
+                    .mt(px(4.0))
+                    .h(px(24.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .h(px(24.0))
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -1589,229 +2184,209 @@ impl HomeView {
                             .text_color(theme::muted())
                             .child("Server address"),
                     )
-                    .child(self.server_type_badge()),
+                    .child(self.mode_pill(mode, editing, cx)),
             )
+            .child(self.address_card(mode, editing, window, cx))
+            .when_some(self.address.error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .mt(px(4.0))
+                        .text_size(px(9.5))
+                        .line_height(px(13.0))
+                        .text_color(theme::error())
+                        .child(error),
+                )
+            })
+    }
+
+    fn address_card(
+        &self,
+        mode: ConnectMode,
+        editing: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let input = &self.address;
+        let focused = editing && input.focus.is_focused(window);
+        let cursor = input.cursor.min(input.value.len());
+        let value = input.value.as_str();
+        let (before, after) = value.split_at(cursor);
+        let empty = value.is_empty();
+        let errored = editing && input.error.is_some();
+        let input_handle = input.focus.clone();
+        let value_color = if editing {
+            theme::text()
+        } else {
+            theme::muted()
+        };
+        let placeholder_color = theme::muted().alpha(if editing { 1.0 } else { 0.75 });
+
+        let viewport_width = (ADDRESS_CARD_WIDTH
+            - ADDRESS_FIELD_PAD_X * 2.0
+            - ADDRESS_FIELD_ICON_SIZE
+            - ADDRESS_FIELD_GAP)
+            .max(1.0);
+        let scroll = if focused && !empty {
+            let run = TextRun {
+                len: value.len(),
+                font: gpui::font(theme::FONT_UI),
+                color: theme::text(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(
+                value.to_string().into(),
+                px(ADDRESS_FIELD_TEXT_SIZE),
+                &[run],
+                None,
+            );
+            let caret_x: f32 = line.x_for_index(cursor).into();
+            scroll_offset_for_caret(caret_x, line.width().into(), viewport_width)
+        } else {
+            0.0
+        };
+
+        let caret = || {
+            div()
+                .w(px(ADDRESS_CARET_WIDTH))
+                .h(px(15.0))
+                .flex_none()
+                .bg(theme::accent())
+        };
+        let mut line = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .whitespace_nowrap()
+            .ml(px(-scroll))
+            .text_size(px(ADDRESS_FIELD_TEXT_SIZE))
+            .text_color(value_color);
+        if empty {
+            if focused {
+                line = line.child(caret());
+            }
+            line = line.child(
+                div()
+                    .flex_none()
+                    .text_color(placeholder_color)
+                    .child(ADDRESS_PLACEHOLDER),
+            );
+        } else {
+            line = line.child(div().flex_none().child(before.to_string()));
+            if focused {
+                line = line.child(caret());
+            }
+            line = line.child(div().flex_none().child(after.to_string()));
+        }
+
+        let leading_icon = if editing {
+            mode_icon(mode)
+        } else {
+            "icons/lock-keyhole.svg"
+        };
+        let leading_color = if editing {
+            theme::muted()
+        } else {
+            theme::muted().alpha(0.7)
+        };
+
+        div()
+            .id("home-address-field")
+            .w_full()
+            .h(px(ADDRESS_CARD_HEIGHT))
+            .px(px(ADDRESS_FIELD_PAD_X))
+            .flex()
+            .items_center()
+            .gap(px(ADDRESS_FIELD_GAP))
+            .overflow_hidden()
+            .rounded(px(9.0))
+            .border_1()
+            .border_color(if errored {
+                theme::error()
+            } else if focused {
+                theme::accent()
+            } else if editing {
+                theme::border()
+            } else {
+                theme::border().alpha(0.6)
+            })
+            .bg(theme::surface())
+            .when(editing, |this| {
+                this.cursor(CursorStyle::IBeam)
+                    .track_focus(&input_handle)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.address.focus, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(Self::on_address_key))
+            })
+            .child(ui::icon(
+                leading_icon,
+                ADDRESS_FIELD_ICON_SIZE,
+                leading_color,
+            ))
+            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(line))
+    }
+
+    fn connected_server_card(&self) -> Div {
+        div()
+            .w_full()
+            .overflow_hidden()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface_raised())
             .child(
                 div()
-                    .mt(px(6.0))
                     .h(px(44.0))
                     .px(px(12.0))
                     .flex()
                     .items_center()
-                    .gap(px(9.0))
-                    .rounded(px(9.0))
-                    .border_1()
-                    .border_color(if self.snapshot.installed {
-                        theme::border()
-                    } else {
-                        theme::warning().alpha(0.40)
-                    })
-                    .bg(theme::surface())
-                    .child(ui::icon(
-                        mode_icon(self.snapshot.mode),
-                        15.0,
-                        theme::muted(),
-                    ))
+                    .gap(px(8.0))
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .text_size(px(11.0))
+                            .text_color(theme::muted())
+                            .child("Gateway"),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .truncate()
                             .text_size(px(12.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(if configured {
-                                theme::text()
-                            } else {
-                                theme::muted()
-                            })
-                            .child(server),
-                    )
+                            .child(self.live_gateway()),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(44.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .w(px(64.0))
+                            .text_size(px(11.0))
                             .text_color(theme::muted())
-                            .child("read-only"),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(self.detail_pair(
-                        "Profile",
-                        self.profile_display(),
-                        "Mode",
-                        mode_label(self.snapshot.mode).to_string(),
-                    ))
-                    .child(self.detail_row("Portal", self.portal_display()))
-                    .child(self.detail_row("Gateway", self.gateway_label())),
-            )
-    }
-
-    fn connected_server_card(&self) -> Div {
-        div()
-            .w_full()
-            .child(
-                div()
-                    .w_full()
-                    .overflow_hidden()
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::surface_raised())
-                    .child(
-                        div()
-                            .h(px(44.0))
-                            .px(px(12.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .border_b_1()
-                            .border_color(theme::border())
-                            .child(
-                                div()
-                                    .w(px(64.0))
-                                    .text_size(px(11.0))
-                                    .text_color(theme::muted())
-                                    .child("Gateway"),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(self.live_gateway()),
-                            ),
+                            .child("Server"),
                     )
                     .child(
                         div()
-                            .h(px(44.0))
-                            .px(px(12.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .w(px(64.0))
-                                    .text_size(px(11.0))
-                                    .text_color(theme::muted())
-                                    .child("Server"),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .child(self.portal_display()),
-                            ),
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .child(self.portal_display()),
                     ),
             )
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(self.detail_pair(
-                        "IP",
-                        display_or(&self.snapshot.details.ip, "—"),
-                        "Protocol",
-                        display_or(&self.snapshot.details.protocol, "—"),
-                    ))
-                    .child(self.detail_pair(
-                        "Profile",
-                        self.profile_display(),
-                        "Mode",
-                        mode_label(self.snapshot.mode).to_string(),
-                    )),
-            )
-    }
-
-    /// Full-width label/value line, kept compact so the fixed 360x500 window
-    /// can show every config field without scrolling.
-    fn detail_row(&self, label: &'static str, value: String) -> Div {
-        div()
-            .h(px(13.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(10.5))
-            .line_height(px(13.0))
-            .child(
-                div()
-                    .w(px(46.0))
-                    .flex_none()
-                    .text_size(px(9.5))
-                    .line_height(px(13.0))
-                    .text_color(theme::muted())
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_color(theme::text())
-                    .child(value),
-            )
-    }
-
-    /// Two compact label/value cells on one line.
-    fn detail_pair(
-        &self,
-        left_label: &'static str,
-        left_value: String,
-        right_label: &'static str,
-        right_value: String,
-    ) -> Div {
-        div()
-            .h(px(13.0))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(self.detail_cell(left_label, left_value))
-            .child(self.detail_cell(right_label, right_value))
-    }
-
-    fn detail_cell(&self, label: &'static str, value: String) -> Div {
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .text_size(px(10.5))
-            .line_height(px(13.0))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(9.5))
-                    .line_height(px(13.0))
-                    .text_color(theme::muted())
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_color(theme::text())
-                    .child(value),
-            )
-    }
-
-    fn server_address(&self) -> String {
-        match self.snapshot.mode {
-            ConnectMode::Portal => self.portal_display(),
-            ConnectMode::Gateway => {
-                let gateway = self.effective_gateway();
-                if gateway.is_empty() {
-                    "Not configured".to_string()
-                } else {
-                    gateway
-                }
-            }
-        }
     }
 
     /// Gateway as the TUI resolves it: the profile gateway, falling back to the
@@ -1915,9 +2490,12 @@ impl HomeView {
 
     fn primary_button(&self, cx: &mut Context<Self>) -> Div {
         let action = self.primary_action();
-        let glyph = match action.command {
-            Some(PrimaryCommand::CancelAuth) => "icons/x.svg",
-            _ => "icons/power.svg",
+        let glyph = if matches!(action.command, Some(PrimaryCommand::CancelAuth))
+            || (self.state() == VpnState::WaitingBrowser && self.snapshot.auth_cancelling)
+        {
+            "icons/x.svg"
+        } else {
+            "icons/power.svg"
         };
         let accent = action.enabled && matches!(action.command, Some(PrimaryCommand::Connect));
         let text_color = if !action.enabled {
@@ -2030,7 +2608,7 @@ impl HomeView {
                     .cursor_pointer()
                     .hover(|this| this.text_color(theme::text()))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu_open = false;
+                        this.close_overlays();
                         this.help_open = true;
                         cx.notify();
                     }))
@@ -2186,7 +2764,7 @@ impl HomeView {
             .child(
                 Self::menu_row("menu-about", "icons/info.svg", "About gp-tui", None, true)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu_open = false;
+                        this.close_overlays();
                         this.help_open = true;
                         cx.notify();
                     })),
@@ -2567,7 +3145,422 @@ impl HomeView {
             )
     }
 
-    fn body(&self, cx: &mut Context<Self>) -> Div {
+    fn mode_option(
+        &self,
+        mode: ConnectMode,
+        current: ConnectMode,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_selected = mode == current;
+        let id = match mode {
+            ConnectMode::Portal => "home-mode-portal",
+            ConnectMode::Gateway => "home-mode-gateway",
+        };
+        let title = match mode {
+            ConnectMode::Portal => "Portal Server",
+            ConnectMode::Gateway => "Gateway Server",
+        };
+        let subtitle = match mode {
+            ConnectMode::Portal => "Discover gateways automatically",
+            ConnectMode::Gateway => "Connect directly to a gateway",
+        };
+        let glyph = if is_selected {
+            "icons/check.svg"
+        } else {
+            mode_icon(mode)
+        };
+        let glyph_color = if is_selected {
+            theme::accent()
+        } else {
+            theme::muted()
+        };
+        let title_color = if is_selected {
+            theme::accent()
+        } else {
+            theme::text()
+        };
+
+        div()
+            .id(id)
+            .w_full()
+            .p(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .rounded(px(9.0))
+            .border_1()
+            .border_color(if is_selected {
+                theme::accent_line()
+            } else {
+                theme::border().alpha(0.55)
+            })
+            .bg(if is_selected {
+                theme::accent_soft()
+            } else {
+                theme::bg()
+            })
+            .cursor_pointer()
+            .when(!is_selected, |this| {
+                this.hover(|this| this.bg(theme::surface_raised()))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_home_mode(mode, window, cx);
+            }))
+            .child(
+                div()
+                    .size(px(30.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.0))
+                    .when(is_selected, |this| this.bg(theme::accent_soft()))
+                    .when(!is_selected, |this| this.bg(theme::surface_raised()))
+                    .child(ui::icon(glyph, 15.0, glyph_color)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(title_color)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(14.0))
+                            .text_color(theme::muted())
+                            .child(subtitle),
+                    ),
+            )
+    }
+
+    fn mode_modal(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.store.read(cx).connection().mode;
+        let error = self.mode_modal_error.clone();
+
+        div()
+            .absolute()
+            .top(px(-14.0))
+            .left(px(-20.0))
+            .w(px(400.0))
+            .h(px(530.0))
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::bg().alpha(0.66))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.close_mode_modal(cx);
+                }),
+            )
+            .child(
+                div()
+                    .w(px(304.0))
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
+                            .blur_radius(px(36.0)),
+                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                    ])
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.root_focus, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(15.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child("Connect as"),
+                    )
+                    .child(self.mode_option(ConnectMode::Portal, current, cx))
+                    .child(self.mode_option(ConnectMode::Gateway, current, cx))
+                    .when_some(error, |this, error| {
+                        this.child(
+                            div()
+                                .text_size(px(10.0))
+                                .line_height(px(14.0))
+                                .text_color(theme::error())
+                                .child(error),
+                        )
+                    }),
+            )
+    }
+
+    fn profile_option(
+        &self,
+        id: gpui::ElementId,
+        title: String,
+        summary: String,
+        selected: bool,
+        profile: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let title_color = if selected {
+            theme::accent()
+        } else {
+            theme::text()
+        };
+
+        div()
+            .id(id)
+            .w_full()
+            .p(px(9.0))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .rounded(px(9.0))
+            .border_1()
+            .border_color(if selected {
+                theme::accent_line()
+            } else {
+                theme::border().alpha(0.55)
+            })
+            .bg(if selected {
+                theme::accent_soft()
+            } else {
+                theme::bg()
+            })
+            .cursor_pointer()
+            .when(!selected, |this| {
+                this.hover(|this| this.bg(theme::surface_raised()))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_home_profile(profile.as_deref(), window, cx);
+            }))
+            .child(
+                div()
+                    .size(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(selected, |this| {
+                        this.child(ui::icon("icons/check.svg", 13.0, theme::accent()))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(title_color)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(9.5))
+                            .line_height(px(13.0))
+                            .text_color(theme::muted())
+                            .child(summary),
+                    ),
+            )
+    }
+
+    fn profile_modal(&self, cx: &mut Context<Self>) -> Div {
+        let (no_profile, profiles) = {
+            let store = self.store.read(cx);
+            let config = store.config();
+            let no_profile = store.is_no_profile();
+            let active = config.active.clone();
+            let profiles = config
+                .profiles
+                .iter()
+                .map(|profile| {
+                    let portal = profile.portal.trim();
+                    let portal_summary = if portal.is_empty() {
+                        "No portal".to_string()
+                    } else {
+                        portal.to_string()
+                    };
+                    let summary = format!("{} · {}", portal_summary, mode_label(profile.mode));
+                    let selected = !no_profile && profile.name == active;
+                    (profile.name.clone(), summary, selected)
+                })
+                .collect::<Vec<_>>();
+            (no_profile, profiles)
+        };
+        let error = self.profile_modal_error.clone();
+
+        let mut list = div()
+            .id("home-profile-list")
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .max_h(px(260.0))
+            .overflow_y_scroll()
+            .scrollbar_width(px(5.0))
+            .child(self.profile_option(
+                "home-profile-none".into(),
+                "No profile".to_string(),
+                "Use these settings without saving a server".to_string(),
+                no_profile,
+                None,
+                cx,
+            ));
+        if profiles.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(4.0))
+                    .pt(px(2.0))
+                    .text_size(px(10.0))
+                    .text_color(theme::muted())
+                    .child("No saved profiles yet."),
+            );
+        } else {
+            list = list.child(div().my(px(2.0)).h(px(1.0)).bg(theme::divider()));
+            for (index, (name, summary, selected)) in profiles.into_iter().enumerate() {
+                let option = self.profile_option(
+                    gpui::ElementId::named_usize("home-profile-option", index),
+                    name.clone(),
+                    summary,
+                    selected,
+                    Some(name),
+                    cx,
+                );
+                list = list.child(option);
+            }
+        }
+
+        div()
+            .absolute()
+            .top(px(-14.0))
+            .left(px(-20.0))
+            .w(px(400.0))
+            .h(px(530.0))
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::bg().alpha(0.66))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.close_profile_modal(cx);
+                }),
+            )
+            .child(
+                div()
+                    .w(px(316.0))
+                    .max_h(px(420.0))
+                    .p(px(14.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .overflow_hidden()
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
+                            .blur_radius(px(36.0)),
+                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                    ])
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.root_focus, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(15.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child("Choose profile"),
+                    )
+                    .child(list)
+                    .when_some(error, |this, error| {
+                        this.child(
+                            div()
+                                .text_size(px(10.0))
+                                .line_height(px(14.0))
+                                .text_color(theme::error())
+                                .child(error),
+                        )
+                    })
+                    .child(div().h(px(1.0)).bg(theme::divider()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(9.5))
+                                    .line_height(px(13.0))
+                                    .text_color(theme::muted())
+                                    .child(
+                                        "Home edits use No profile and leave saved profiles unchanged.",
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("home-profiles-manage")
+                                    .flex_none()
+                                    .h(px(30.0))
+                                    .px(px(10.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(7.0))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::surface_raised())
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::text())
+                                    .cursor_pointer()
+                                    .hover(|this| {
+                                        this.border_color(theme::accent_line())
+                                            .bg(theme::border().alpha(0.55))
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let home = cx.entity();
+                                        this.close_overlays();
+                                        crate::open_servers(cx, this.store.clone(), home);
+                                        cx.notify();
+                                    }))
+                                    .child("Manage profiles"),
+                            ),
+                    ),
+            )
+    }
+
+    fn body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -2578,7 +3571,7 @@ impl HomeView {
             .child(self.state_title())
             .child(self.state_chip())
             .child(div().flex_1())
-            .child(self.server_block())
+            .child(self.server_block(window, cx))
             .when_some(self.error_notice(cx), |this, notice| this.child(notice))
             .child(self.primary_button(cx))
             .child(self.footer(cx).mt(px(5.0)))
@@ -2608,11 +3601,15 @@ impl Render for HomeView {
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_home_key))
             .child(self.header(cx))
-            .child(self.body(cx))
+            .child(self.body(window, cx))
             .when(overlays_open, |this| this.child(self.overlay(cx)))
             .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
             .when(self.help_open, |this| this.child(self.help_card(cx)))
             .when(self.details_open, |this| this.child(self.details_sheet(cx)))
+            .when(self.mode_modal_open, |this| this.child(self.mode_modal(cx)))
+            .when(self.profile_modal_open, |this| {
+                this.child(self.profile_modal(cx))
+            })
             .when(sudo_open, |this| this.child(sudo_modal))
             .when(quit_open, |this| this.child(self.quit_modal(cx)))
     }
@@ -2620,46 +3617,71 @@ impl Render for HomeView {
 
 #[cfg(test)]
 mod tests {
+    use gp_tui::client::BackendPreference;
+    use gp_tui::config::ClientOs;
+
     use super::*;
+
+    fn connection_draft(portal: &str, gateway: &str, mode: ConnectMode) -> ConnectionDraft {
+        ConnectionDraft {
+            portal: portal.to_string(),
+            username: String::new(),
+            gateway: gateway.to_string(),
+            mode,
+            client_os: ClientOs::Linux,
+            backend: BackendPreference::Auto,
+        }
+    }
 
     #[test]
     fn primary_action_maps_every_state() {
-        let connect = primary_action(VpnState::Disconnected, false);
+        let connect = primary_action(VpnState::Disconnected, false, false);
         assert_eq!(connect.command, Some(PrimaryCommand::Connect));
         assert!(connect.enabled);
         assert_eq!(connect.label, "Connect");
 
-        let retry = primary_action(VpnState::Error, false);
+        let retry = primary_action(VpnState::Error, false, false);
         assert_eq!(retry.command, Some(PrimaryCommand::Connect));
         assert!(retry.enabled);
         assert_eq!(retry.label, "Retry");
         assert_eq!(
-            primary_action(VpnState::Unknown, false).command,
+            primary_action(VpnState::Unknown, false, false).command,
             Some(PrimaryCommand::Connect)
         );
 
-        let no_backend = primary_action(VpnState::NoBackend, false);
+        let no_backend = primary_action(VpnState::NoBackend, false, false);
         assert_eq!(no_backend.command, Some(PrimaryCommand::Connect));
         assert!(!no_backend.enabled);
         assert!(no_backend.hint.unwrap().contains("globalprotect"));
 
-        let disconnect = primary_action(VpnState::Connected, false);
+        let disconnect = primary_action(VpnState::Connected, false, false);
         assert_eq!(disconnect.command, Some(PrimaryCommand::Disconnect));
         assert!(disconnect.enabled);
 
-        let cancel = primary_action(VpnState::WaitingBrowser, false);
+        let cancel = primary_action(VpnState::WaitingBrowser, false, false);
         assert_eq!(cancel.command, Some(PrimaryCommand::CancelAuth));
         assert!(cancel.enabled);
+        assert_eq!(cancel.label, "Cancel sign-in");
 
-        let sudo = primary_action(VpnState::WaitingSudo, false);
+        let cancelling = primary_action(VpnState::WaitingBrowser, false, true);
+        assert_eq!(cancelling.command, None);
+        assert!(!cancelling.enabled);
+        assert_eq!(cancelling.label, "Cancelling…");
+        assert_eq!(cancelling.hint, Some("Stopping sign-in"));
+
+        let connecting = primary_action(VpnState::Connecting, false, false);
+        assert_eq!(connecting.command, Some(PrimaryCommand::CancelAuth));
+        assert!(connecting.enabled);
+        assert_eq!(connecting.label, "Cancel");
+        assert_eq!(connecting.hint, Some("Starting the tunnel"));
+
+        let sudo = primary_action(VpnState::WaitingSudo, false, false);
         assert_eq!(sudo.command, None);
         assert!(!sudo.enabled);
 
-        for state in [VpnState::Connecting, VpnState::Disconnecting] {
-            let working = primary_action(state, false);
-            assert_eq!(working.command, None);
-            assert!(!working.enabled);
-        }
+        let disconnecting = primary_action(VpnState::Disconnecting, false, false);
+        assert_eq!(disconnecting.command, None);
+        assert!(!disconnecting.enabled);
     }
 
     #[test]
@@ -2670,7 +3692,7 @@ mod tests {
             VpnState::Unknown,
             VpnState::NoBackend,
         ] {
-            let action = primary_action(state, true);
+            let action = primary_action(state, true, false);
             assert_eq!(
                 action.command,
                 Some(PrimaryCommand::Disconnect),
@@ -2680,16 +3702,86 @@ mod tests {
             assert_eq!(action.label, "Disconnect");
         }
 
-        // Connected and the busy prompts keep their existing actions.
+        // Connected and the busy prompts keep their existing actions;
+        // Connecting still cancels even when a child is tracked.
         assert_eq!(
-            primary_action(VpnState::Connected, true).command,
+            primary_action(VpnState::Connected, true, false).command,
             Some(PrimaryCommand::Disconnect)
         );
         assert_eq!(
-            primary_action(VpnState::WaitingBrowser, true).command,
+            primary_action(VpnState::WaitingBrowser, true, false).command,
             Some(PrimaryCommand::CancelAuth)
         );
-        assert_eq!(primary_action(VpnState::WaitingSudo, true).command, None);
+        assert_eq!(
+            primary_action(VpnState::Connecting, true, false).command,
+            Some(PrimaryCommand::CancelAuth)
+        );
+        assert_eq!(
+            primary_action(VpnState::WaitingBrowser, true, true).command,
+            None
+        );
+        assert_eq!(
+            primary_action(VpnState::WaitingSudo, true, false).command,
+            None
+        );
+    }
+
+    #[test]
+    fn cancelling_sign_in_replaces_waiting_browser_feedback() {
+        assert_eq!(
+            state_title_label(VpnState::WaitingBrowser, true),
+            "Cancelling…"
+        );
+        assert_eq!(
+            state_title_label(VpnState::WaitingBrowser, false),
+            VpnState::WaitingBrowser.label()
+        );
+        assert_eq!(
+            state_title_label(VpnState::Connecting, true),
+            VpnState::Connecting.label()
+        );
+    }
+
+    #[test]
+    fn home_address_resolves_from_the_current_mode() {
+        let portal_only = connection_draft("vpn.example.com", "", ConnectMode::Portal);
+        assert_eq!(displayed_address(&portal_only), "vpn.example.com");
+
+        let gateway_falls_back = connection_draft("vpn.example.com", "", ConnectMode::Gateway);
+        assert_eq!(displayed_address(&gateway_falls_back), "vpn.example.com");
+
+        let gateway_explicit =
+            connection_draft("vpn.example.com", "gw.example.com", ConnectMode::Gateway);
+        assert_eq!(displayed_address(&gateway_explicit), "gw.example.com");
+
+        let empty = connection_draft("", "", ConnectMode::Portal);
+        assert_eq!(displayed_address(&empty), "");
+    }
+
+    #[test]
+    fn address_dirty_check_normalizes_scheme_and_slash() {
+        assert!(!address_is_dirty("vpn.example.com", "vpn.example.com"));
+        assert!(!address_is_dirty(
+            " https://vpn.example.com/ ",
+            "vpn.example.com"
+        ));
+        assert!(address_is_dirty("gw.example.com", "vpn.example.com"));
+        assert!(address_is_dirty("", "vpn.example.com"));
+        assert_eq!(
+            empty_address_message(ConnectMode::Portal),
+            "Portal cannot be empty. Enter a portal host."
+        );
+        assert_eq!(
+            empty_address_message(ConnectMode::Gateway),
+            "Gateway cannot be empty. Enter a gateway host."
+        );
+    }
+
+    #[test]
+    fn address_scroll_keeps_the_caret_inside_the_card() {
+        assert_eq!(scroll_offset_for_caret(20.0, 40.0, 100.0), 0.0);
+        assert_eq!(scroll_offset_for_caret(0.0, 100.0, 100.0), 0.0);
+        assert!(scroll_offset_for_caret(100.0, 160.0, 80.0) > 0.0);
     }
 
     #[test]

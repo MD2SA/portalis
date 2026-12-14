@@ -336,7 +336,56 @@ fn inspect_process(pid: u32) -> ProcessProbe {
     if matches!(process_state(pid), Some('Z') | None) {
         return ProcessProbe::Missing;
     }
+    let cmdline = match std::fs::read(format!("/proc/{pid}/cmdline")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ProcessProbe::Missing,
+        Err(error) => {
+            return ProcessProbe::Unknown(format!("reading /proc/{pid}/cmdline: {error}"))
+        }
+    };
+    if cmdline.is_empty() || !is_gpclient_tunnel_cmdline(&cmdline) {
+        return ProcessProbe::NotGpclient;
+    }
     ProcessProbe::Gpclient
+}
+
+/// Returns `true` when a `/proc/<pid>/cmdline` buffer invokes `gpclient`'s
+/// `connect` subcommand.
+///
+/// Non-tunnel subcommands such as `launch-gui` or `disconnect` share the
+/// `gpclient` binary name and user UID, so process inspection must verify the
+/// subcommand before treating the process as an active or connecting tunnel.
+fn is_gpclient_tunnel_cmdline(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut args = bytes.strip_suffix(&[0]).unwrap_or(bytes).split(|&b| b == 0);
+    if args.next().is_none() {
+        return false;
+    }
+    while let Some(arg) = args.next() {
+        if arg == b"--fix-openssl"
+            || arg == b"--ignore-tls-errors"
+            || arg.starts_with(b"--lock-file=")
+            || arg.starts_with(b"--log-format=")
+            || is_repeated_short_flag(arg, b'v')
+            || is_repeated_short_flag(arg, b'q')
+        {
+            continue;
+        }
+        if arg == b"--lock-file" || arg == b"--log-format" {
+            if args.next().is_none() {
+                return false;
+            }
+            continue;
+        }
+        return arg == b"connect";
+    }
+    false
+}
+
+fn is_repeated_short_flag(arg: &[u8], flag: u8) -> bool {
+    arg.len() >= 2 && arg[0] == b'-' && arg[1..].iter().all(|&b| b == flag)
 }
 
 fn proc_status_uid(text: &str) -> Option<u32> {
@@ -1577,20 +1626,33 @@ mod tests {
         }
 
         fn fake_gpclient(&self) -> Child {
+            self.fake_gpclient_subcommand("connect")
+        }
+
+        fn fake_gpclient_subcommand(&self, subcommand: &str) -> Child {
             let path = self.dir.join("gpclient");
-            let temp = self.dir.join(".gpclient.tmp");
-            std::fs::copy("/bin/sleep", &temp).expect("copy fake gpclient binary");
-            let mut permissions = std::fs::metadata(&temp)
-                .expect("fake gpclient metadata")
-                .permissions();
-            permissions.set_mode(0o755);
-            std::fs::set_permissions(&temp, permissions).expect("make fake gpclient executable");
-            std::fs::rename(&temp, &path).expect("publish fake gpclient");
+            if !path.exists() {
+                let temp = self.dir.join(".gpclient.tmp");
+                std::fs::copy("/bin/sh", &temp).expect("copy fake gpclient binary");
+                let mut permissions = std::fs::metadata(&temp)
+                    .expect("fake gpclient metadata")
+                    .permissions();
+                permissions.set_mode(0o755);
+                std::fs::set_permissions(&temp, permissions)
+                    .expect("make fake gpclient executable");
+                std::fs::rename(&temp, &path).expect("publish fake gpclient");
+            }
+            self.script(subcommand, "IFS= read -r _");
             // Copying a freshly written binary can briefly race with exec on
             // Linux (ETXTBSY). Retry the spawn instead of failing the suite.
             let mut attempts = 0;
             loop {
-                match Command::new(&path).arg("30").spawn() {
+                match Command::new(&path)
+                    .arg(subcommand)
+                    .current_dir(&self.dir)
+                    .stdin(Stdio::piped())
+                    .spawn()
+                {
                     Ok(child) => return child,
                     Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) && attempts < 20 => {
                         attempts += 1;
@@ -1832,5 +1894,53 @@ mod tests {
         assert_eq!(snapshot.status, "Disconnected");
         assert!(snapshot.details.ip.is_empty());
         assert!(snapshot.error.is_none());
+    }
+
+    #[test]
+    fn recognizes_only_connect_subcommand_in_gpclient_cmdline() {
+        assert!(is_gpclient_tunnel_cmdline(b"gpclient\0connect\0"));
+        assert!(is_gpclient_tunnel_cmdline(
+            b"/usr/bin/gpclient\0connect\0--portal\0vpn.example.com\0"
+        ));
+        assert!(is_gpclient_tunnel_cmdline(
+            b"/usr/bin/gpclient\0--fix-openssl\0--ignore-tls-errors\0-v\0-vv\0-vvv\0-q\0-qq\0--lock-file=/tmp/gp.lock\0--log-format=json\0--lock-file\0/tmp/gp2.lock\0--log-format\0text\0connect\0"
+        ));
+
+        assert!(!is_gpclient_tunnel_cmdline(b""));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0--lock-file\0"));
+        assert!(!is_gpclient_tunnel_cmdline(
+            b"gpclient\0--lock-file\0connect\0"
+        ));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0launch-gui\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0-vv\0launch-gui\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0disconnect\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0hip\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0diagnostics\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0help\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0help\0connect\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0-h\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0--help\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0-V\0"));
+        assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0--version\0"));
+    }
+
+    #[test]
+    fn gpclient_snapshot_ignores_running_launch_gui_process() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("launch-gui");
+        let mut child = env.fake_gpclient_subcommand("launch-gui");
+        env.script("pgrep", &format!("printf '{}\\n'", child.id()));
+        env.script("ip", "printf 'eth0 UP 192.168.1.20/24\\n'");
+        let lock = env.dir.join("missing.lock");
+
+        let snapshot = gpclient_snapshot_at(&lock);
+
+        assert_eq!(snapshot.status, "Disconnected");
+        assert!(snapshot.details.ip.is_empty());
+        assert!(snapshot.error.is_none());
+
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

@@ -60,7 +60,7 @@ pub enum HomeCommand {
     SubmitSudo(Vec<u8>),
     /// Swap in the config saved or reloaded by Settings. The engine keeps any
     /// live tunnel and rebuilds the config-derived snapshot around it.
-    ReplaceConfig(Config),
+    ReplaceConfig(Box<Config>),
     Refresh,
     Stop,
 }
@@ -145,7 +145,7 @@ impl WorkerHandle {
 
     /// Replace the engine's config after a save or reload in Settings.
     pub fn replace_config(&self, config: Config) {
-        self.send(HomeCommand::ReplaceConfig(config));
+        self.send(HomeCommand::ReplaceConfig(Box::new(config)));
     }
 
     pub fn try_recv(&self) -> Option<WorkerMessage> {
@@ -231,7 +231,7 @@ fn handle_command(engine: &mut Engine, command: HomeCommand, messages: &Sender<W
         }
         HomeCommand::Refresh => engine.refresh(),
         HomeCommand::ReplaceConfig(config) => {
-            engine.replace_config(config);
+            engine.replace_config(*config);
             engine.refresh();
         }
         HomeCommand::Stop => {}

@@ -173,6 +173,7 @@ impl ConfigStore {
         self.revision
     }
 
+    #[allow(dead_code)]
     pub fn view(&self) -> &ConfigView {
         &self.view
     }
@@ -222,13 +223,28 @@ impl ConfigStore {
     /// If a saved profile is currently active, detach first by copying its
     /// connection settings into `manual` and switching to no-profile mode, then
     /// apply the draft to `manual`. The saved profile stays exactly as it was.
+    #[allow(dead_code)]
     pub fn save_home_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
+        validate_home_connection(draft)?;
         let mut next = self.view.config().clone();
-        if let Some(profile) = next.active_profile().cloned() {
-            next.manual = Some(ManualConnection::from(&profile));
-            next.no_profile = true;
+        detach_to_no_profile(&mut next);
+        write_connection(&mut next, draft);
+        self.commit(next)
+    }
+
+    /// Change the direct Home connection mode without validating the address.
+    ///
+    /// This lets a fresh No profile switch between Portal and Gateway before a
+    /// host is entered. Editing a saved profile detaches to No profile first,
+    /// leaving the saved profile untouched.
+    #[allow(dead_code)]
+    pub fn set_home_mode(&mut self, mode: ConnectMode) -> Result<(), String> {
+        if self.view.config().mode() == mode {
+            return Ok(());
         }
-        apply_connection(&mut next, draft)?;
+        let mut next = self.view.config().clone();
+        detach_to_no_profile(&mut next);
+        next.set_mode(mode);
         self.commit(next)
     }
 
@@ -237,6 +253,7 @@ impl ConfigStore {
     /// Seeds `manual` from the active saved profile only when it is absent;
     /// existing custom manual values are preserved. Already being in
     /// no-profile mode is a no-op with no write or revision bump.
+    #[allow(dead_code)]
     pub fn select_no_profile(&mut self) -> Result<(), String> {
         if self.view.config().is_no_profile() {
             return Ok(());
@@ -340,14 +357,44 @@ impl ConfigStore {
 /// rejected because `Config::connect_target` cannot use it.
 fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
     draft.validate().map_err(|error| error.message)?;
+    write_connection(config, draft);
+    Ok(())
+}
 
+/// Copy the currently active saved profile into the No profile slot before a
+/// Home edit, so the saved profile itself stays unchanged.
+#[allow(dead_code)]
+fn detach_to_no_profile(config: &mut Config) {
+    if let Some(profile) = config.active_profile().cloned() {
+        config.manual = Some(ManualConnection::from(&profile));
+        config.no_profile = true;
+    }
+}
+
+/// Home edits validate the address the current mode will actually connect to,
+/// so a fresh Gateway connection does not require a Portal host it never uses.
+#[allow(dead_code)]
+fn validate_home_connection(draft: &ConnectionDraft) -> Result<(), String> {
+    let portal = normalize_server(&draft.portal);
+    let gateway = normalize_server(&draft.gateway);
+    match draft.mode {
+        ConnectMode::Portal if portal.is_empty() => {
+            Err("Portal cannot be empty. Enter a portal host before saving.".to_string())
+        }
+        ConnectMode::Gateway if gateway.is_empty() && portal.is_empty() => {
+            Err("Gateway cannot be empty. Enter a gateway host before saving.".to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn write_connection(config: &mut Config, draft: &ConnectionDraft) {
     config.set_portal(normalize_server(&draft.portal));
     config.set_gateway(normalize_server(&draft.gateway));
     config.set_username(draft.username.trim().to_string());
     config.set_mode(draft.mode);
     config.set_client_os(draft.client_os);
     config.set_backend(draft.backend.as_str().to_string());
-    Ok(())
 }
 
 /// Present a core profile validation error as a sentence in the GUI.
@@ -1197,8 +1244,10 @@ mod tests {
         let (mut store, backend) = store(profile_config());
         let config_before = backend.config();
 
-        let error = store.save_home_connection(&draft("https://")).unwrap_err();
-        assert!(error.contains("Portal cannot be empty"), "{error}");
+        let mut invalid = draft("https://");
+        invalid.gateway = "https://".to_string();
+        let error = store.save_home_connection(&invalid).unwrap_err();
+        assert!(error.contains("Gateway cannot be empty"), "{error}");
         assert_eq!(store.revision(), 0);
         assert_eq!(backend.saves(), 0);
         assert!(!store.is_no_profile());
@@ -1257,6 +1306,49 @@ mod tests {
         assert!(backend.config().no_profile);
         assert!(backend.config().profiles.is_empty());
         assert_eq!(backend.saves(), 1);
+    }
+
+    #[test]
+    fn set_home_mode_detaches_a_saved_profile_without_validation() {
+        let mut config = profile_config();
+        config.set_mode(ConnectMode::Portal);
+        let profile_before = config.profiles[0].clone();
+        let (mut store, backend) = store(config);
+
+        store.set_home_mode(ConnectMode::Gateway).unwrap();
+
+        assert_eq!(store.revision(), 1);
+        assert!(store.is_no_profile());
+        assert_eq!(store.connection().mode, ConnectMode::Gateway);
+        let saved = backend.config();
+        assert!(saved.no_profile);
+        assert_profile_eq(&saved.profiles[0], &profile_before);
+        assert_eq!(saved.manual.unwrap().mode, ConnectMode::Gateway);
+
+        // Selecting the already-current mode is a no-op and does not detach.
+        let (mut store, backend) = store_with_notice(profile_config(), None);
+        store.set_home_mode(ConnectMode::Portal).unwrap();
+        assert_eq!(store.revision(), 0);
+        assert!(!store.is_no_profile());
+        assert_eq!(backend.saves(), 0);
+    }
+
+    #[test]
+    fn fresh_gateway_connection_can_switch_mode_and_enter_gateway_only_address() {
+        let (mut store, backend) = store(Config::default());
+
+        store.set_home_mode(ConnectMode::Gateway).unwrap();
+        assert!(store.is_no_profile());
+        assert_eq!(store.connection().mode, ConnectMode::Gateway);
+        assert!(store.connection().portal.is_empty());
+
+        let mut entry = store.connection();
+        entry.gateway = " https://gw.example.com/ ".to_string();
+        store.save_home_connection(&entry).unwrap();
+
+        assert_eq!(store.connection().gateway, "gw.example.com");
+        assert!(store.connection().portal.is_empty());
+        assert_eq!(backend.config().manual.unwrap().gateway, "gw.example.com");
     }
 
     #[test]

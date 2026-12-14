@@ -611,7 +611,7 @@ impl HomeView {
 
     /// Platform close hook: returning `false` keeps Home open with the
     /// confirmation overlay.
-    fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.allow_quit {
             return true;
         }
@@ -2587,13 +2587,6 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let close_view = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_window, cx| {
-            close_view
-                .update(cx, |this, cx| this.allow_close(cx))
-                .unwrap_or(true)
-        });
-
         let overlays_open = self.menu_open || self.help_open || self.details_open;
         let sudo_open = self.events.prompt.is_some();
         let sudo_modal = self.sudo_modal(window, cx);

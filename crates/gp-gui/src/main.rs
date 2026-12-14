@@ -82,8 +82,18 @@ fn open_home(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>) {
         "gp-tui",
         false,
     );
-    cx.open_window(options, move |_, cx| {
-        cx.new(|cx| HomeView::new(store, logs, cx))
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| HomeView::new(store, logs, cx));
+        let close_view = view.downgrade();
+        // Register once here instead of during render: gpui_platform_linux holds
+        // its callback RefCell across frame rendering, so registering a platform
+        // callback inside render panics with "RefCell already borrowed".
+        window.on_window_should_close(cx, move |_window, cx| {
+            close_view
+                .update(cx, |this, cx| this.allow_close(cx))
+                .unwrap_or(true)
+        });
+        view
     })
     .detach_and_log_err(cx);
 }
@@ -98,8 +108,16 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
         "gp-tui Settings",
         true,
     );
-    cx.open_window(options, move |_, cx| {
-        cx.new(|cx| SettingsView::new(store, cx))
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| SettingsView::new(store, cx));
+        let close_view = view.downgrade();
+        // The titlebar close button follows the same dirty-state guard as Back.
+        window.on_window_should_close(cx, move |_window, cx| {
+            close_view
+                .update(cx, |this, cx| this.allow_close(cx))
+                .unwrap_or(true)
+        });
+        view
     })
     .detach_and_log_err(cx);
 }

@@ -970,7 +970,7 @@ impl SettingsView {
 
     /// Close guard shared by the Back button and the platform close request.
     /// Returning `false` keeps the window open with the inline confirmation.
-    fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_dirty(cx) {
             self.pending = Some(PendingAction::Close);
             self.feedback = None;
@@ -1987,14 +1987,6 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.form.ensure_focus(cx);
-
-        // The titlebar close button follows the same dirty-state guard as Back.
-        let close_view = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_window, cx| {
-            close_view
-                .update(cx, |this, cx| this.allow_close(cx))
-                .unwrap_or(true)
-        });
 
         div()
             .flex()

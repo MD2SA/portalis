@@ -98,23 +98,31 @@ To build a release binary and install the app menu entry and icon:
 See [`installers/gui/README.md`](installers/gui/README.md) for uninstall and
 dependency details.
 
-Settings › Connection writes the active profile to the shared config file, and
-Settings › Reload re-reads it from disk. The TUI reads the same file at launch.
+Settings › Connection writes the current connection (the active saved profile
+or the ad-hoc No profile settings) to the shared config file, and Settings ›
+Reload re-reads it from disk. The TUI reads the same file at launch. Fresh
+configs start in No profile, so no saved profile is needed to connect.
 Passwords and session cookies are never stored there.
 
 Current status:
 
-- Home shows live backend status, the active server and a tunnel summary, and
-  can connect, disconnect, cancel browser sign-in and accept the sudo password.
-- Settings › Connection edits the active profile (portal, user, gateway, mode,
-  client OS and backend), saves it and reloads it. The other Settings
+- Home shows live backend status, the active profile or No profile and a tunnel
+  summary. While disconnected or idle it can edit the server address, switch
+  mode (Portal or Gateway) and choose No profile or a saved profile; editing
+  while a saved profile is active detaches to No profile without changing the
+  saved profile. It can connect, disconnect, cancel browser sign-in, cancel
+  Connecting startup and accept the sudo password.
+- Settings › Connection edits the current connection (portal, user, gateway,
+  mode, client OS and backend), saves it and reloads it. The other Settings
   categories are marked as planned.
-- The Servers window lists, adds, renames, deletes and activates profiles.
-  Per-profile settings beyond Connection still live in the TUI.
+- The Servers window lists, adds, renames, deletes and activates saved
+  profiles; the last remaining profile is protected. Per-profile settings
+  beyond Connection still live in the TUI.
 - Connection Details and a separate Logs window are available from Home.
   Logs include live engine events, copy/clear, pause/follow and a one-shot
-  `gpclient.log` tail. Tray integration and a light theme are not implemented
-  yet.
+  `gpclient.log` tail. Connected Home shows a compact Gateway/Server card with
+  full tunnel details in Connection Details. Tray integration and a light theme
+  are not implemented yet.
 
 GPUI is pinned to 0.3 in `crates/gp-gui/Cargo.toml`. There is no prebuilt
 desktop binary or Arch package yet. See [`docs/gpui.md`](docs/gpui.md) for the

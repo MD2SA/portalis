@@ -33,13 +33,27 @@ app yet.
   theme tokens, bundled Inter and Lucide icons.
 - [x] **Read-only engine** — `src/engine.rs` produces a frontend-neutral
   `EngineSnapshot`; the GUI polls it on a worker thread.
-- [x] **Engine actions** — connect, disconnect, cancel browser sign-in and the
-  sudo prompt are wired through a frontend-neutral engine built on the TUI's
-  config, client and connection modules.
+- [x] **Engine actions** — connect, disconnect, cancel browser sign-in and
+  Connecting startup, and the sudo prompt are wired through a frontend-neutral
+  engine built on the TUI's config, client and connection modules.
+  `EngineSnapshot.auth_cancelling` reports a cancellation waiting for the auth
+  worker.
 - [x] **Home live** — live state, active duration, connected gateway/server
-  summary, errors, notices, overflow menu and About card.
-- [x] **Settings writes** — Settings › Connection edits the active profile and
-  writes it with the TUI's atomic `Config::save`.
+  summary, cancellation feedback, errors, notices, overflow menu and About
+  card.
+- [x] **Editable Home** — inline server address editing (`Enter` commits,
+  `Escape` reverts, Connect commits first), **Connect as** mode modal and
+  **Choose profile** modal with No profile, saved profiles and Manage profiles.
+  Editing while a saved profile is active detaches to No profile and leaves the
+  saved profile unchanged. The connected card shows Gateway and Server; full
+  tunnel fields stay in Connection Details.
+- [x] **No-profile foundation** — optional `no_profile` and `[manual]`
+  connection settings in the shared config, compatible with existing
+  `[[profiles]]` configs. Fresh configs default to No profile and can connect
+  without a saved profile.
+- [x] **Settings writes** — Settings › Connection edits the current connection
+  (the active saved profile or No profile's ad-hoc settings) and writes it
+  with the TUI's atomic `Config::save`.
 - [x] **Shared config reload** — one `ConfigStore` is shared by Home and
   Settings; a successful save or a manual reload bumps its revision and Home
   replaces the engine config without dropping a live tunnel.
@@ -50,9 +64,10 @@ app yet.
   plus copy actions for the error and logs.
 - [x] **Logs window** — 900×600 scrollable view with pause/follow, clear, copy
   all and a one-shot `gpclient.log` tail. Search and live file tailing remain.
-- [x] **Servers** — the Servers window lists, activates, adds, renames and
-  deletes profiles through the shared ConfigStore, with validation and the
-  last-profile guard. Per-profile settings beyond Connection stay in the TUI.
+- [x] **Servers** — the Servers window lists saved profiles (no active marker in
+  No profile mode), activates one, adds, renames and deletes profiles through
+  the shared ConfigStore, with validation and the last-profile guard.
+  Per-profile settings beyond Connection stay in the TUI.
 - [ ] **Remaining Settings categories** — General is mostly read-only, and HIP,
   Authentication, SSL/TLS and License are marked as planned.
 - [ ] **Tray and notifications** — no tray icon or desktop notifications.
@@ -75,9 +90,11 @@ crates/gp-gui/             # GPUI desktop binary
   assets/fonts/            # Inter weights + SIL OFL licence
   assets/icons/            # Lucide SVGs + ISC licence
   src/main.rs              # window setup, assets, --settings
-  src/home.rs              # Home view and connection actions
+  src/home.rs              # editable Home, modals and connection actions
   src/settings.rs          # Settings shell and Connection editor
-  src/config.rs            # shared ConfigStore and save/reload
+  src/servers.rs           # saved-profile list, activation and CRUD
+  src/logs.rs              # shared log buffer and Logs window
+  src/config.rs            # shared ConfigStore and no-profile helpers
   src/worker.rs            # off-thread engine owner
   src/assets.rs            # embedded fonts and icons
   src/theme.rs             # palette and font constant
@@ -145,10 +162,11 @@ From the GP Connect screenshots:
 | error | `#ef4444` |
 
 - Main window: about 360×500 px, dark, rounded, centered status orb, state
-  label, chip, `Server address` row with `Portal`/`Gateway` type, read-only
-  server field, full-width primary button.
-- Connected: an `Active for` chip and a raised card containing `Gateway`,
-  `Server`, IP and protocol.
+  label, chip, `Server address` row with profile/mode pills and an editable
+  server field, full-width primary button. While connected the card shows only
+  `Gateway` and `Server` rows.
+- Connected: an `Active for` chip and a raised card with Gateway and Server;
+  IP, protocol and uptime live in Connection Details.
 - Settings: about 1150×860 px, left sidebar (General, Connection, Host Profile
   (HIP), Authentication, SSL/TLS, License, About) and right grouped cards.
   Only categories with real data are editable in the first version.
@@ -162,19 +180,27 @@ From the GP Connect screenshots:
 ### Windows and actions
 
 - Home is fixed at 360×500. The overflow menu opens Settings, Connection
-  Details, refreshes the backend status, shows About and quits.
+  Details, Logs, Servers, refreshes the backend status, shows About and quits.
 - Closing Home or choosing Quit while a tunnel is connected or busy opens a
   confirmation with `Disconnect and quit`, `Quit anyway` and `Stay`. Disconnect
   waits briefly for the worker to report a clean shutdown before giving the
   choice back.
+- While Home is disconnected or idle, the profile and mode pills open the
+  Choose profile and Connect as modals and the server address accepts inline
+  edits. `Enter` commits, `Escape` reverts, and `Connect` pushes a pending edit
+  to the shared config before the worker receives the connect command. The
+  controls are disabled while connected, busy or a tracked child exists.
 - Settings is resizable, with a 1000×700 minimum so it fits a 1366×768 display.
   `Back to Home` closes the Settings window; `--settings` opens Home underneath
   so that action is always truthful.
-- The primary Home button is derived from the connection state and the tracked
-  child, so the label and the command cannot drift: Connect/Retry, Disconnect,
-  Cancel sign-in, or a disabled busy state. A tracked child offers Disconnect
-  even when the visible state is Error. Connect/Retry uses the accent blue;
-  Disconnect and the secondary actions stay gray.
+- The primary Home button is derived from the connection state, tracked child
+  and `auth_cancelling`, so the label and the command cannot drift:
+  Connect/Retry, Disconnect, Cancel sign-in, Cancel while Connecting,
+  Cancelling… while a sign-in cancellation is confirmed, or a disabled state.
+  A tracked child offers Disconnect even when the visible state is Error.
+  Connect/Retry uses the accent blue; the other actions stay gray.
+- Connected Home shows only Gateway and Server rows; IP, protocol and uptime
+  live in Connection Details.
 - The sudo prompt is modal. The password is kept only in memory, moved to the
   engine worker, and zeroed after `sudo -S -v` finishes, on cancellation and
   when the window closes.
@@ -191,6 +217,12 @@ The engine never depends on GPUI types; it reuses the same config, client and
 connection modules as the TUI, so a change to connection behavior belongs in
 `src/engine.rs` or lower, not in the view.
 
+Cancellation during WaitingBrowser and Connecting runs through the same engine:
+a WaitingBrowser cancel sets `EngineSnapshot.auth_cancelling` until the auth
+worker confirms the process exited, while cancelling Connecting terminates an
+owned tunnel child immediately or starts the backend disconnect path for a
+poll-derived Connecting state.
+
 ### Shared config
 
 `ConfigStore` is a single GPUI entity created at startup and passed to every
@@ -202,10 +234,17 @@ worker with `replace_config`, which rebuilds the config-derived snapshot while
 keeping any live tunnel. Settings › Reload re-reads the file from disk, which
 also picks up edits made by the TUI.
 
-Only the active profile can be edited in the GUI. The Settings Connection page
-exposes Portal, User, Gateway, Mode, Client OS and Backend; an empty portal is
-rejected. Passwords, session cookies and client certificates are never stored
-in this config.
+The GUI edits the current connection: the active saved profile, or the ad-hoc
+No profile settings when No profile is selected. Editing Home while a saved
+profile is active detaches to No profile (seeded from that profile) and leaves
+the saved profile unchanged; selecting No profile preserves existing manual
+settings and seeds them only when none exist yet. Servers manages saved
+profiles and keeps its last-profile guard. The Settings Connection page exposes
+Portal, User, Gateway, Mode, Client OS and Backend; an empty portal is rejected.
+Fresh configs default to No profile with optional `no_profile = true` and
+`[manual]` in the shared file while saved `[[profiles]]` remain compatible.
+Passwords, session cookies and client certificates are never stored in this
+config.
 
 ## Assets and licences
 
@@ -225,19 +264,19 @@ in this config.
 1. **Logs polish** — search/filter, live file tailing and optional log
    persistence. The shared buffer, Logs window and one-shot gpclient tail are
    implemented.
-2. **Per-profile settings** — the Connection page edits the active profile;
-   expand the Servers window or a server detail view for per-profile settings
-   beyond Connection.
-4. **Other Settings categories** — a real global settings layer for General,
+2. **Per-profile settings** — Settings › Connection edits the current
+   connection and Home can edit No profile; expand the Servers window or a
+   server detail view for per-profile settings beyond Connection.
+3. **Other Settings categories** — a real global settings layer for General,
    then HIP, client certificates and SSL/TLS once their backing fields exist.
-5. **Tray and notifications** — a tray/status surface and notifications for
+4. **Tray and notifications** — a tray/status surface and notifications for
    unexpected disconnects and session expiry.
-6. **Light theme** — a theme selector backed by a second token set; the palette
+5. **Light theme** — a theme selector backed by a second token set; the palette
    is currently fixed in `crates/gp-gui/src/theme.rs`.
-7. **Packaging polish** — an Arch package, prebuilt release artifact and
+6. **Packaging polish** — an Arch package, prebuilt release artifact and
    automatic updater. The source-build installer, desktop entry and icon are
    already in `installers/gui/`.
-8. **Polish** — session-expiry handling, recovery actions, better narrow-width
+7. **Polish** — session-expiry handling, recovery actions, better narrow-width
    Settings layout and keyboard navigation for the remaining dialogs.
 
 ## Guardrails

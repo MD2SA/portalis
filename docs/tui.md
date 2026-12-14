@@ -242,6 +242,30 @@ gateway = "vpn.example.org"
 client_os = "windows"
 ```
 
+The GPUI desktop app can also store an ad-hoc connection without a saved
+profile in the same file:
+
+```toml
+no_profile = true
+
+[manual]
+portal = "vpn.example.com"
+username = "user@example.com"
+backend = "auto"
+mode = "gateway"
+gateway = "vpn.example.org"
+client_os = "linux"
+```
+
+`no_profile = true` selects the ad-hoc connection and ignores `active` for
+connection fields. `[manual]` takes the same connection fields as a profile
+(`portal`, `gateway`, `mode`, `client_os`, `username`, `backend`) without a
+name; omitted fields use their defaults. Normal saved-profile configs omit
+`no_profile` and `[manual]`, so existing `[[profiles]]` configs keep working
+unchanged. The TUI reads these fields through the shared config, and the GPUI
+app writes them when No profile is selected. A fresh config with no profiles
+behaves as No profile.
+
 The username is optional. The official backend passes it as `--username` to
 avoid a prompt, and the free backend passes it as `--user` to `gpclient`. With
 `gpauth` cookies it is usually unnecessary. `mode`, `gateway` and `client_os`

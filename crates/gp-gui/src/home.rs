@@ -56,7 +56,6 @@ pub struct PrimaryAction {
     pub command: Option<PrimaryCommand>,
     pub label: &'static str,
     pub enabled: bool,
-    pub hint: Option<&'static str>,
 }
 
 /// Pure state -> primary action mapping, kept separate for tests and so the
@@ -72,38 +71,32 @@ pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -
             command: Some(PrimaryCommand::Disconnect),
             label: "Disconnect",
             enabled: true,
-            hint: None,
         },
         VpnState::WaitingBrowser if auth_cancelling => PrimaryAction {
             command: None,
             label: "Cancelling…",
             enabled: false,
-            hint: Some("Stopping sign-in"),
         },
         VpnState::WaitingBrowser => PrimaryAction {
             command: Some(PrimaryCommand::CancelAuth),
             label: "Cancel sign-in",
             enabled: true,
-            hint: Some("Complete SSO/MFA in your browser"),
         },
         VpnState::WaitingSudo => PrimaryAction {
             command: None,
             label: "Waiting for sudo",
             enabled: false,
-            hint: Some("Enter the sudo password in the prompt"),
         },
         // Connecting is cancellable, before any generic tracked-child branch.
         VpnState::Connecting => PrimaryAction {
             command: Some(PrimaryCommand::CancelAuth),
             label: "Cancel",
             enabled: true,
-            hint: Some("Starting the tunnel"),
         },
         VpnState::Disconnecting => PrimaryAction {
             command: None,
             label: "Disconnecting…",
             enabled: false,
-            hint: Some("Stopping the tunnel"),
         },
         VpnState::Disconnected | VpnState::Unknown | VpnState::Error | VpnState::NoBackend
             if has_child =>
@@ -112,26 +105,22 @@ pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -
                 command: Some(PrimaryCommand::Disconnect),
                 label: "Disconnect",
                 enabled: true,
-                hint: Some("A tracked tunnel is still running"),
             }
         }
         VpnState::Error => PrimaryAction {
             command: Some(PrimaryCommand::Connect),
             label: "Retry",
             enabled: true,
-            hint: None,
         },
         VpnState::Disconnected | VpnState::Unknown => PrimaryAction {
             command: Some(PrimaryCommand::Connect),
             label: "Connect",
             enabled: true,
-            hint: None,
         },
         VpnState::NoBackend => PrimaryAction {
             command: Some(PrimaryCommand::Connect),
             label: "Connect",
             enabled: false,
-            hint: Some("Install globalprotect or globalprotect-openconnect"),
         },
     }
 }
@@ -277,42 +266,6 @@ pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoticeTone {
-    Info,
-    Success,
-    Warning,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    pub text: String,
-    pub tone: NoticeTone,
-}
-
-impl Notice {
-    fn info(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            tone: NoticeTone::Info,
-        }
-    }
-
-    fn success(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            tone: NoticeTone::Success,
-        }
-    }
-
-    fn warning(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            tone: NoticeTone::Warning,
-        }
-    }
-}
-
 /// The open sudo prompt. `password` only lives here until Submit moves it into
 /// the worker command channel; it is never logged or copied into the snapshot.
 ///
@@ -354,13 +307,12 @@ pub enum PromptChange {
 }
 
 /// Reducer for engine events that do not belong in the immutable snapshot:
-/// the sudo prompt and the live notice line. Every engine log line and local
-/// notice is appended to the shared [`LogBuffer`] so Home Details and the Logs
-/// window always render the same history.
+/// the sudo prompt. Every engine log line and local status transition is
+/// appended to the shared [`LogBuffer`] so Home Details and the Logs window
+/// always render the same history.
 #[derive(Default)]
 pub struct HomeEvents {
     pub prompt: Option<SudoPrompt>,
-    pub notice: Option<Notice>,
 }
 
 impl HomeEvents {
@@ -389,30 +341,22 @@ impl HomeEvents {
     fn apply_event(&mut self, event: &EngineEvent, logs: &mut LogBuffer) {
         match event {
             EngineEvent::AuthStarted => {
-                let text = "Browser sign-in started";
-                self.notice = Some(Notice::info(text));
-                logs.push_now(text);
+                logs.push_now("Browser sign-in started");
             }
             EngineEvent::SudoRequired { purpose } => {
                 let text = format!("sudo password required to {}", purpose.label());
                 self.prompt = Some(SudoPrompt::new(*purpose));
-                self.notice = Some(Notice::warning(text.clone()));
                 logs.push_now(text);
             }
             EngineEvent::Connected => {
-                let text = "Tunnel connected";
                 self.prompt = None;
-                self.notice = Some(Notice::success(text));
-                logs.push_now(text);
+                logs.push_now("Tunnel connected");
             }
             EngineEvent::Disconnected => {
-                let text = "Disconnected";
                 self.prompt = None;
-                self.notice = Some(Notice::info(text));
-                logs.push_now(text);
+                logs.push_now("Disconnected");
             }
             EngineEvent::Error(message) => {
-                self.notice = None;
                 if let Some(prompt) = self.prompt.as_mut() {
                     prompt.busy = false;
                     prompt.error = Some(message.clone());
@@ -425,9 +369,7 @@ impl HomeEvents {
                     self.prompt = None;
                 }
                 if *state == VpnState::WaitingBrowser {
-                    let text = "Waiting for browser sign-in";
-                    self.notice = Some(Notice::info(text));
-                    logs.push_now(text);
+                    logs.push_now("Waiting for browser sign-in");
                 }
             }
         }
@@ -565,8 +507,6 @@ pub struct HomeView {
     root_focus: FocusHandle,
     sudo_focus: FocusHandle,
     address: AddressField,
-    /// Shown in the profile row after a Home edit detaches from a saved profile.
-    profile_notice: bool,
     menu_open: bool,
     help_open: bool,
     /// Full connection/error/log sheet.
@@ -574,8 +514,8 @@ pub struct HomeView {
     details_feedback: Option<String>,
     mode_modal_open: bool,
     mode_modal_error: Option<String>,
-    profile_modal_open: bool,
-    profile_modal_error: Option<String>,
+    profile_popover_open: bool,
+    profile_popover_error: Option<String>,
     /// Close guard state: the platform close hook or menu Quit opens this
     /// overlay, then either waits for Disconnect or quits immediately.
     quit_prompt: bool,
@@ -677,15 +617,14 @@ impl HomeView {
             root_focus,
             sudo_focus,
             address: AddressField::new(initial_address, address_focus),
-            profile_notice: false,
             menu_open: false,
             help_open: false,
             details_open: false,
             details_feedback: None,
             mode_modal_open: false,
             mode_modal_error: None,
-            profile_modal_open: false,
-            profile_modal_error: None,
+            profile_popover_open: false,
+            profile_popover_error: None,
             quit_prompt: false,
             quit_pending: None,
             quit_error: None,
@@ -708,7 +647,6 @@ impl HomeView {
         }
         self.config_revision = revision;
         self.address.sync(displayed_address(&draft));
-        self.profile_notice = false;
         self.worker.replace_config(config);
         cx.notify();
     }
@@ -755,7 +693,6 @@ impl HomeView {
             return true;
         }
 
-        let was_saved_profile = !self.store.read(cx).is_no_profile();
         let mut next = draft;
         match next.mode {
             ConnectMode::Portal => next.portal = normalized,
@@ -774,9 +711,6 @@ impl HomeView {
                 self.apply_config(&store, cx);
                 self.sync_address_from_store(cx);
                 self.address.error = None;
-                if was_saved_profile && self.store.read(cx).is_no_profile() {
-                    self.profile_notice = true;
-                }
                 cx.notify();
                 true
             }
@@ -834,7 +768,7 @@ impl HomeView {
             "escape" => {
                 if self.quit_prompt
                     || self.mode_modal_open
-                    || self.profile_modal_open
+                    || self.profile_popover_open
                     || self.menu_open
                     || self.help_open
                     || self.details_open
@@ -918,12 +852,10 @@ impl HomeView {
                     window.focus(&self.address.focus, cx);
                     return;
                 }
-                self.events.notice = None;
                 self.worker.connect();
                 window.focus(&self.root_focus, cx);
             }
             Some(PrimaryCommand::Disconnect) => {
-                self.events.notice = None;
                 self.worker.disconnect();
                 window.focus(&self.root_focus, cx);
             }
@@ -1028,9 +960,11 @@ impl HomeView {
             // ask the user to quit again afterwards.
             self.quit_pending = None;
             self.quit_prompt = false;
-            self.events.notice = Some(Notice::warning(
-                "Disconnect needs sudo; finish the prompt, then quit",
-            ));
+            self.logs.update(cx, |store, cx| {
+                store.mutate(cx, |logs| {
+                    logs.push_now("Disconnect needs sudo; finish the prompt, then quit");
+                });
+            });
             cx.notify();
             return false;
         }
@@ -1196,10 +1130,8 @@ impl HomeView {
 
         div()
             .absolute()
-            .top(px(-14.0))
-            .left(px(-20.0))
-            .w(px(400.0))
-            .h(px(530.0))
+            .inset_0()
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -1376,10 +1308,8 @@ impl HomeView {
 
         div()
             .absolute()
-            .top(px(-14.0))
-            .left(px(-20.0))
-            .w(px(400.0))
-            .h(px(530.0))
+            .inset_0()
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -1643,8 +1573,8 @@ impl HomeView {
         self.details_feedback = None;
         self.mode_modal_open = false;
         self.mode_modal_error = None;
-        self.profile_modal_open = false;
-        self.profile_modal_error = None;
+        self.profile_popover_open = false;
+        self.profile_popover_error = None;
     }
 
     fn close_mode_modal(&mut self, cx: &mut Context<Self>) {
@@ -1653,48 +1583,50 @@ impl HomeView {
         cx.notify();
     }
 
-    fn close_profile_modal(&mut self, cx: &mut Context<Self>) {
-        self.profile_modal_open = false;
-        self.profile_modal_error = None;
+    fn close_profile_popover(&mut self, cx: &mut Context<Self>) {
+        self.profile_popover_open = false;
+        self.profile_popover_error = None;
         cx.notify();
     }
 
-    fn open_mode_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.editing_enabled() {
-            return;
-        }
-        if !self.commit_address(cx) {
+    fn commit_dirty_non_empty_address(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.address.is_dirty()
+            && !normalize_server(&self.address.value).is_empty()
+            && !self.commit_address(cx)
+        {
             window.focus(&self.address.focus, cx);
+            return false;
+        }
+        true
+    }
+
+    fn open_mode_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_enabled() || !self.commit_dirty_non_empty_address(window, cx) {
             return;
         }
-        self.menu_open = false;
-        self.help_open = false;
-        self.details_open = false;
-        self.details_feedback = None;
-        self.profile_modal_open = false;
-        self.profile_modal_error = None;
+        self.close_overlays();
         self.mode_modal_open = true;
-        self.mode_modal_error = None;
         window.focus(&self.root_focus, cx);
         cx.notify();
     }
 
-    fn open_profile_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_profile_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing_enabled() {
             return;
         }
-        if !self.commit_address(cx) {
-            window.focus(&self.address.focus, cx);
+        if self.profile_popover_open {
+            self.close_profile_popover(cx);
             return;
         }
-        self.menu_open = false;
-        self.help_open = false;
-        self.details_open = false;
-        self.details_feedback = None;
-        self.mode_modal_open = false;
-        self.mode_modal_error = None;
-        self.profile_modal_open = true;
-        self.profile_modal_error = None;
+        if !self.commit_dirty_non_empty_address(window, cx) {
+            return;
+        }
+        self.close_overlays();
+        self.profile_popover_open = true;
         window.focus(&self.root_focus, cx);
         cx.notify();
     }
@@ -1708,7 +1640,6 @@ impl HomeView {
             return;
         }
 
-        let was_saved_profile = !self.store.read(cx).is_no_profile();
         let result = self.store.update(cx, |store, cx| {
             let result = store.set_home_mode(mode);
             if result.is_ok() {
@@ -1722,9 +1653,6 @@ impl HomeView {
                 self.apply_config(&store, cx);
                 self.sync_address_from_store(cx);
                 self.address.error = None;
-                if was_saved_profile && self.store.read(cx).is_no_profile() {
-                    self.profile_notice = true;
-                }
                 self.mode_modal_open = false;
                 self.mode_modal_error = None;
                 window.focus(&self.root_focus, cx);
@@ -1749,8 +1677,8 @@ impl HomeView {
                 !store.is_no_profile() && store.config().active == name
             };
             if already_active {
-                self.profile_modal_open = false;
-                self.profile_modal_error = None;
+                self.profile_popover_open = false;
+                self.profile_popover_error = None;
                 window.focus(&self.root_focus, cx);
                 cx.notify();
                 return;
@@ -1773,14 +1701,13 @@ impl HomeView {
                 self.apply_config(&store, cx);
                 self.sync_address_from_store(cx);
                 self.address.error = None;
-                self.profile_notice = false;
-                self.profile_modal_open = false;
-                self.profile_modal_error = None;
+                self.profile_popover_open = false;
+                self.profile_popover_error = None;
                 window.focus(&self.root_focus, cx);
                 cx.notify();
             }
             Err(error) => {
-                self.profile_modal_error = Some(error);
+                self.profile_popover_error = Some(error);
                 cx.notify();
             }
         }
@@ -1794,8 +1721,8 @@ impl HomeView {
             self.stay(cx);
         } else if self.mode_modal_open {
             self.close_mode_modal(cx);
-        } else if self.profile_modal_open {
-            self.close_profile_modal(cx);
+        } else if self.profile_popover_open {
+            self.close_profile_popover(cx);
         } else if self.menu_open || self.help_open || self.details_open {
             self.close_overlays();
             cx.notify();
@@ -2062,77 +1989,6 @@ impl HomeView {
             )
     }
 
-    fn profile_row(&self, profile: String, editing: bool, cx: &mut Context<Self>) -> Div {
-        let notice = self.profile_notice;
-        let label = if notice {
-            "Using No profile · saved profiles unchanged"
-        } else {
-            "Profile"
-        };
-        let pill_text_color = if editing {
-            theme::text()
-        } else {
-            theme::muted().alpha(0.65)
-        };
-        let chevron_color = if editing {
-            theme::muted()
-        } else {
-            theme::muted().alpha(0.5)
-        };
-
-        div()
-            .w_full()
-            .h(px(24.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(if notice { 9.5 } else { 11.5 }))
-                    .line_height(px(16.0))
-                    .when(!notice, |this| this.font_weight(gpui::FontWeight::MEDIUM))
-                    .text_color(theme::muted())
-                    .child(label),
-            )
-            .child(
-                div()
-                    .id("home-profile-pill")
-                    .h(px(24.0))
-                    .px(px(8.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(if editing {
-                        theme::border()
-                    } else {
-                        theme::border().alpha(0.6)
-                    })
-                    .bg(theme::surface())
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(pill_text_color)
-                    .when(editing, |this| {
-                        this.cursor_pointer()
-                            .hover(|this| {
-                                this.border_color(theme::accent_line())
-                                    .bg(theme::surface_raised())
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_profile_modal(window, cx);
-                            }))
-                    })
-                    .child(div().max_w(px(150.0)).truncate().child(profile))
-                    .child(ui::icon("icons/chevron-down.svg", 10.0, chevron_color)),
-            )
-    }
-
     fn mode_pill(&self, mode: ConnectMode, editing: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let text_color = if editing {
             theme::text()
@@ -2184,19 +2040,15 @@ impl HomeView {
         }
 
         let editing = self.editing_enabled();
-        let (mode, profile) = {
-            let store = self.store.read(cx);
-            (store.connection().mode, store.profile_display().to_string())
-        };
+        let mode = self.store.read(cx).connection().mode;
 
         div()
             .w_full()
             .flex()
             .flex_col()
-            .child(self.profile_row(profile, editing, cx))
+            .gap(px(5.0))
             .child(
                 div()
-                    .mt(px(4.0))
                     .h(px(24.0))
                     .flex()
                     .items_center()
@@ -2214,7 +2066,6 @@ impl HomeView {
             .when_some(self.address.error.clone(), |this, error| {
                 this.child(
                     div()
-                        .mt(px(4.0))
                         .text_size(px(9.5))
                         .line_height(px(13.0))
                         .text_color(theme::error())
@@ -2464,6 +2315,10 @@ impl HomeView {
         )
     }
 
+    fn compact_backend_label(&self) -> &str {
+        compact_backend_label_for(self.snapshot.installed, self.snapshot.backend_label)
+    }
+
     fn error_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let error = self.snapshot.error.clone()?;
         let tone = if self.state() == VpnState::Error {
@@ -2549,110 +2404,101 @@ impl HomeView {
             theme::border().alpha(0.55)
         };
 
-        let (hint, hint_color) = if let Some(hint) = action.hint {
-            let tone = if self.state() == VpnState::NoBackend {
-                theme::warning()
-            } else {
-                theme::muted()
-            };
-            (hint.to_string(), tone)
-        } else if self.snapshot.error.is_none() {
-            match self.events.notice.as_ref() {
-                Some(notice) => (
-                    notice.text.clone(),
-                    match notice.tone {
-                        NoticeTone::Success => theme::success(),
-                        NoticeTone::Warning => theme::warning(),
-                        NoticeTone::Info => theme::muted(),
-                    },
-                ),
-                None => (String::new(), theme::muted()),
-            }
-        } else {
-            (String::new(), theme::muted())
-        };
-
-        div()
-            .mt(px(7.0))
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(5.0))
-            .child(
-                div()
-                    .id("home-primary")
-                    .h(px(44.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(border_color)
-                    .bg(background)
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(text_color)
-                    .when(action.enabled, |this| {
-                        this.cursor_pointer()
-                            .hover(move |this| this.bg(hover_background))
-                            .on_click(cx.listener(Self::on_primary_click))
-                    })
-                    .child(ui::icon(glyph, 15.0, text_color))
-                    .child(action.label),
-            )
-            .child(
-                div()
-                    .h(px(12.0))
-                    .text_size(px(9.5))
-                    .line_height(px(12.0))
-                    .text_color(hint_color)
-                    .text_center()
-                    .truncate()
-                    .child(hint),
-            )
+        div().mt(px(7.0)).w_full().child(
+            div()
+                .id("home-primary")
+                .h(px(44.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(border_color)
+                .bg(background)
+                .text_size(px(13.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(text_color)
+                .when(action.enabled, |this| {
+                    this.cursor_pointer()
+                        .hover(move |this| this.bg(hover_background))
+                        .on_click(cx.listener(Self::on_primary_click))
+                })
+                .child(ui::icon(glyph, 15.0, text_color))
+                .child(action.label),
+        )
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
+        let editing = self.editing_enabled();
+        let open = self.profile_popover_open;
+        let profile_text_color = if !editing {
+            theme::muted().alpha(0.5)
+        } else if open {
+            theme::text()
+        } else {
+            theme::muted()
+        };
+        let profile_icon_color = if !editing {
+            theme::muted().alpha(0.45)
+        } else if open {
+            theme::text()
+        } else {
+            theme::muted()
+        };
+        let backend_color = if self.snapshot.installed {
+            theme::muted()
+        } else {
+            theme::warning()
+        };
+
         div()
             .w_full()
             .flex()
             .items_center()
             .justify_between()
-            .h(px(18.0))
+            .gap(px(8.0))
+            .h(px(22.0))
             .child(
                 div()
-                    .id("home-about")
+                    .id("home-profile-pill")
+                    .h(px(22.0))
+                    .px(px(6.0))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(4.0))
+                    .rounded(px(6.0))
+                    .when(open && editing, |this| this.bg(theme::surface_raised()))
                     .text_size(px(10.5))
-                    .text_color(theme::muted())
-                    .cursor_pointer()
-                    .hover(|this| this.text_color(theme::text()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_overlays();
-                        this.help_open = true;
-                        cx.notify();
-                    }))
-                    .child(ui::icon("icons/info.svg", 11.0, theme::muted()))
-                    .child("About"),
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(profile_text_color)
+                    .when(editing, |this| {
+                        this.cursor_pointer()
+                            .hover(|this| {
+                                this.bg(theme::surface_raised()).text_color(theme::text())
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_profile_popover(window, cx);
+                            }))
+                    })
+                    .child(ui::icon("icons/server.svg", 11.0, profile_icon_color))
+                    .child(
+                        div()
+                            .max_w(px(120.0))
+                            .truncate()
+                            .child(self.profile_display()),
+                    )
+                    .child(ui::icon("icons/chevron-down.svg", 10.0, profile_icon_color)),
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.0))
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .justify_center()
                     .gap(px(5.0))
                     .text_size(px(10.0))
-                    .text_color(if self.snapshot.installed {
-                        theme::muted()
-                    } else {
-                        theme::warning()
-                    })
                     .child(ui::dot(
                         4.0,
                         if self.snapshot.installed {
@@ -2661,13 +2507,17 @@ impl HomeView {
                             theme::warning()
                         },
                     ))
-                    .child(div().truncate().child(self.backend_summary())),
-            )
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(theme::muted())
-                    .child(format!("v{}", gp_tui::VERSION)),
+                    .child(
+                        div()
+                            .text_color(backend_color)
+                            .child(self.compact_backend_label().to_string()),
+                    )
+                    .child(div().text_color(theme::muted().alpha(0.6)).child("·"))
+                    .child(
+                        div()
+                            .text_color(theme::muted())
+                            .child(format!("v{}", gp_tui::VERSION)),
+                    ),
             )
     }
 
@@ -2933,10 +2783,8 @@ impl HomeView {
         div()
             .id("home-dismiss")
             .absolute()
-            .top(px(-14.0))
-            .left(px(-20.0))
-            .w(px(400.0))
-            .h(px(530.0))
+            .inset_0()
+            .occlude()
             .bg(theme::bg().alpha(0.22))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.close_overlays();
@@ -2960,10 +2808,8 @@ impl HomeView {
 
         div()
             .absolute()
-            .top(px(-14.0))
-            .left(px(-20.0))
-            .w(px(400.0))
-            .h(px(530.0))
+            .inset_0()
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -3188,11 +3034,6 @@ impl HomeView {
             ConnectMode::Portal => "Discover gateways automatically",
             ConnectMode::Gateway => "Connect directly to a gateway",
         };
-        let glyph = if is_selected {
-            "icons/check.svg"
-        } else {
-            mode_icon(mode)
-        };
         let glyph_color = if is_selected {
             theme::accent()
         } else {
@@ -3240,7 +3081,7 @@ impl HomeView {
                     .rounded(px(8.0))
                     .when(is_selected, |this| this.bg(theme::accent_soft()))
                     .when(!is_selected, |this| this.bg(theme::surface_raised()))
-                    .child(ui::icon(glyph, 15.0, glyph_color)),
+                    .child(ui::icon(mode_icon(mode), 15.0, glyph_color)),
             )
             .child(
                 div()
@@ -3264,31 +3105,38 @@ impl HomeView {
                             .child(subtitle),
                     ),
             )
+            .child(
+                div()
+                    .size(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(is_selected, |this| {
+                        this.child(ui::icon("icons/check.svg", 14.0, theme::accent()))
+                    }),
+            )
     }
 
-    fn mode_modal(&self, cx: &mut Context<Self>) -> Div {
+    fn mode_modal(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let current = self.store.read(cx).connection().mode;
         let error = self.mode_modal_error.clone();
 
         div()
+            .id("mode-modal-backdrop")
             .absolute()
-            .top(px(-14.0))
-            .left(px(-20.0))
-            .w(px(400.0))
-            .h(px(530.0))
+            .inset_0()
             .occlude()
             .flex()
             .items_center()
             .justify_center()
             .bg(theme::bg().alpha(0.66))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.close_mode_modal(cx);
-                }),
-            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_mode_modal(cx);
+            }))
             .child(
                 div()
+                    .id("mode-modal-card")
                     .w(px(304.0))
                     .p(px(16.0))
                     .flex()
@@ -3303,19 +3151,36 @@ impl HomeView {
                             .blur_radius(px(36.0)),
                         BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
                     ])
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            window.focus(&this.root_focus, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .text_size(px(15.5))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child("Connect as"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(14.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .child("Connect as"),
+                            )
+                            .child(
+                                div()
+                                    .id("mode-modal-close")
+                                    .size(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.0))
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_mode_modal(cx);
+                                    }))
+                                    .child(ui::icon("icons/x.svg", 13.0, theme::muted())),
+                            ),
                     )
                     .child(self.mode_option(ConnectMode::Portal, current, cx))
                     .child(self.mode_option(ConnectMode::Gateway, current, cx))
@@ -3349,21 +3214,22 @@ impl HomeView {
         div()
             .id(id)
             .w_full()
-            .p(px(9.0))
+            .px(px(8.0))
+            .py(px(6.0))
             .flex()
             .items_center()
-            .gap(px(9.0))
-            .rounded(px(9.0))
+            .gap(px(8.0))
+            .rounded(px(7.0))
             .border_1()
             .border_color(if selected {
                 theme::accent_line()
             } else {
-                theme::border().alpha(0.55)
+                theme::transparent()
             })
             .bg(if selected {
                 theme::accent_soft()
             } else {
-                theme::bg()
+                theme::transparent()
             })
             .cursor_pointer()
             .when(!selected, |this| {
@@ -3374,26 +3240,15 @@ impl HomeView {
             }))
             .child(
                 div()
-                    .size(px(16.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(selected, |this| {
-                        this.child(ui::icon("icons/check.svg", 13.0, theme::accent()))
-                    }),
-            )
-            .child(
-                div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.0))
-                    .gap(px(2.0))
+                    .gap(px(1.0))
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.5))
+                            .text_size(px(11.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(title_color)
                             .child(title),
@@ -3407,9 +3262,20 @@ impl HomeView {
                             .child(summary),
                     ),
             )
+            .child(
+                div()
+                    .size(px(14.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(selected, |this| {
+                        this.child(ui::icon("icons/check.svg", 13.0, theme::accent()))
+                    }),
+            )
     }
 
-    fn profile_modal(&self, cx: &mut Context<Self>) -> Div {
+    fn profile_popover(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (no_profile, profiles) = {
             let store = self.store.read(cx);
             let config = store.config();
@@ -3419,48 +3285,55 @@ impl HomeView {
                 .profiles
                 .iter()
                 .map(|profile| {
-                    let portal = profile.portal.trim();
-                    let portal_summary = if portal.is_empty() {
-                        "No portal".to_string()
-                    } else {
-                        portal.to_string()
+                    let host = match profile.mode {
+                        ConnectMode::Gateway if !profile.gateway.trim().is_empty() => {
+                            profile.gateway.trim()
+                        }
+                        _ => profile.portal.trim(),
                     };
-                    let summary = format!("{} · {}", portal_summary, mode_label(profile.mode));
+                    let host_summary = if host.is_empty() { "No server" } else { host };
+                    let summary = format!("{} · {}", host_summary, mode_label(profile.mode));
                     let selected = !no_profile && profile.name == active;
                     (profile.name.clone(), summary, selected)
                 })
                 .collect::<Vec<_>>();
             (no_profile, profiles)
         };
-        let error = self.profile_modal_error.clone();
+        let error = self.profile_popover_error.clone();
 
         let mut list = div()
             .id("home-profile-list")
             .flex()
             .flex_col()
-            .gap(px(6.0))
-            .max_h(px(260.0))
+            .gap(px(3.0))
+            .max_h(px(210.0))
             .overflow_y_scroll()
             .scrollbar_width(px(5.0))
             .child(self.profile_option(
                 "home-profile-none".into(),
                 "No profile".to_string(),
-                "Use these settings without saving a server".to_string(),
+                "Use current address & mode".to_string(),
                 no_profile,
                 None,
                 cx,
-            ));
+            ))
+            .child(
+                div()
+                    .my(px(2.0))
+                    .mx(px(4.0))
+                    .h(px(1.0))
+                    .bg(theme::divider()),
+            );
         if profiles.is_empty() {
             list = list.child(
                 div()
-                    .px(px(4.0))
-                    .pt(px(2.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
                     .text_size(px(10.0))
                     .text_color(theme::muted())
                     .child("No saved profiles yet."),
             );
         } else {
-            list = list.child(div().my(px(2.0)).h(px(1.0)).bg(theme::divider()));
             for (index, (name, summary, selected)) in profiles.into_iter().enumerate() {
                 let option = self.profile_option(
                     gpui::ElementId::named_usize("home-profile-option", index),
@@ -3475,112 +3348,69 @@ impl HomeView {
         }
 
         div()
+            .id("home-profile-popover")
             .absolute()
-            .top(px(-14.0))
-            .left(px(-20.0))
-            .w(px(400.0))
-            .h(px(530.0))
-            .occlude()
+            .bottom(px(40.0))
+            .left(px(20.0))
+            .w(px(236.0))
+            .p(px(6.0))
             .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme::bg().alpha(0.66))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.close_profile_modal(cx);
-                }),
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(16.0), theme::shadow_soft()).blur_radius(px(32.0)),
+                BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+            ])
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(list)
+            .when_some(error, |this, error| {
+                this.child(
+                    div()
+                        .px(px(8.0))
+                        .text_size(px(9.5))
+                        .line_height(px(13.0))
+                        .text_color(theme::error())
+                        .child(error),
+                )
+            })
+            .child(
+                div()
+                    .my(px(2.0))
+                    .mx(px(4.0))
+                    .h(px(1.0))
+                    .bg(theme::divider()),
             )
             .child(
                 div()
-                    .w(px(316.0))
-                    .max_h(px(420.0))
-                    .p(px(14.0))
+                    .id("home-profiles-manage")
+                    .h(px(28.0))
+                    .px(px(8.0))
                     .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .overflow_hidden()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::surface())
-                    .shadow(vec![
-                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
-                            .blur_radius(px(36.0)),
-                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
-                    ])
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            window.focus(&this.root_focus, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(15.5))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child("Choose profile"),
-                    )
-                    .child(list)
-                    .when_some(error, |this, error| {
-                        this.child(
-                            div()
-                                .text_size(px(10.0))
-                                .line_height(px(14.0))
-                                .text_color(theme::error())
-                                .child(error),
-                        )
-                    })
-                    .child(div().h(px(1.0)).bg(theme::divider()))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .text_size(px(9.5))
-                                    .line_height(px(13.0))
-                                    .text_color(theme::muted())
-                                    .child(
-                                        "Home edits use No profile and leave saved profiles unchanged.",
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("home-profiles-manage")
-                                    .flex_none()
-                                    .h(px(30.0))
-                                    .px(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(7.0))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::surface_raised())
-                                    .text_size(px(10.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme::text())
-                                    .cursor_pointer()
-                                    .hover(|this| {
-                                        this.border_color(theme::accent_line())
-                                            .bg(theme::border().alpha(0.55))
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let home = cx.entity();
-                                        this.close_overlays();
-                                        crate::open_servers(cx, this.store.clone(), home);
-                                        cx.notify();
-                                    }))
-                                    .child("Manage profiles"),
-                            ),
-                    ),
+                    .items_center()
+                    .gap(px(7.0))
+                    .rounded(px(7.0))
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let home = cx.entity();
+                        this.close_overlays();
+                        crate::open_servers(cx, this.store.clone(), home);
+                        cx.notify();
+                    }))
+                    .child(ui::icon(
+                        "icons/sliders-horizontal.svg",
+                        12.0,
+                        theme::muted(),
+                    ))
+                    .child("Manage profiles…"),
             )
     }
 
@@ -3604,38 +3434,55 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let overlays_open = self.menu_open || self.help_open || self.details_open;
+        let overlays_open =
+            self.menu_open || self.help_open || self.details_open || self.profile_popover_open;
         let sudo_open = self.events.prompt.is_some();
         let sudo_modal = self.sudo_modal(window, cx);
         let quit_open = self.quit_prompt;
 
         div()
             .relative()
-            .flex()
-            .flex_col()
             .size_full()
             .overflow_hidden()
             .bg(theme::bg())
             .font_family(theme::FONT_UI)
             .text_size(px(12.0))
             .text_color(theme::text())
-            .px(px(20.0))
-            .pt(px(14.0))
-            .pb(px(14.0))
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_home_key))
-            .child(self.header(cx))
-            .child(self.body(window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .px(px(20.0))
+                    .pt(px(14.0))
+                    .pb(px(14.0))
+                    .child(self.header(cx))
+                    .child(self.body(window, cx)),
+            )
             .when(overlays_open, |this| this.child(self.overlay(cx)))
             .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
             .when(self.help_open, |this| this.child(self.help_card(cx)))
+            .when(self.profile_popover_open, |this| {
+                this.child(self.profile_popover(cx))
+            })
             .when(self.details_open, |this| this.child(self.details_sheet(cx)))
             .when(self.mode_modal_open, |this| this.child(self.mode_modal(cx)))
-            .when(self.profile_modal_open, |this| {
-                this.child(self.profile_modal(cx))
-            })
             .when(sudo_open, |this| this.child(sudo_modal))
             .when(quit_open, |this| this.child(self.quit_modal(cx)))
+    }
+}
+
+fn compact_backend_label_for(installed: bool, backend_label: &str) -> &str {
+    if !installed {
+        "no backend"
+    } else if backend_label.starts_with("gpclient") {
+        "gpclient"
+    } else if backend_label.starts_with("official") {
+        "official"
+    } else {
+        "no backend"
     }
 }
 
@@ -3676,7 +3523,7 @@ mod tests {
         let no_backend = primary_action(VpnState::NoBackend, false, false);
         assert_eq!(no_backend.command, Some(PrimaryCommand::Connect));
         assert!(!no_backend.enabled);
-        assert!(no_backend.hint.unwrap().contains("globalprotect"));
+        assert_eq!(no_backend.label, "Connect");
 
         let disconnect = primary_action(VpnState::Connected, false, false);
         assert_eq!(disconnect.command, Some(PrimaryCommand::Disconnect));
@@ -3691,13 +3538,11 @@ mod tests {
         assert_eq!(cancelling.command, None);
         assert!(!cancelling.enabled);
         assert_eq!(cancelling.label, "Cancelling…");
-        assert_eq!(cancelling.hint, Some("Stopping sign-in"));
 
         let connecting = primary_action(VpnState::Connecting, false, false);
         assert_eq!(connecting.command, Some(PrimaryCommand::CancelAuth));
         assert!(connecting.enabled);
         assert_eq!(connecting.label, "Cancel");
-        assert_eq!(connecting.hint, Some("Starting the tunnel"));
 
         let sudo = primary_action(VpnState::WaitingSudo, false, false);
         assert_eq!(sudo.command, None);
@@ -3881,7 +3726,6 @@ mod tests {
         let prompt = events.prompt.as_ref().unwrap();
         assert_eq!(prompt.error.as_deref(), Some("incorrect password"));
         assert!(!prompt.busy);
-        assert!(events.notice.is_none());
 
         // A later poll without events must not clear the error or prompt.
         assert_eq!(
@@ -3942,7 +3786,7 @@ mod tests {
         assert_eq!(change, PromptChange::Closed);
         assert!(events.prompt.is_none());
         assert_eq!(
-            events.notice.as_ref().map(|notice| notice.text.as_str()),
+            logs.entries().back().map(|entry| entry.text.as_str()),
             Some("Tunnel connected")
         );
     }
@@ -3974,7 +3818,7 @@ mod tests {
     }
 
     #[test]
-    fn semantic_events_become_notices() {
+    fn semantic_events_append_to_logs() {
         let mut events = HomeEvents::default();
         let mut logs = LogBuffer::default();
         events.apply_update(
@@ -3984,7 +3828,7 @@ mod tests {
             &mut logs,
         );
         assert_eq!(
-            events.notice.as_ref().map(|notice| notice.text.as_str()),
+            logs.entries().back().map(|entry| entry.text.as_str()),
             Some("Browser sign-in started")
         );
 
@@ -3995,8 +3839,25 @@ mod tests {
             &mut logs,
         );
         assert_eq!(
-            events.notice.as_ref().map(|notice| notice.text.as_str()),
+            logs.entries().back().map(|entry| entry.text.as_str()),
             Some("Disconnected")
+        );
+    }
+
+    #[test]
+    fn compact_backend_label_maps_known_backends() {
+        assert_eq!(
+            compact_backend_label_for(true, "gpclient (openconnect)"),
+            "gpclient"
+        );
+        assert_eq!(
+            compact_backend_label_for(true, "official globalprotect CLI"),
+            "official"
+        );
+        assert_eq!(compact_backend_label_for(false, "none"), "no backend");
+        assert_eq!(
+            compact_backend_label_for(false, "gpclient (openconnect)"),
+            "no backend"
         );
     }
 }

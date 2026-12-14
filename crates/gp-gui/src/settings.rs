@@ -10,7 +10,7 @@ use gp_tui::config::{ClientOs, ConnectMode};
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, TextRun, Window,
+    MouseButton, Render, Stateful, Subscription, TextRun, Window,
 };
 
 use crate::config::{ConfigStore, ConnectionDraft, ConnectionField};
@@ -296,8 +296,7 @@ struct ConnectionForm {
 }
 
 impl ConnectionForm {
-    fn new(store: &ConfigStore) -> Self {
-        let draft = store.connection();
+    fn from_draft(draft: ConnectionDraft) -> Self {
         Self {
             portal: TextField::new(draft.portal),
             username: TextField::new(draft.username),
@@ -308,8 +307,7 @@ impl ConnectionForm {
         }
     }
 
-    fn reset_from(&mut self, store: &ConfigStore) {
-        let draft = store.connection();
+    fn apply_draft(&mut self, draft: ConnectionDraft) {
         self.portal.set(draft.portal);
         self.username.set(draft.username);
         self.gateway.set(draft.gateway);
@@ -415,6 +413,17 @@ pub struct SettingsView {
     /// Shared with Home; never a private copy.
     store: Entity<ConfigStore>,
     form: ConnectionForm,
+    /// Store draft the form was loaded from, used for dirty checks independent
+    /// of later revisions written from Home or Servers.
+    baseline: ConnectionDraft,
+    /// Config revision the form currently represents.
+    form_revision: u64,
+    /// Set while this view writes/reloads the store so its own observer does
+    /// not mistake the change for an external edit.
+    syncing_store: bool,
+    /// Observe Home/Servers changes so the form never saves a stale draft into
+    /// a newly selected target.
+    _store_subscription: Subscription,
     feedback: Option<Feedback>,
     /// Set when Back/Close or Reload is waiting for the user to resolve a dirty
     /// form. The footer renders the inline Stay / Discard / Save confirmation.
@@ -425,15 +434,68 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
-        let form = ConnectionForm::new(store.read(cx));
+        let (baseline, form_revision) = {
+            let store = store.read(cx);
+            (store.connection(), store.revision())
+        };
+        let form = ConnectionForm::from_draft(baseline.clone());
+        let store_subscription = cx.observe(&store, |this, store, cx| {
+            this.on_store_change(&store, cx);
+        });
         Self {
             section: Section::General,
             store,
             form,
+            baseline,
+            form_revision,
+            syncing_store: false,
+            _store_subscription: store_subscription,
             feedback: None,
             pending: None,
             field_error: None,
         }
+    }
+
+    /// Reload the form from the shared store and adopt its current revision as
+    /// the baseline for dirty and stale checks.
+    fn load_form_from_store(&mut self, cx: &App) {
+        let (draft, revision) = {
+            let store = self.store.read(cx);
+            (store.connection(), store.revision())
+        };
+        self.form.apply_draft(draft.clone());
+        self.baseline = draft;
+        self.form_revision = revision;
+    }
+
+    /// React to config writes from Home or Servers. A clean form refreshes in
+    /// place; a dirty form keeps the user's draft but blocks Save until Reload.
+    fn on_store_change(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
+        if self.syncing_store {
+            return;
+        }
+        let revision = store.read(cx).revision();
+        if revision == self.form_revision {
+            return;
+        }
+        if self.is_dirty() {
+            self.pending = None;
+            self.feedback = Some(Feedback::error(
+                "Config changed in another window. Reload before saving.",
+            ));
+        } else {
+            self.load_form_from_store(cx);
+            self.pending = None;
+            self.field_error = None;
+            self.feedback = Some(Feedback::info(
+                "Config changed in another window; the form was refreshed",
+            ));
+        }
+        cx.notify();
+    }
+
+    fn is_stale(&self, cx: &App) -> bool {
+        self.store.read(cx).revision() != self.form_revision
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
@@ -847,7 +909,13 @@ impl SettingsView {
         }
 
         if self.section == Section::Connection {
-            if self.is_dirty(cx) {
+            if self.is_stale(cx) {
+                return (
+                    theme::error(),
+                    "Config changed in another window · Reload before saving".to_string(),
+                );
+            }
+            if self.is_dirty() {
                 return (
                     theme::warning(),
                     "Unsaved changes · Save to write them or Reload to discard".to_string(),
@@ -957,9 +1025,10 @@ impl SettingsView {
             }))
     }
 
-    /// True when the visible Connection draft differs from the saved snapshot.
-    fn is_dirty(&self, cx: &App) -> bool {
-        self.store.read(cx).connection_is_dirty(&self.form.draft())
+    /// True when the visible Connection draft differs from the draft loaded at
+    /// the form's current baseline revision.
+    fn is_dirty(&self) -> bool {
+        self.form.draft() != self.baseline
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -971,7 +1040,7 @@ impl SettingsView {
     /// Close guard shared by the Back button and the platform close request.
     /// Returning `false` keeps the window open with the inline confirmation.
     pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.is_dirty(cx) {
+        if self.is_dirty() {
             self.pending = Some(PendingAction::Close);
             self.feedback = None;
             cx.notify();
@@ -982,7 +1051,7 @@ impl SettingsView {
     }
 
     fn request_reload(&mut self, cx: &mut Context<Self>) {
-        if self.is_dirty(cx) {
+        if self.is_dirty() {
             self.pending = Some(PendingAction::Reload);
             self.feedback = None;
             cx.notify();
@@ -1004,8 +1073,7 @@ impl SettingsView {
                 Some(PendingAction::Close) => {
                     // Drop the draft before closing so a second close request
                     // (for example from the platform) sees a clean form.
-                    let store = self.store.read(cx);
-                    self.form.reset_from(store);
+                    self.load_form_from_store(cx);
                     window.remove_window();
                 }
                 Some(PendingAction::Reload) => self.reload(cx),
@@ -1027,10 +1095,21 @@ impl SettingsView {
     /// Save the Connection draft. Returns whether the store accepted it so a
     /// caller can continue a pending Close/Reload only after a successful write.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_stale(cx) {
+            self.pending = None;
+            self.field_error = None;
+            self.feedback = Some(Feedback::error(
+                "Config changed in another window. Reload before saving.",
+            ));
+            cx.notify();
+            return false;
+        }
+
         let draft = self.form.draft();
         if let Err(error) = draft.validate() {
             let field = match error.field {
                 ConnectionField::Portal => Field::Portal,
+                ConnectionField::Gateway => Field::Gateway,
             };
             // Keep the typed values, highlight the field and put the caret in it
             // so the blocked save is actionable rather than only a footer line.
@@ -1044,6 +1123,7 @@ impl SettingsView {
             return false;
         }
 
+        self.syncing_store = true;
         let result = self.store.update(cx, |store, cx| {
             let result = store.save_connection(&draft);
             if result.is_ok() {
@@ -1052,11 +1132,12 @@ impl SettingsView {
             }
             result
         });
+        self.syncing_store = false;
         match result {
             Ok(()) => {
+                self.load_form_from_store(cx);
                 let (profile, no_profile) = {
                     let store = self.store.read(cx);
-                    self.form.reset_from(store);
                     (store.profile_display().to_string(), store.is_no_profile())
                 };
                 self.field_error = None;
@@ -1083,14 +1164,13 @@ impl SettingsView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.syncing_store = true;
         self.store.update(cx, |store, cx| {
             store.reload();
             cx.notify();
         });
-        {
-            let store = self.store.read(cx);
-            self.form.reset_from(store);
-        }
+        self.syncing_store = false;
+        self.load_form_from_store(cx);
         self.pending = None;
         self.field_error = None;
         self.feedback = Some(Feedback::info(
@@ -1385,7 +1465,7 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "Save changes updates Portal, User, Gateway, Mode, Client OS and Backend on the active profile. Passwords and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
+                                        "Save changes updates Portal, User, Gateway, Mode, Client OS and Backend on the current connection. Passwords and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
                                     ),
                             ),
                     ),

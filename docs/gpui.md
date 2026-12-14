@@ -154,19 +154,22 @@ profile, or the ad-hoc **No profile** connection when No profile is selected.
 Saving in No profile mode updates `[manual]` in the config file and leaves
 saved profiles unchanged.
 
-- **Portal** — required; an empty portal is rejected.
+- **Portal** — portal host; required in Portal mode.
 - **User** — optional username passed to the backend.
 - **Mode** — `Portal` (discover gateways) or `Gateway` (connect directly).
-- **Gateway** — direct-mode gateway; empty uses the portal host.
+- **Gateway** — direct-mode gateway; empty falls back to the portal host, and
+  a Gateway-only connection only needs one of the two addresses.
 - **Client OS** — `Linux`, `Windows` or `Mac`, reported to the gateway.
 - **Backend** — `auto`, `official` or `gpclient`.
 
 **Save changes** validates and writes the config atomically, then Home reloads
 the new values. An active tunnel keeps running. **Reload** re-reads the file
 from disk; if the form has unsaved edits, Stay / Discard / Save is shown first.
-Use Reload after changing the config in the TUI or in an editor. **Back to
-Home** also guards unsaved edits and closes the Settings window; Home keeps
-running if it is open.
+Use Reload after changing the config in the TUI or in an editor. If Home or
+Servers changes the config while Settings is open, a clean form refreshes
+automatically and a dirty form blocks Save until Reload. **Back to Home** also
+guards unsaved edits and closes the Settings window; Home keeps running if it
+is open.
 
 ## Servers window
 

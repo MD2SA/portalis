@@ -20,6 +20,9 @@ use std::time::Duration;
 /// How long a browser/SAML authentication may run before the engine cancels it,
 /// matching the TUI run loop.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
+/// If a cancelled authentication worker never confirms exit, force the local
+/// state back to Disconnected so the UI cannot stay stuck on "Cancelling…".
+const AUTH_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Everything a frontend needs to render the current state.
 ///
@@ -830,6 +833,18 @@ impl Engine {
 
     fn check_auth_timeout(&mut self) {
         if self.connection.auth_cancel_reason().is_some() {
+            if self
+                .connection
+                .auth_cancel_elapsed()
+                .is_some_and(|elapsed| elapsed >= AUTH_CANCEL_TIMEOUT)
+            {
+                let reason = self.complete_cancellation();
+                self.pending_connect_target = None;
+                self.sudo_inflight = None;
+                self.push_log("Cancellation timed out; connection reset");
+                self.sync_state();
+                self.report_auth_cancelled(reason, false);
+            }
             return;
         }
         let Some(started) = self.connection.auth_started() else {
@@ -1288,6 +1303,44 @@ mod tests {
         let events = engine.take_events();
         assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
         assert!(events.contains(&EngineEvent::Disconnected));
+    }
+
+    #[test]
+    fn stalled_auth_cancellation_times_out_and_ignores_the_late_worker() {
+        let mut engine = test_engine(Backend::Gpclient);
+        let target = engine
+            .config
+            .connect_target(ConnectMode::Gateway, None)
+            .unwrap();
+        let (epoch, _control) = engine.connection.begin_auth();
+        engine.pending_connect_target = Some(target);
+        engine.sync_state();
+        engine.take_events();
+
+        engine.cancel_auth();
+        assert!(engine.snapshot().auth_cancelling);
+        engine
+            .connection
+            .backdate_auth_cancel(AUTH_CANCEL_TIMEOUT + Duration::from_millis(50));
+
+        let events = engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().auth_cancelling);
+        assert!(engine.pending_connect_target.is_none());
+        assert!(events.contains(&EngineEvent::Log(
+            "Cancellation timed out; connection reset".to_string()
+        )));
+        assert!(events.contains(&EngineEvent::Log("Authentication cancelled".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+
+        // A late result from the superseded auth worker is ignored.
+        engine.handle_worker(WorkerMessage::GpclientAuth(
+            epoch,
+            Err(client::AUTH_CANCELLED.to_string()),
+        ));
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().auth_cancelling);
     }
 
     #[test]

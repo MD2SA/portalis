@@ -86,6 +86,16 @@ fn mode_icon(mode: ConnectMode) -> &'static str {
     }
 }
 
+/// Delete confirmation notice; No profile remains current when no saved
+/// profile is active.
+fn delete_notice(name: &str, active: &str, no_profile: bool) -> String {
+    if no_profile {
+        format!("Deleted '{name}'. No profile remains active.")
+    } else {
+        format!("Deleted '{name}'. Active server is now '{active}'.")
+    }
+}
+
 /// Footer copy shared by the renderer and its tests. Connected and idle use
 /// different wording so activation never looks like it reconnected the tunnel
 /// and the disconnected editing rule stays visible.
@@ -632,11 +642,12 @@ impl ServersView {
 
         match result {
             Ok(()) => {
-                let active = self.store.read(cx).config().active.clone();
+                let message = {
+                    let store = self.store.read(cx);
+                    delete_notice(&name, &store.config().active, store.is_no_profile())
+                };
                 self.dialog = None;
-                self.notice = Some(Notice::success(format!(
-                    "Deleted '{name}'. Active server is now '{active}'."
-                )));
+                self.notice = Some(Notice::success(message));
                 window.blur(cx);
             }
             Err(error) => {
@@ -1062,8 +1073,9 @@ impl ServersView {
                     .line_height(px(16.0))
                     .text_color(theme::muted())
                     .child(
-                        "Add a server profile to connect. New servers become active and \
-                         are saved to the same config file as the TUI.",
+                        "Add a server profile to save it for later, or connect directly \
+                         from Home using No profile. New servers become active and are \
+                         saved to the same config file as the TUI.",
                     ),
             )
             .child(
@@ -1789,6 +1801,18 @@ mod tests {
         let idle = footer_message(false);
         assert!(idle.contains("updates Home"), "{idle}");
         assert!(idle.contains("Add, Rename or Delete"), "{idle}");
+    }
+
+    #[test]
+    fn delete_notice_reports_no_profile_when_it_is_active() {
+        assert_eq!(
+            delete_notice("work", "home", true),
+            "Deleted 'work'. No profile remains active."
+        );
+        assert_eq!(
+            delete_notice("work", "home", false),
+            "Deleted 'work'. Active server is now 'home'."
+        );
     }
 
     #[test]

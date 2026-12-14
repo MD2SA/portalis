@@ -546,7 +546,18 @@ fn run_controlled(
 
     let status = status.expect("wait loop only exits with a status");
     let cancelled = cancelled || control.is_cancelled();
-    if (cancelled || timed_out) && !status.success() {
+    if cancelled || timed_out {
+        if status.success() {
+            // The process exited normally around the cancellation/deadline,
+            // but a helper or browser may still hold the inherited pipes open.
+            // Do not join the pipe readers; the caller observes cancellation
+            // through AuthControl and only needs the exit status.
+            return Ok(CapturedOutput {
+                status,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            });
+        }
         // Do not join the pipe readers here: a helper or browser may have
         // inherited the pipes and can keep them open indefinitely. The
         // worker is already dead; dropping the read handles detaches safely.
@@ -715,6 +726,9 @@ pub fn gpclient_auth(
         }
         Err(ControlledError::Wait(error)) => return Err(format!("waiting for gpauth: {error}")),
     };
+    if control.is_cancelled() {
+        return Err(AUTH_CANCELLED.to_string());
+    }
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = clean_output(&String::from_utf8_lossy(&output.stderr));
@@ -1450,6 +1464,32 @@ mod tests {
         assert!(matches!(result, Err(ControlledError::Cancelled)));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[test]
+    fn cancellation_with_successful_exit_does_not_join_pipe_holders() {
+        let control = Arc::new(AuthControl::new());
+        // The direct shell can exit successfully while a background helper
+        // keeps stdout/stderr open for several seconds.
+        let child = Command::new("sh")
+            .args(["-c", "(sleep 5) & exit 0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        assert!(!control.register_child(pid));
+        // Let the direct child exit successfully into a zombie; the background
+        // helper still owns the pipes.
+        thread::sleep(Duration::from_millis(100));
+        control.cancel();
+
+        let started = Instant::now();
+        let result = run_controlled(child, &control, Duration::from_secs(30), false);
+        control.complete();
+
+        assert!(result.is_ok());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

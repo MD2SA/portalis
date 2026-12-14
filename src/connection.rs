@@ -217,6 +217,10 @@ enum Phase {
     Failed,
 }
 
+/// Short window after a local cancel/disconnect during which a poll snapshot
+/// captured before the stop cannot resurrect Connecting/Connected.
+const LOCAL_STOP_POLL_GRACE: Duration = Duration::from_secs(5);
+
 pub struct Connection {
     phase: Phase,
     child: Option<ChildGuard>,
@@ -234,6 +238,11 @@ pub struct Connection {
     poll_error: Option<String>,
     sudo_epoch: u64,
     auth_cancel: Option<AuthCancelReason>,
+    /// When auth cancellation was requested, for the engine watchdog.
+    auth_cancel_started: Option<Instant>,
+    /// Until when stale Connecting/Connected polls are ignored after a local
+    /// cancellation or disconnect.
+    poll_suppress_until: Option<Instant>,
 }
 
 impl Connection {
@@ -246,6 +255,8 @@ impl Connection {
             poll_error: None,
             sudo_epoch: 0,
             auth_cancel: None,
+            auth_cancel_started: None,
+            poll_suppress_until: None,
         }
     }
 
@@ -253,9 +264,15 @@ impl Connection {
         self.next_epoch();
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
         self.auth_cancel = None;
+        self.auth_cancel_started = None;
+        self.poll_suppress_until = None;
         self.poll_error = None;
         self.terminate_child();
         self.phase = phase_for(initial);
+    }
+
+    fn suppress_stale_polls(&mut self) {
+        self.poll_suppress_until = Some(Instant::now() + LOCAL_STOP_POLL_GRACE);
     }
 
     pub fn state(&self) -> VpnState {
@@ -310,6 +327,8 @@ impl Connection {
     pub fn begin_auth(&mut self) -> (u64, Arc<AuthControl>) {
         self.next_epoch();
         self.auth_cancel = None;
+        self.auth_cancel_started = None;
+        self.poll_suppress_until = None;
         let control = Arc::new(AuthControl::new());
         control.mark_worker();
         self.phase = Phase::Authenticating {
@@ -338,6 +357,7 @@ impl Connection {
             // cancel; moving back to disconnected is safe immediately.
             self.next_epoch();
             self.phase = Phase::Disconnected;
+            self.suppress_stale_polls();
             return None;
         }
         if control.is_cancelled() {
@@ -348,6 +368,7 @@ impl Connection {
         } else {
             AuthCancelReason::User
         });
+        self.auth_cancel_started = Some(Instant::now());
         control.cancel()
     }
 
@@ -368,18 +389,38 @@ impl Connection {
             )
     }
 
+    /// Time elapsed since authentication cancellation was requested, if one
+    /// is currently pending.
+    #[allow(dead_code)]
+    pub fn auth_cancel_elapsed(&self) -> Option<Duration> {
+        self.auth_cancel?;
+        self.auth_cancel_started.map(|started| started.elapsed())
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub fn backdate_auth_cancel(&mut self, by: Duration) {
+        if let Some(started) = self.auth_cancel_started {
+            self.auth_cancel_started = Some(started.checked_sub(by).unwrap_or(started));
+        }
+    }
+
     /// Completes a requested cancellation after the worker reports that the
     /// authentication process is gone.
     pub fn auth_cancelled(&mut self) -> Option<AuthCancelReason> {
         let reason = self.auth_cancel.take()?;
+        self.auth_cancel_started = None;
         self.next_epoch();
         self.phase = Phase::Disconnected;
+        self.suppress_stale_polls();
         Some(reason)
     }
 
     pub fn begin_official_connect(&mut self) -> u64 {
         self.next_epoch();
         self.auth_cancel = None;
+        self.auth_cancel_started = None;
+        self.poll_suppress_until = None;
         let control = Arc::new(AuthControl::new());
         control.mark_worker();
         self.phase = Phase::OfficialConnecting {
@@ -430,7 +471,10 @@ impl Connection {
         let cookie = cookie.clone();
         self.next_epoch();
         self.phase = match action {
-            SudoAction::Connect => Phase::Disconnected,
+            SudoAction::Connect => {
+                self.suppress_stale_polls();
+                Phase::Disconnected
+            }
             SudoAction::Disconnect | SudoAction::Quit => Phase::Connected,
         };
         Some(SudoRequest { action, cookie })
@@ -440,6 +484,7 @@ impl Connection {
         self.terminate_child();
         self.child = Some(child.into());
         self.phase = Phase::Connecting;
+        self.poll_suppress_until = None;
         self.next_generation();
     }
 
@@ -455,7 +500,9 @@ impl Connection {
         }
         self.terminate_child();
         self.auth_cancel = None;
+        self.auth_cancel_started = None;
         self.phase = Phase::Disconnected;
+        self.suppress_stale_polls();
         // Invalidate stale poll snapshots and any completion from the
         // superseded connect operation.
         self.next_epoch();
@@ -470,6 +517,8 @@ impl Connection {
     pub fn disconnected(&mut self) {
         self.terminate_child();
         self.phase = Phase::Disconnected;
+        self.auth_cancel_started = None;
+        self.suppress_stale_polls();
         self.next_generation();
     }
 
@@ -513,6 +562,16 @@ impl Connection {
 
     pub fn reconcile(&mut self, snapshot: VpnState, gpclient_running: bool) {
         let next = reconcile_state(self.state(), snapshot, gpclient_running);
+        if let Some(until) = self.poll_suppress_until {
+            if Instant::now() >= until || snapshot == VpnState::Disconnected {
+                self.poll_suppress_until = None;
+            } else if matches!(self.state(), VpnState::Disconnected | VpnState::Error)
+                && matches!(next, VpnState::Connecting | VpnState::Connected)
+            {
+                // Ignore a poll captured before a local stop finished.
+                return;
+            }
+        }
         if next == self.state() {
             return;
         }
@@ -941,6 +1000,41 @@ mod tests {
         assert_eq!(connection.state(), VpnState::Disconnected);
         assert_eq!(connection.reap_child(), None);
         connection.reconcile(VpnState::Disconnected, connection.has_child());
+        assert_eq!(connection.state(), VpnState::Disconnected);
+    }
+
+    #[test]
+    fn stale_connecting_or_connected_poll_after_cancel_is_suppressed() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = sleeper();
+        let pid = child.id();
+        connection.start_gpclient(ChildGuard::new(child));
+        assert!(connection.cancel_connecting());
+        assert!(exited(pid));
+
+        // A poll captured before the child died cannot resurrect the tunnel.
+        connection.reconcile(VpnState::Connecting, true);
+        assert_eq!(connection.state(), VpnState::Disconnected);
+        connection.reconcile(VpnState::Connected, true);
+        assert_eq!(connection.state(), VpnState::Disconnected);
+
+        // A clean Disconnected poll ends the grace window and later real
+        // state is adopted normally.
+        connection.reconcile(VpnState::Disconnected, false);
+        connection.reconcile(VpnState::Connected, false);
+        assert_eq!(connection.state(), VpnState::Connected);
+    }
+
+    #[test]
+    fn auth_cancellation_also_suppresses_a_stale_connected_poll() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let (_epoch, control) = connection.begin_auth();
+        assert!(!control.register_child(123));
+        assert_eq!(connection.cancel_auth(), Some(123));
+        assert_eq!(connection.auth_cancelled(), Some(AuthCancelReason::User));
+        assert_eq!(connection.state(), VpnState::Disconnected);
+
+        connection.reconcile(VpnState::Connected, false);
         assert_eq!(connection.state(), VpnState::Disconnected);
     }
 

@@ -49,6 +49,7 @@ pub(crate) struct ConnectionDraft {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnectionField {
     Portal,
+    Gateway,
 }
 
 /// A rejected connection draft with the field that caused it.
@@ -62,13 +63,22 @@ impl ConnectionDraft {
     /// Validate the same rules [`ConfigStore::save_connection`] applies, before
     /// touching the file or the in-memory snapshot.
     pub fn validate(&self) -> Result<(), ConnectionValidationError> {
-        if normalize_server(&self.portal).is_empty() {
-            return Err(ConnectionValidationError {
+        let portal = normalize_server(&self.portal);
+        let gateway = normalize_server(&self.gateway);
+        match self.mode {
+            ConnectMode::Portal if portal.is_empty() => Err(ConnectionValidationError {
                 field: ConnectionField::Portal,
                 message: "Portal cannot be empty. Enter a portal host before saving.".to_string(),
-            });
+            }),
+            ConnectMode::Gateway if gateway.is_empty() && portal.is_empty() => {
+                Err(ConnectionValidationError {
+                    field: ConnectionField::Gateway,
+                    message: "Gateway cannot be empty. Enter a gateway host before saving."
+                        .to_string(),
+                })
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -203,6 +213,7 @@ impl ConfigStore {
 
     /// True when `draft` differs from the saved connection fields. Settings uses
     /// this to guard Back and Reload against silently discarding typed values.
+    #[allow(dead_code)]
     pub fn connection_is_dirty(&self, draft: &ConnectionDraft) -> bool {
         self.connection() != *draft
     }
@@ -224,7 +235,7 @@ impl ConfigStore {
     /// connection settings into `manual` and switching to no-profile mode, then
     /// apply the draft to `manual`. The saved profile stays exactly as it was.
     pub fn save_home_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
-        validate_home_connection(draft)?;
+        draft.validate().map_err(|error| error.message)?;
         let mut next = self.view.config().clone();
         detach_to_no_profile(&mut next);
         write_connection(&mut next, draft);
@@ -364,22 +375,6 @@ fn detach_to_no_profile(config: &mut Config) {
     if let Some(profile) = config.active_profile().cloned() {
         config.manual = Some(ManualConnection::from(&profile));
         config.no_profile = true;
-    }
-}
-
-/// Home edits validate the address the current mode will actually connect to,
-/// so a fresh Gateway connection does not require a Portal host it never uses.
-fn validate_home_connection(draft: &ConnectionDraft) -> Result<(), String> {
-    let portal = normalize_server(&draft.portal);
-    let gateway = normalize_server(&draft.gateway);
-    match draft.mode {
-        ConnectMode::Portal if portal.is_empty() => {
-            Err("Portal cannot be empty. Enter a portal host before saving.".to_string())
-        }
-        ConnectMode::Gateway if gateway.is_empty() && portal.is_empty() => {
-            Err("Gateway cannot be empty. Enter a gateway host before saving.".to_string())
-        }
-        _ => Ok(()),
     }
 }
 
@@ -564,7 +559,9 @@ mod tests {
         let mut config = profile_config();
 
         for portal in ["", "   ", "https://", "http:///"] {
-            let error = apply_connection(&mut config, &draft(portal)).unwrap_err();
+            let mut draft = draft(portal);
+            draft.mode = ConnectMode::Portal;
+            let error = apply_connection(&mut config, &draft).unwrap_err();
             assert!(error.contains("Portal cannot be empty"), "{error}");
             assert_eq!(config.portal(), "vpn.example.com");
             assert_eq!(config.gateway(), "");
@@ -574,11 +571,25 @@ mod tests {
 
     #[test]
     fn validate_reports_the_offending_field() {
-        let error = draft("https://").validate().unwrap_err();
+        let mut portal_empty = draft("https://");
+        portal_empty.mode = ConnectMode::Portal;
+        let error = portal_empty.validate().unwrap_err();
         assert_eq!(error.field, ConnectionField::Portal);
         assert!(error.message.contains("Portal cannot be empty"));
 
+        let mut gateway_empty = draft("https://");
+        gateway_empty.gateway = "https://".to_string();
+        let error = gateway_empty.validate().unwrap_err();
+        assert_eq!(error.field, ConnectionField::Gateway);
+        assert!(error.message.contains("Gateway cannot be empty"));
+
         draft("vpn.example.com").validate().unwrap();
+
+        // Gateway-only No profile is valid when the gateway address is set.
+        let mut gateway_only = draft("");
+        gateway_only.mode = ConnectMode::Gateway;
+        gateway_only.gateway = "gw.example.com".to_string();
+        gateway_only.validate().unwrap();
     }
 
     #[test]
@@ -627,8 +638,10 @@ mod tests {
     #[test]
     fn invalid_save_keeps_the_snapshot_and_revision() {
         let (mut store, backend) = store(profile_config());
+        let mut invalid = draft("https://");
+        invalid.mode = ConnectMode::Portal;
 
-        let error = store.save_connection(&draft("https://")).unwrap_err();
+        let error = store.save_connection(&invalid).unwrap_err();
 
         assert!(error.contains("Portal cannot be empty"), "{error}");
         assert_eq!(store.revision(), 0);
@@ -1214,7 +1227,9 @@ mod tests {
         let connection_before = store.connection();
         let config_before = backend.config();
 
-        let error = store.save_connection(&draft("https://")).unwrap_err();
+        let mut invalid_portal = draft("https://");
+        invalid_portal.mode = ConnectMode::Portal;
+        let error = store.save_connection(&invalid_portal).unwrap_err();
         assert!(error.contains("Portal cannot be empty"), "{error}");
         assert_eq!(store.revision(), 1);
         assert_eq!(backend.saves(), 1);
@@ -1326,6 +1341,30 @@ mod tests {
         assert_eq!(store.revision(), 0);
         assert!(!store.is_no_profile());
         assert_eq!(backend.saves(), 0);
+    }
+
+    #[test]
+    fn settings_can_save_a_gateway_only_connection_without_a_portal() {
+        let (mut store, backend) = store(Config::default());
+        let mut draft = ConnectionDraft {
+            portal: String::new(),
+            username: "alice".to_string(),
+            gateway: " https://gw.example.com/ ".to_string(),
+            mode: ConnectMode::Gateway,
+            client_os: ClientOs::Windows,
+            backend: BackendPreference::Gpclient,
+        };
+
+        store.save_connection(&draft).unwrap();
+        assert_eq!(store.connection().gateway, "gw.example.com");
+        assert_eq!(store.connection().username, "alice");
+        assert_eq!(backend.saves(), 1);
+
+        draft.username = "bob".to_string();
+        store.save_connection(&draft).unwrap();
+        assert_eq!(store.connection().username, "bob");
+        assert_eq!(store.connection().gateway, "gw.example.com");
+        assert_eq!(backend.saves(), 2);
     }
 
     #[test]

@@ -240,8 +240,11 @@ profile is active detaches to No profile (seeded from that profile) and leaves
 the saved profile unchanged; selecting No profile preserves existing manual
 settings and seeds them only when none exist yet. Servers manages saved
 profiles and keeps its last-profile guard. The Settings Connection page exposes
-Portal, User, Gateway, Mode, Client OS and Backend; an empty portal is rejected.
-Fresh configs default to No profile with optional `no_profile = true` and
+Portal, User, Gateway, Mode, Client OS and Backend; validation requires the
+address used by the current mode (portal in Portal mode, gateway or portal
+fallback in Gateway mode). Settings observes store changes, refreshes a clean
+form, and blocks saving a dirty stale draft until Reload. Fresh configs default
+to No profile with optional `no_profile = true` and
 `[manual]` in the shared file while saved `[[profiles]]` remain compatible.
 Passwords, session cookies and client certificates are never stored in this
 config.

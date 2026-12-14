@@ -788,6 +788,25 @@ impl HomeView {
         }
     }
 
+    /// Connect must not send an empty target even when the address field was
+    /// never touched (for example a fresh No profile).
+    fn validate_connect_address(&mut self, cx: &mut Context<Self>) -> bool {
+        let draft = self.store.read(cx).connection();
+        let portal = normalize_server(&draft.portal);
+        let gateway = normalize_server(&draft.gateway);
+        let missing = match draft.mode {
+            ConnectMode::Portal => portal.is_empty(),
+            ConnectMode::Gateway => portal.is_empty() && gateway.is_empty(),
+        };
+        if missing {
+            self.address.error = Some(empty_address_message(draft.mode).to_string());
+            cx.notify();
+            false
+        } else {
+            true
+        }
+    }
+
     fn on_address_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if !self.editing_enabled() {
             return;
@@ -875,7 +894,12 @@ impl HomeView {
                 home_events.apply_update(snapshot.state, sudo_purpose, &events, logs)
             })
         });
+        let was_editing = self.editing_enabled();
         self.snapshot = snapshot;
+        if was_editing && !self.editing_enabled() {
+            let address = displayed_address(&self.store.read(cx).connection());
+            self.address.sync(address);
+        }
         change
     }
 
@@ -890,7 +914,7 @@ impl HomeView {
             Some(PrimaryCommand::Connect) => {
                 // Commit a dirty address before Connect; FIFO commands ensure
                 // the config replacement reaches the worker first.
-                if !self.commit_address(cx) {
+                if !self.commit_address(cx) || !self.validate_connect_address(cx) {
                     window.focus(&self.address.focus, cx);
                     return;
                 }

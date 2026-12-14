@@ -223,7 +223,6 @@ impl ConfigStore {
     /// If a saved profile is currently active, detach first by copying its
     /// connection settings into `manual` and switching to no-profile mode, then
     /// apply the draft to `manual`. The saved profile stays exactly as it was.
-    #[allow(dead_code)]
     pub fn save_home_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         validate_home_connection(draft)?;
         let mut next = self.view.config().clone();
@@ -237,7 +236,6 @@ impl ConfigStore {
     /// This lets a fresh No profile switch between Portal and Gateway before a
     /// host is entered. Editing a saved profile detaches to No profile first,
     /// leaving the saved profile untouched.
-    #[allow(dead_code)]
     pub fn set_home_mode(&mut self, mode: ConnectMode) -> Result<(), String> {
         if self.view.config().mode() == mode {
             return Ok(());
@@ -253,7 +251,6 @@ impl ConfigStore {
     /// Seeds `manual` from the active saved profile only when it is absent;
     /// existing custom manual values are preserved. Already being in
     /// no-profile mode is a no-op with no write or revision bump.
-    #[allow(dead_code)]
     pub fn select_no_profile(&mut self) -> Result<(), String> {
         if self.view.config().is_no_profile() {
             return Ok(());
@@ -363,7 +360,6 @@ fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), 
 
 /// Copy the currently active saved profile into the No profile slot before a
 /// Home edit, so the saved profile itself stays unchanged.
-#[allow(dead_code)]
 fn detach_to_no_profile(config: &mut Config) {
     if let Some(profile) = config.active_profile().cloned() {
         config.manual = Some(ManualConnection::from(&profile));
@@ -373,7 +369,6 @@ fn detach_to_no_profile(config: &mut Config) {
 
 /// Home edits validate the address the current mode will actually connect to,
 /// so a fresh Gateway connection does not require a Portal host it never uses.
-#[allow(dead_code)]
 fn validate_home_connection(draft: &ConnectionDraft) -> Result<(), String> {
     let portal = normalize_server(&draft.portal);
     let gateway = normalize_server(&draft.gateway);

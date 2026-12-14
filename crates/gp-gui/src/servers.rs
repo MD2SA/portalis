@@ -45,6 +45,7 @@ struct ServerEntry {
 
 impl ServerEntry {
     fn from_config(config: &Config) -> Vec<Self> {
+        let no_profile = config.is_no_profile();
         config
             .profiles
             .iter()
@@ -64,7 +65,7 @@ impl ServerEntry {
                     } else {
                         backend.to_string()
                     },
-                    active: profile.name == config.active,
+                    active: !no_profile && profile.name == config.active,
                 }
             })
             .collect()
@@ -443,8 +444,11 @@ impl ServersView {
     /// Persist `name` as the active profile through the shared store. The
     /// current tunnel is left alone; the notice and footer say so explicitly.
     fn activate(&mut self, name: &str, cx: &mut Context<Self>) {
-        let current = self.store.read(cx).config().active.clone();
-        if current == name {
+        let current = {
+            let store = self.store.read(cx);
+            (!store.is_no_profile()).then(|| store.config().active.clone())
+        };
+        if current.as_deref() == Some(name) {
             self.notice = Some(Notice::info(format!(
                 "'{name}' is already the active server."
             )));
@@ -1744,6 +1748,7 @@ mod tests {
         profile.portal = "  ".to_string();
         config.profiles.push(profile);
         config.active = "empty".to_string();
+        config.no_profile = false;
 
         let entries = ServerEntry::from_config(&config);
 
@@ -1751,6 +1756,24 @@ mod tests {
         assert_eq!(entries[0].portal, None);
         assert_eq!(entries[0].backend, "auto");
         assert!(entries[0].active);
+    }
+
+    #[test]
+    fn entries_mark_no_saved_profile_active_in_no_profile_mode() {
+        let mut config = config_with_profiles();
+        assert!(entries_active(&config) == vec![true, false]);
+
+        config.no_profile = true;
+        assert!(config.is_no_profile());
+        let entries = ServerEntry::from_config(&config);
+        assert!(entries.iter().all(|entry| !entry.active));
+    }
+
+    fn entries_active(config: &Config) -> Vec<bool> {
+        ServerEntry::from_config(config)
+            .into_iter()
+            .map(|entry| entry.active)
+            .collect()
     }
 
     #[test]

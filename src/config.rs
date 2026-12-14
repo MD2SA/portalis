@@ -132,13 +132,78 @@ impl Profile {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Ad-hoc connection settings used when no saved profile is active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManualConnection {
+    #[serde(default)]
+    pub portal: String,
+    #[serde(default)]
+    pub gateway: String,
+    #[serde(default)]
+    pub mode: ConnectMode,
+    #[serde(default)]
+    pub client_os: ClientOs,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default = "default_backend")]
+    pub backend: String,
+}
+
+impl Default for ManualConnection {
+    fn default() -> Self {
+        Self {
+            portal: String::new(),
+            gateway: String::new(),
+            mode: ConnectMode::default(),
+            client_os: ClientOs::default(),
+            username: String::new(),
+            backend: default_backend(),
+        }
+    }
+}
+
+impl From<&Profile> for ManualConnection {
+    fn from(profile: &Profile) -> Self {
+        Self {
+            portal: profile.portal.clone(),
+            gateway: profile.gateway.clone(),
+            mode: profile.mode,
+            client_os: profile.client_os,
+            username: profile.username.clone(),
+            backend: profile.backend.clone(),
+        }
+    }
+}
+
+impl ManualConnection {
+    /// Copy these connection settings onto `profile`, keeping its name.
+    #[allow(dead_code)]
+    pub fn apply_to(&self, profile: &mut Profile) {
+        profile.portal = self.portal.clone();
+        profile.gateway = self.gateway.clone();
+        profile.mode = self.mode;
+        profile.client_os = self.client_os;
+        profile.username = self.username.clone();
+        profile.backend = self.backend.clone();
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub active: String,
     #[serde(default)]
     pub profiles: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_profile: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual: Option<ManualConnection>,
     #[serde(default, rename = "portal", skip_serializing_if = "String::is_empty")]
     legacy_portal: String,
     #[serde(default, rename = "username", skip_serializing_if = "String::is_empty")]
@@ -148,6 +213,21 @@ pub struct Config {
     /// Path this config was loaded from, so saves go back to the same file.
     #[serde(skip)]
     source: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            active: String::new(),
+            profiles: Vec::new(),
+            no_profile: true,
+            manual: None,
+            legacy_portal: String::new(),
+            legacy_username: String::new(),
+            legacy_backend: String::new(),
+            source: None,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -451,6 +531,7 @@ impl Config {
                 backend,
             });
             self.active = "default".to_string();
+            self.no_profile = false;
             report.legacy_migrated = true;
             report.changed = true;
         } else if !self.profiles.is_empty() && !legacy_fields.is_empty() {
@@ -490,6 +571,9 @@ impl Config {
                 self.active.clear();
                 report.changed = true;
             }
+            if !self.no_profile {
+                self.no_profile = true;
+            }
         } else if !self
             .profiles
             .iter()
@@ -505,13 +589,30 @@ impl Config {
         report
     }
 
+    /// The active saved profile, if profiles are in use and it exists.
     pub fn active_profile(&self) -> Option<&Profile> {
+        if self.no_profile {
+            return None;
+        }
         self.profiles
             .iter()
             .find(|profile| profile.name == self.active)
     }
 
+    /// True when connection settings come from the ad-hoc manual connection
+    /// rather than a saved profile. Fresh, legacy-empty and corrupt configs all
+    /// behave as no-profile.
+    pub fn is_no_profile(&self) -> bool {
+        self.no_profile || self.active_profile().is_none()
+    }
+
+    fn manual_mut(&mut self) -> &mut ManualConnection {
+        self.no_profile = true;
+        self.manual.get_or_insert_with(ManualConnection::default)
+    }
+
     pub fn ensure_profile(&mut self) -> &mut Profile {
+        self.no_profile = false;
         if self.active_profile().is_none() {
             if self.profiles.is_empty() {
                 self.profiles.push(Profile::new("default"));
@@ -528,47 +629,78 @@ impl Config {
     }
 
     pub fn portal(&self) -> &str {
-        self.active_profile()
-            .map(|profile| profile.portal.as_str())
-            .unwrap_or("")
+        if let Some(profile) = self.active_profile() {
+            profile.portal.as_str()
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.portal.as_str())
+                .unwrap_or("")
+        }
     }
 
     pub fn username(&self) -> &str {
-        self.active_profile()
-            .map(|profile| profile.username.as_str())
-            .unwrap_or("")
+        if let Some(profile) = self.active_profile() {
+            profile.username.as_str()
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.username.as_str())
+                .unwrap_or("")
+        }
     }
 
     pub fn backend(&self) -> &str {
-        self.active_profile()
-            .map(|profile| profile.backend.as_str())
-            .unwrap_or("auto")
+        if let Some(profile) = self.active_profile() {
+            profile.backend.as_str()
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.backend.as_str())
+                .filter(|backend| !backend.is_empty())
+                .unwrap_or("auto")
+        }
     }
 
     pub fn mode(&self) -> ConnectMode {
-        self.active_profile()
-            .map(|profile| profile.mode)
-            .unwrap_or_default()
+        if let Some(profile) = self.active_profile() {
+            profile.mode
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.mode)
+                .unwrap_or_default()
+        }
     }
 
     pub fn gateway(&self) -> &str {
-        self.active_profile()
-            .map(|profile| profile.gateway.as_str())
-            .unwrap_or("")
+        if let Some(profile) = self.active_profile() {
+            profile.gateway.as_str()
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.gateway.as_str())
+                .unwrap_or("")
+        }
     }
 
     pub fn client_os(&self) -> ClientOs {
-        self.active_profile()
-            .map(|profile| profile.client_os)
-            .unwrap_or_default()
+        if let Some(profile) = self.active_profile() {
+            profile.client_os
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.client_os)
+                .unwrap_or_default()
+        }
     }
 
     pub fn effective_mode(&self, override_mode: Option<ConnectMode>) -> ConnectMode {
         override_mode.unwrap_or_else(|| self.mode())
     }
 
-    /// Gateway to use in direct mode. An empty profile gateway means "use the
-    /// portal host", which is the common case for single-host deployments.
+    /// Gateway to use in direct mode. An empty gateway means "use the portal
+    /// host", which is the common case for single-host deployments.
     pub fn effective_gateway(&self, override_gateway: Option<&str>) -> String {
         if let Some(host) = override_gateway {
             let host = normalize_server(host);
@@ -576,16 +708,11 @@ impl Config {
                 return host;
             }
         }
-        let profile = self.active_profile();
-        let gateway = profile
-            .map(|profile| normalize_server(&profile.gateway))
-            .unwrap_or_default();
+        let gateway = normalize_server(self.gateway());
         if !gateway.is_empty() {
             return gateway;
         }
-        profile
-            .map(|profile| normalize_server(&profile.portal))
-            .unwrap_or_default()
+        normalize_server(self.portal())
     }
 
     /// Resolve everything the free backend needs for one connect attempt.
@@ -594,11 +721,8 @@ impl Config {
         mode: ConnectMode,
         gateway_override: Option<&str>,
     ) -> Result<ConnectTarget, String> {
-        let profile = self.active_profile();
         let host = match mode {
-            ConnectMode::Portal => profile
-                .map(|profile| normalize_server(&profile.portal))
-                .unwrap_or_default(),
+            ConnectMode::Portal => normalize_server(self.portal()),
             ConnectMode::Gateway => self.effective_gateway(gateway_override),
         };
         if host.is_empty() {
@@ -612,39 +736,62 @@ impl Config {
         Ok(ConnectTarget {
             mode,
             host,
-            username: profile
-                .map(|profile| profile.username.clone())
-                .unwrap_or_default(),
-            client_os: profile.map(|profile| profile.client_os).unwrap_or_default(),
+            username: self.username().to_string(),
+            client_os: self.client_os(),
         })
     }
 
     pub fn set_portal(&mut self, portal: String) {
-        self.ensure_profile().portal = portal;
+        if self.is_no_profile() {
+            self.manual_mut().portal = portal;
+        } else {
+            self.ensure_profile().portal = portal;
+        }
     }
 
     pub fn set_gateway(&mut self, gateway: String) {
-        self.ensure_profile().gateway = gateway;
+        if self.is_no_profile() {
+            self.manual_mut().gateway = gateway;
+        } else {
+            self.ensure_profile().gateway = gateway;
+        }
     }
 
     pub fn set_mode(&mut self, mode: ConnectMode) {
-        self.ensure_profile().mode = mode;
+        if self.is_no_profile() {
+            self.manual_mut().mode = mode;
+        } else {
+            self.ensure_profile().mode = mode;
+        }
     }
 
     pub fn set_client_os(&mut self, client_os: ClientOs) {
-        self.ensure_profile().client_os = client_os;
+        if self.is_no_profile() {
+            self.manual_mut().client_os = client_os;
+        } else {
+            self.ensure_profile().client_os = client_os;
+        }
     }
 
     pub fn set_username(&mut self, username: String) {
-        self.ensure_profile().username = username;
+        if self.is_no_profile() {
+            self.manual_mut().username = username;
+        } else {
+            self.ensure_profile().username = username;
+        }
     }
 
     pub fn set_backend(&mut self, backend: String) {
-        self.ensure_profile().backend = backend;
+        if self.is_no_profile() {
+            self.manual_mut().backend = backend;
+        } else {
+            self.ensure_profile().backend = backend;
+        }
     }
 
     pub fn select_profile(&mut self, name: &str) -> bool {
         if self.profiles.iter().any(|profile| profile.name == name) {
+            self.no_profile = false;
             self.active = name.to_string();
             true
         } else {
@@ -681,6 +828,7 @@ impl Config {
             backend: default_backend(),
         });
         self.active = name;
+        self.no_profile = false;
         Ok(())
     }
 
@@ -1336,6 +1484,340 @@ mode = "unknown"
         assert_eq!(reloaded.portal(), "vpn.example.com");
 
         cleanup_dir(&dir);
+    }
+
+    #[test]
+    fn manual_connection_defaults_use_auto_backend() {
+        let manual = ManualConnection::default();
+        assert_eq!(manual.portal, "");
+        assert_eq!(manual.gateway, "");
+        assert_eq!(manual.username, "");
+        assert_eq!(manual.mode, ConnectMode::Portal);
+        assert_eq!(manual.client_os, ClientOs::Linux);
+        assert_eq!(manual.backend, "auto");
+    }
+
+    #[test]
+    fn no_profile_setters_write_manual_without_creating_profiles() {
+        let mut config = Config::default();
+        assert!(config.is_no_profile());
+        assert!(config.no_profile);
+        assert!(config.manual.is_none());
+
+        config.set_portal("vpn.example.com".to_string());
+        config.set_gateway("https://gw.example.com/".to_string());
+        config.set_mode(ConnectMode::Gateway);
+        config.set_client_os(ClientOs::Windows);
+        config.set_username("alice".to_string());
+        config.set_backend("gpclient".to_string());
+
+        assert!(config.profiles.is_empty());
+        assert!(config.is_no_profile());
+        let manual = config.manual.as_ref().expect("manual connection created");
+        assert_eq!(manual.portal, "vpn.example.com");
+        assert_eq!(manual.gateway, "https://gw.example.com/");
+        assert_eq!(manual.mode, ConnectMode::Gateway);
+        assert_eq!(manual.client_os, ClientOs::Windows);
+        assert_eq!(manual.username, "alice");
+        assert_eq!(manual.backend, "gpclient");
+        assert_eq!(config.portal(), "vpn.example.com");
+        assert_eq!(config.gateway(), "https://gw.example.com/");
+        assert_eq!(config.mode(), ConnectMode::Gateway);
+        assert_eq!(config.client_os(), ClientOs::Windows);
+        assert_eq!(config.username(), "alice");
+        assert_eq!(config.backend(), "gpclient");
+
+        assert_eq!(config.effective_gateway(None), "gw.example.com");
+        assert_eq!(
+            config.effective_gateway(Some("override.example.com")),
+            "override.example.com"
+        );
+        assert_eq!(
+            config.connect_target(ConnectMode::Portal, None).unwrap(),
+            ConnectTarget {
+                mode: ConnectMode::Portal,
+                host: "vpn.example.com".to_string(),
+                username: "alice".to_string(),
+                client_os: ClientOs::Windows,
+            }
+        );
+        assert_eq!(
+            config
+                .connect_target(ConnectMode::Gateway, None)
+                .unwrap()
+                .host,
+            "gw.example.com"
+        );
+    }
+
+    #[test]
+    fn no_profile_effective_gateway_falls_back_to_manual_portal() {
+        let mut config = Config::default();
+        assert_eq!(config.backend(), "auto");
+        assert_eq!(config.mode(), ConnectMode::Portal);
+        assert_eq!(config.client_os(), ClientOs::Linux);
+        assert_eq!(config.effective_gateway(None), "");
+
+        config.set_portal("https://vpn.example.com/".to_string());
+        assert_eq!(config.effective_gateway(None), "vpn.example.com");
+        assert_eq!(
+            config
+                .connect_target(ConnectMode::Gateway, Some("https://gw.example.com/"))
+                .unwrap()
+                .host,
+            "gw.example.com"
+        );
+        assert!(config.connect_target(ConnectMode::Portal, None).is_ok());
+    }
+
+    #[test]
+    fn profile_mode_getters_and_setters_use_the_active_profile_not_manual() {
+        let mut config = Config::default();
+        config.set_portal("manual.example.com".to_string());
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        assert!(!config.is_no_profile());
+        assert!(!config.no_profile);
+        assert_eq!(config.portal(), "vpn.example.com");
+
+        config.set_username("profile-user".to_string());
+        config.set_backend("official".to_string());
+        assert_eq!(config.active_profile().unwrap().username, "profile-user");
+        assert_eq!(config.active_profile().unwrap().backend, "official");
+        assert_eq!(config.manual.as_ref().unwrap().portal, "manual.example.com");
+        assert_eq!(config.manual.as_ref().unwrap().username, "");
+
+        config.manual = Some(ManualConnection {
+            portal: "manual.example.com".to_string(),
+            gateway: "manual-gw.example.com".to_string(),
+            mode: ConnectMode::Gateway,
+            client_os: ClientOs::Mac,
+            username: "manual-user".to_string(),
+            backend: "gpclient".to_string(),
+        });
+        assert_eq!(config.portal(), "vpn.example.com");
+        assert_eq!(config.gateway(), "");
+        assert_eq!(config.mode(), ConnectMode::Portal);
+        assert_eq!(config.client_os(), ClientOs::Linux);
+        assert_eq!(config.username(), "profile-user");
+        assert_eq!(config.backend(), "official");
+    }
+
+    #[test]
+    fn no_profile_roundtrips_through_toml() {
+        let mut config = Config::default();
+        config.set_portal("vpn.example.com".to_string());
+        config.set_gateway("gw.example.com".to_string());
+        config.set_mode(ConnectMode::Gateway);
+        config.set_client_os(ClientOs::Mac);
+        config.set_username("alice".to_string());
+        config.set_backend("gpclient".to_string());
+
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("no_profile = true"), "{text}");
+        assert!(text.contains("[manual]"), "{text}");
+        let loaded: Config = toml::from_str(&text).unwrap();
+        assert!(loaded.no_profile);
+        assert!(loaded.is_no_profile());
+        assert!(loaded.profiles.is_empty());
+        assert_eq!(loaded.portal(), "vpn.example.com");
+        assert_eq!(loaded.gateway(), "gw.example.com");
+        assert_eq!(loaded.mode(), ConnectMode::Gateway);
+        assert_eq!(loaded.client_os(), ClientOs::Mac);
+        assert_eq!(loaded.username(), "alice");
+        assert_eq!(loaded.backend(), "gpclient");
+        assert_eq!(loaded.manual, config.manual);
+    }
+
+    #[test]
+    fn profile_mode_serialization_omits_no_profile_and_empty_manual() {
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("no_profile"), "{text}");
+        assert!(!text.contains("[manual]"), "{text}");
+
+        let loaded: Config = toml::from_str(&text).unwrap();
+        assert!(!loaded.no_profile);
+        assert!(!loaded.is_no_profile());
+        assert_eq!(loaded.portal(), "vpn.example.com");
+        assert_eq!(loaded.active_profile().unwrap().name, "work");
+    }
+
+    #[test]
+    fn saved_profile_keeps_manual_values_when_switching_modes() {
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        config.set_mode(ConnectMode::Gateway);
+        config.set_client_os(ClientOs::Windows);
+        config.set_username("work-user".to_string());
+        config.set_backend("gpclient".to_string());
+
+        config.manual = Some(ManualConnection {
+            portal: "manual.example.com".to_string(),
+            gateway: "manual-gw.example.com".to_string(),
+            mode: ConnectMode::Portal,
+            client_os: ClientOs::Linux,
+            username: "manual-user".to_string(),
+            backend: "official".to_string(),
+        });
+        config.no_profile = true;
+        assert!(config.is_no_profile());
+        assert!(config.active_profile().is_none());
+        assert_eq!(config.portal(), "manual.example.com");
+        assert_eq!(config.mode(), ConnectMode::Portal);
+
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("no_profile = true"), "{text}");
+        assert!(text.contains("[manual]"), "{text}");
+        let mut loaded: Config = toml::from_str(&text).unwrap();
+        assert!(loaded.is_no_profile());
+        assert_eq!(loaded.manual, config.manual);
+
+        assert!(loaded.select_profile("work"));
+        assert!(!loaded.no_profile);
+        assert_eq!(loaded.portal(), "vpn.example.com");
+        assert_eq!(loaded.mode(), ConnectMode::Gateway);
+        assert_eq!(loaded.username(), "work-user");
+        assert_eq!(loaded.backend(), "gpclient");
+        assert_eq!(loaded.manual, config.manual);
+        assert_eq!(loaded.profiles[0].portal, "vpn.example.com");
+
+        loaded.no_profile = true;
+        assert_eq!(loaded.portal(), "manual.example.com");
+        assert_eq!(loaded.mode(), ConnectMode::Portal);
+    }
+
+    #[test]
+    fn adding_and_selecting_profiles_clear_no_profile() {
+        let mut config = Config::default();
+        assert!(config.is_no_profile());
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        assert!(!config.no_profile);
+        assert!(!config.is_no_profile());
+
+        config.no_profile = true;
+        assert!(config.is_no_profile());
+        assert!(!config.select_profile("missing"));
+        assert!(config.no_profile || config.is_no_profile());
+
+        assert!(config.select_profile("work"));
+        assert!(!config.no_profile);
+        assert!(!config.is_no_profile());
+    }
+
+    #[test]
+    fn deleting_profiles_in_no_profile_mode_keeps_manual_settings() {
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        config
+            .add_profile("other".to_string(), "other.example.com".to_string())
+            .unwrap();
+        assert!(config.select_profile("work"));
+        config.manual = Some(ManualConnection {
+            portal: "manual.example.com".to_string(),
+            ..ManualConnection::default()
+        });
+        config.no_profile = true;
+        let manual_before = config.manual.clone();
+
+        assert!(config.delete_profile("work"));
+        assert!(config.no_profile);
+        assert!(config.is_no_profile());
+        assert_eq!(config.active, "other");
+        assert_eq!(config.manual, manual_before);
+        assert_eq!(config.portal(), "manual.example.com");
+
+        assert!(config.delete_profile("other"));
+        assert!(config.profiles.is_empty());
+        assert!(config.no_profile);
+        assert!(config.is_no_profile());
+        assert_eq!(config.active, "");
+        assert_eq!(config.manual, manual_before);
+        assert_eq!(config.portal(), "manual.example.com");
+    }
+
+    #[test]
+    fn rename_in_no_profile_mode_updates_the_remembered_active_name() {
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        config.set_portal("manual.example.com".to_string());
+        assert!(config.select_profile("work"));
+        config.manual = Some(ManualConnection {
+            portal: "manual.example.com".to_string(),
+            ..ManualConnection::default()
+        });
+        config.no_profile = true;
+        config.rename_profile("work", "office").unwrap();
+        assert_eq!(config.active, "office");
+        assert!(config.is_no_profile());
+        assert_eq!(config.portal(), "manual.example.com");
+    }
+
+    #[test]
+    fn empty_config_enters_no_profile_mode_idempotently() {
+        let mut config: Config = toml::from_str("").unwrap();
+        assert!(!config.no_profile);
+        let first = config.migrate();
+        assert!(!first.changed);
+        assert!(config.no_profile);
+        assert!(config.is_no_profile());
+        assert!(config.profiles.is_empty());
+
+        let second = config.migrate();
+        assert!(!second.changed);
+        assert!(config.no_profile);
+    }
+
+    #[test]
+    fn legacy_migration_creates_an_active_profile_not_no_profile_mode() {
+        let mut config: Config =
+            toml::from_str("portal = \"vpn.example.com\"\nusername = \"user\"\n").unwrap();
+        assert!(config.migrate().changed);
+        assert!(!config.no_profile);
+        assert!(!config.is_no_profile());
+        assert_eq!(config.active, "default");
+        assert_eq!(config.portal(), "vpn.example.com");
+    }
+
+    #[test]
+    fn manual_connection_conversion_helpers_copy_connection_fields() {
+        let mut profile = Profile::new("work");
+        profile.portal = "vpn.example.com".to_string();
+        profile.gateway = "gw.example.com".to_string();
+        profile.mode = ConnectMode::Gateway;
+        profile.client_os = ClientOs::Mac;
+        profile.username = "alice".to_string();
+        profile.backend = "gpclient".to_string();
+
+        let manual = ManualConnection::from(&profile);
+        assert_eq!(manual.portal, "vpn.example.com");
+        assert_eq!(manual.gateway, "gw.example.com");
+        assert_eq!(manual.mode, ConnectMode::Gateway);
+        assert_eq!(manual.client_os, ClientOs::Mac);
+        assert_eq!(manual.username, "alice");
+        assert_eq!(manual.backend, "gpclient");
+
+        let mut other = Profile::new("other");
+        manual.apply_to(&mut other);
+        assert_eq!(other.name, "other");
+        assert_eq!(other.portal, profile.portal);
+        assert_eq!(other.gateway, profile.gateway);
+        assert_eq!(other.mode, profile.mode);
+        assert_eq!(other.client_os, profile.client_os);
+        assert_eq!(other.username, profile.username);
+        assert_eq!(other.backend, profile.backend);
     }
 
     #[test]

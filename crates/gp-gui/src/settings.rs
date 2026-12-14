@@ -67,7 +67,7 @@ impl Section {
         match self {
             Section::General => "Appearance, launch behaviour and diagnostics.",
             Section::Connection => {
-                "Edit the active server profile. Saves go to the same file as the TUI."
+                "Edit the current connection. Saves go to the same file as the TUI."
             }
             Section::Hip => "Device posture reported to gateways that require it.",
             Section::Authentication => "Sign-in, browser and client certificate preferences.",
@@ -858,10 +858,10 @@ impl SettingsView {
             if let Some(notice) = store.notice() {
                 return (theme::warning(), format!("Loaded with a warning: {notice}"));
             }
-            let message = if store.view().profile.is_some() {
-                "Connection fields save to the gp-tui config file"
+            let message = if store.is_no_profile() {
+                "No saved profile active; fields save to the ad-hoc connection"
             } else {
-                "No profile yet; saving creates the 'default' profile"
+                "Connection fields save to the gp-tui config file"
             };
             return (theme::muted(), message.to_string());
         }
@@ -1054,16 +1054,19 @@ impl SettingsView {
         });
         match result {
             Ok(()) => {
-                let profile = {
+                let (profile, no_profile) = {
                     let store = self.store.read(cx);
                     self.form.reset_from(store);
-                    store.profile_display().to_string()
+                    (store.profile_display().to_string(), store.is_no_profile())
                 };
                 self.field_error = None;
                 self.pending = None;
-                self.feedback = Some(Feedback::success(format!(
-                    "Saved profile '{profile}' to the gp-tui config; Home reloaded it"
-                )));
+                let message = if no_profile {
+                    "Saved the ad-hoc connection to the gp-tui config; Home reloaded it".to_string()
+                } else {
+                    format!("Saved profile '{profile}' to the gp-tui config; Home reloaded it")
+                };
+                self.feedback = Some(Feedback::success(message));
                 cx.notify();
                 true
             }
@@ -1091,7 +1094,7 @@ impl SettingsView {
         self.pending = None;
         self.field_error = None;
         self.feedback = Some(Feedback::info(
-            "Reloaded the active profile from disk; Home updated",
+            "Reloaded the config from disk; Home updated",
         ));
         cx.notify();
     }
@@ -1238,7 +1241,7 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "Connection edits the active profile through the TUI's config setters. General preferences avoid mock toggles until the global settings layer exists.",
+                                        "Connection edits the current connection through the TUI's config setters. General preferences avoid mock toggles until the global settings layer exists.",
                                     ),
                             ),
                     ),
@@ -1269,13 +1272,13 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .child(ui::section_heading(
-                        "Active profile",
+                        "Current connection",
                         "Edits save to the same config file the TUI reads.",
                     ))
                     .child(ui::card(vec![
                         ui::setting_row(
                             "Profile",
-                            "The active gp-tui server profile.",
+                            "The active saved profile, or No profile for an ad-hoc connection.",
                             ui::read_only_value(profile, 360.0),
                             false,
                         )

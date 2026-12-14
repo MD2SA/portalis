@@ -355,6 +355,19 @@ impl Connection {
         self.auth_cancel
     }
 
+    /// True while a requested authentication cancellation is waiting for the
+    /// worker to confirm that the auth process has exited.
+    // Used by the shared engine library; the TUI binary compiles this module
+    // without the engine module.
+    #[allow(dead_code)]
+    pub fn is_auth_cancelling(&self) -> bool {
+        self.auth_cancel.is_some()
+            && matches!(
+                self.phase,
+                Phase::OfficialConnecting { .. } | Phase::Authenticating { .. }
+            )
+    }
+
     /// Completes a requested cancellation after the worker reports that the
     /// authentication process is gone.
     pub fn auth_cancelled(&mut self) -> Option<AuthCancelReason> {
@@ -428,6 +441,25 @@ impl Connection {
         self.child = Some(child.into());
         self.phase = Phase::Connecting;
         self.next_generation();
+    }
+
+    /// Cancels an owned tunnel startup. Returns `false` when the connection is
+    /// not in [`Phase::Connecting`] or has no tracked child (for example a
+    /// poll-derived Connecting state owned by an external backend).
+    // Used by the shared engine library; the TUI binary compiles this module
+    // without the engine module.
+    #[allow(dead_code)]
+    pub fn cancel_connecting(&mut self) -> bool {
+        if !matches!(self.phase, Phase::Connecting) || self.child.is_none() {
+            return false;
+        }
+        self.terminate_child();
+        self.auth_cancel = None;
+        self.phase = Phase::Disconnected;
+        // Invalidate stale poll snapshots and any completion from the
+        // superseded connect operation.
+        self.next_epoch();
+        true
     }
 
     pub fn connected(&mut self) {
@@ -651,17 +683,28 @@ mod tests {
         let mut connection = Connection::new(VpnState::Disconnected);
         let (epoch, control) = connection.begin_auth();
         assert!(!control.register_child(123));
+        assert!(!connection.is_auth_cancelling());
 
         assert_eq!(connection.cancel_auth(), Some(123));
         assert!(connection.is_authenticating(epoch));
         assert_eq!(connection.state(), VpnState::WaitingBrowser);
+        assert!(connection.is_auth_cancelling());
         assert_eq!(
             connection.auth_cancel_reason(),
             Some(AuthCancelReason::User)
         );
 
+        // Cancelling again keeps the request without changing the epoch or
+        // transition state.
+        let epoch_after_cancel = connection.epoch();
+        assert_eq!(connection.cancel_auth(), None);
+        assert_eq!(connection.epoch(), epoch_after_cancel);
+        assert_eq!(connection.state(), VpnState::WaitingBrowser);
+        assert!(connection.is_auth_cancelling());
+
         assert_eq!(connection.auth_cancelled(), Some(AuthCancelReason::User));
         assert!(!connection.is_authenticating(epoch));
+        assert!(!connection.is_auth_cancelling());
         assert_eq!(connection.state(), VpnState::Disconnected);
     }
 
@@ -691,6 +734,21 @@ mod tests {
         assert_eq!(connection.cancel_auth(), None);
 
         assert_eq!(connection.state(), VpnState::Disconnected);
+        assert!(!connection.is_auth_cancelling());
+    }
+
+    #[test]
+    fn a_new_auth_clears_a_previous_cancellation_request() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let (_epoch, control) = connection.begin_auth();
+        assert!(!control.register_child(123));
+        connection.cancel_auth();
+        assert!(connection.is_auth_cancelling());
+
+        connection.begin_auth();
+
+        assert!(!connection.is_auth_cancelling());
+        assert_eq!(connection.auth_cancel_reason(), None);
     }
 
     #[test]
@@ -860,6 +918,40 @@ mod tests {
         }
         assert!(gone, "background group member survived reap");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn cancelling_connecting_terminates_the_owned_child() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = sleeper();
+        let pid = child.id();
+        connection.start_gpclient(ChildGuard::new(child));
+        assert_eq!(connection.state(), VpnState::Connecting);
+        assert!(connection.has_child());
+        let epoch = connection.epoch();
+
+        assert!(connection.cancel_connecting());
+
+        assert_eq!(connection.state(), VpnState::Disconnected);
+        assert!(!connection.has_child());
+        assert!(exited(pid));
+        assert_ne!(connection.epoch(), epoch);
+        // A repeated cancel is a no-op and cannot resurrect the state.
+        assert!(!connection.cancel_connecting());
+        assert_eq!(connection.state(), VpnState::Disconnected);
+        assert_eq!(connection.reap_child(), None);
+        connection.reconcile(VpnState::Disconnected, connection.has_child());
+        assert_eq!(connection.state(), VpnState::Disconnected);
+    }
+
+    #[test]
+    fn cancelling_connecting_without_an_owned_child_is_not_claimed() {
+        let mut connection = Connection::new(VpnState::Connecting);
+
+        assert!(!connection.cancel_connecting());
+
+        assert_eq!(connection.state(), VpnState::Connecting);
+        assert!(!connection.has_child());
     }
 
     #[test]

@@ -44,6 +44,10 @@ pub struct EngineSnapshot {
     /// change. A frontend should offer Disconnect even when the visible state
     /// is Error if this is set.
     pub has_child: bool,
+    /// True after cancellation of an in-flight authentication has been
+    /// requested and until the worker confirms that the auth process exited or
+    /// the engine resets/starts a new authentication.
+    pub auth_cancelling: bool,
 }
 
 impl EngineSnapshot {
@@ -73,6 +77,7 @@ impl EngineSnapshot {
             gpa_active: false,
             error: None,
             has_child: false,
+            auth_cancelling: false,
         }
     }
 
@@ -98,6 +103,7 @@ impl EngineSnapshot {
             gpa_active: snapshot.gpa_active,
             error: snapshot.error.clone(),
             has_child: false,
+            auth_cancelling: false,
         }
     }
 }
@@ -288,10 +294,13 @@ impl Engine {
         }
     }
 
-    /// Cancel an in-flight browser/SAML authentication or a pending sudo
-    /// prompt. Cancellation is confirmed by the worker before the state moves
-    /// back for a real `gpauth`/`globalprotect` process; a snapshot-only
-    /// `WaitingBrowser` state (no child) is cleared immediately.
+    /// Cancel an in-flight browser/SAML authentication, a pending sudo prompt
+    /// or an in-progress tunnel startup. Authentication cancellation is
+    /// confirmed by the worker before the state moves back for a real
+    /// `gpauth`/`globalprotect` process; a snapshot-only `WaitingBrowser` state
+    /// clears immediately. A `Connecting` state with a tracked child is stopped
+    /// immediately; a poll-derived `Connecting` state without a child starts
+    /// the backend disconnect path.
     pub fn cancel_auth(&mut self) {
         if self.connection.sudo_action().is_some() {
             self.connection.cancel_sudo();
@@ -302,7 +311,46 @@ impl Engine {
             return;
         }
         if self.connection.auth_cancel_reason().is_some() {
+            // Cancellation is already in flight. Keep the snapshot flag
+            // coherent without logging or transitioning a second time.
+            if self.snapshot.auth_cancelling != self.connection.is_auth_cancelling() {
+                self.sync_state();
+            }
             return;
+        }
+
+        match self.connection.state() {
+            VpnState::Connecting if self.connection.has_child() => {
+                if self.connection.cancel_connecting() {
+                    self.pending_connect_target = None;
+                    self.sudo_inflight = None;
+                    self.push_log("Connection cancelled");
+                    self.sync_state();
+                }
+                return;
+            }
+            VpnState::Connecting => {
+                self.pending_connect_target = None;
+                self.sudo_inflight = None;
+                match self.backend {
+                    Backend::Gpclient => {
+                        self.push_log("Cancelling connection...");
+                        self.start_gpclient_disconnect();
+                    }
+                    Backend::Official => {
+                        self.push_log("Cancelling connection...");
+                        self.start_official_disconnect();
+                    }
+                    Backend::None => {
+                        self.connection.disconnected();
+                        self.push_log("Connection cancelled");
+                        self.sync_state();
+                    }
+                }
+                return;
+            }
+            VpnState::Disconnecting => return,
+            _ => {}
         }
 
         let previous = self.connection.state();
@@ -316,6 +364,7 @@ impl Engine {
             return;
         }
         self.push_log("Cancelling authentication...");
+        self.sync_state();
     }
 
     /// Hand a sudo password to the worker. The password is consumed and zeroed
@@ -377,13 +426,14 @@ impl Engine {
             snapshot.details = self.snapshot.details.clone();
             snapshot.error = self.snapshot.error.clone();
             snapshot.gpa_active = self.snapshot.gpa_active;
-            snapshot.has_child = self.connection.has_child();
         } else {
             self.pending_connect_target = None;
             self.sudo_inflight = None;
             self.connection.reset(snapshot.state);
             snapshot.state = self.connection.state();
         }
+        snapshot.has_child = self.connection.has_child();
+        snapshot.auth_cancelling = self.connection.is_auth_cancelling();
         self.snapshot = snapshot;
         self.transition_state(previous_state, self.snapshot.state);
     }
@@ -745,6 +795,7 @@ impl Engine {
         }
         mapped.state = self.connection.state();
         mapped.has_child = self.connection.has_child();
+        mapped.auth_cancelling = self.connection.is_auth_cancelling();
         self.snapshot = mapped;
         self.transition_state(previous_state, self.snapshot.state);
 
@@ -764,7 +815,6 @@ impl Engine {
     }
 
     fn reap_child(&mut self) {
-        let previous_state = self.connection.state();
         let Some(status) = self.connection.reap_child() else {
             return;
         };
@@ -775,7 +825,7 @@ impl Engine {
                 .unwrap_or_default();
             self.set_error(format!("gpclient exited with {status}{log}"));
         }
-        self.transition_state(previous_state, self.connection.state());
+        self.sync_state();
     }
 
     fn check_auth_timeout(&mut self) {
@@ -793,6 +843,7 @@ impl Engine {
         let requested = self.connection.request_auth_cancel(true);
         if requested.is_some() || self.connection.auth_cancel_reason().is_some() {
             self.push_log("Authentication timed out; cancelling...");
+            self.sync_state();
         } else if self.connection.state() != previous {
             self.pending_connect_target = None;
             self.set_error("authentication timed out");
@@ -829,6 +880,8 @@ impl Engine {
         let previous = self.snapshot.state;
         let state = self.connection.state();
         self.snapshot.state = state;
+        self.snapshot.has_child = self.connection.has_child();
+        self.snapshot.auth_cancelling = self.connection.is_auth_cancelling();
         self.transition_state(previous, state);
     }
 
@@ -870,7 +923,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::SudoAction;
+    use crate::connection::{ChildGuard, SudoAction};
+    use std::path::Path;
+    use std::process::Command;
+
+    fn exited(pid: u32) -> bool {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    fn sleeper() -> std::process::Child {
+        Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn test child")
+    }
 
     fn config_with(backend: &str) -> Config {
         let mut config = Config::default();
@@ -954,6 +1020,7 @@ mod tests {
         assert_eq!(mapped.details.uptime, "01:02:03");
         assert!(mapped.gpa_active);
         assert_eq!(mapped.error, None);
+        assert!(!mapped.auth_cancelling);
     }
 
     #[test]
@@ -1030,6 +1097,7 @@ mod tests {
         assert_eq!(snapshot.client_os, ClientOs::Linux);
         assert_eq!(snapshot.username, "bob");
         assert_eq!(snapshot.preference, BackendPreference::Auto);
+        assert!(!snapshot.auth_cancelling);
     }
 
     #[test]
@@ -1216,9 +1284,144 @@ mod tests {
         engine.cancel_auth();
 
         assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().auth_cancelling);
         let events = engine.take_events();
         assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
         assert!(events.contains(&EngineEvent::Disconnected));
+    }
+
+    #[test]
+    fn cancelling_auth_sets_the_snapshot_flag_until_the_worker_confirms() {
+        let mut engine = test_engine(Backend::Gpclient);
+        let target = engine
+            .config
+            .connect_target(ConnectMode::Gateway, None)
+            .unwrap();
+        let (epoch, _control) = engine.connection.begin_auth();
+        engine.pending_connect_target = Some(target);
+        engine.sync_state();
+        engine.take_events();
+        assert!(!engine.snapshot().auth_cancelling);
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+        assert!(engine.snapshot().auth_cancelling);
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Log(
+            "Cancelling authentication...".to_string()
+        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::StateChanged(_))));
+
+        // A second cancel does not log or transition again while the worker
+        // is still exiting.
+        engine.cancel_auth();
+        assert!(engine.take_events().is_empty());
+        assert!(engine.snapshot().auth_cancelling);
+        assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+
+        engine.replace_config(config_with("gpclient"));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+        assert!(engine.snapshot().auth_cancelling);
+
+        engine.handle_worker(WorkerMessage::GpclientAuth(
+            epoch,
+            Err(client::AUTH_CANCELLED.to_string()),
+        ));
+
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().auth_cancelling);
+        assert!(engine.pending_connect_target.is_none());
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Log("Authentication cancelled".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Error(_))));
+    }
+
+    #[test]
+    fn cancelling_connecting_terminates_the_owned_child_without_poll_resurrection() {
+        let mut engine = test_engine(Backend::Gpclient);
+        let target = engine
+            .config
+            .connect_target(ConnectMode::Gateway, None)
+            .unwrap();
+        engine.pending_connect_target = Some(target);
+        engine.sudo_inflight = Some(7);
+        let child = sleeper();
+        let pid = child.id();
+        engine.connection.start_gpclient(ChildGuard::new(child));
+        engine.sync_state();
+        engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Connecting);
+        assert!(engine.snapshot().has_child);
+        assert!(!engine.snapshot().auth_cancelling);
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().auth_cancelling);
+        assert!(!engine.snapshot().has_child);
+        assert!(!engine.connection.has_child());
+        assert!(exited(pid));
+        assert!(engine.pending_connect_target.is_none());
+        assert!(engine.sudo_inflight.is_none());
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Log("Connection cancelled".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+
+        // A later poll with the stale Disconnected status must stay
+        // Disconnected; the cleared child cannot turn it back into Connecting.
+        engine.apply_client_snapshot(client_snapshot("Disconnected", None));
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().has_child);
+
+        // Repeating the cancel is a no-op.
+        engine.cancel_auth();
+        assert!(engine.take_events().is_empty());
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+    }
+
+    #[test]
+    fn cancelling_poll_derived_connecting_without_backend_clears_state() {
+        let mut engine = test_engine(Backend::None);
+        engine.connection.reconcile(VpnState::Connecting, false);
+        engine.sync_state();
+        engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Connecting);
+        assert!(!engine.snapshot().has_child);
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().auth_cancelling);
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Log("Connection cancelled".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        assert!(events.contains(&EngineEvent::Disconnected));
+
+        engine.cancel_auth();
+        assert!(engine.take_events().is_empty());
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+    }
+
+    #[test]
+    fn cancel_while_already_disconnecting_is_a_no_op() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.begin_disconnect();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::Disconnecting);
+        assert!(!engine.snapshot().auth_cancelling);
+        assert!(engine.take_events().is_empty());
     }
 
     #[test]

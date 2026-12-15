@@ -1,0 +1,73 @@
+# Maintainer: MD2SA <https://github.com/MD2SA>
+#
+# Release PKGBUILD: builds the gp-tui GPUI desktop app (binary `gp-gui`) from a
+# tagged source tarball. See docs/PACKAGING.md. Before publishing a new
+# release, bump pkgver, reset pkgrel=1 and run `updpkgsums`.
+
+pkgname=gp-tui
+pkgver=0.12.2
+pkgrel=1
+pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)'
+arch=('x86_64')
+url='https://github.com/MD2SA/gp-arch'
+# The app is MIT; the binary embeds Inter (OFL-1.1) and Lucide icons (ISC).
+license=('MIT' 'OFL-1.1' 'ISC')
+# Linked directly (glibc, gcc-libs) or loaded at runtime by GPUI (the rest).
+depends=(
+  'gcc-libs'
+  'glibc'
+  'fontconfig'
+  'freetype2'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+  'wayland'
+)
+makedepends=('cargo' 'pkgconf')
+optdepends=(
+  'globalprotect-openconnect: free backend (gpclient and gpauth)'
+  'vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)'
+  'sudo: elevation for gpclient commands'
+  'doas: alternative elevation (GP_TUI_PRIVILEGE=doas, passwordless rule)'
+)
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# Placeholder until the v$pkgver tag exists on GitHub: run `updpkgsums`.
+sha256sums=('SKIP')
+
+prepare() {
+  cd "gp-arch-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "gp-arch-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p gp-gui
+}
+
+check() {
+  cd "gp-arch-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release --lib
+}
+
+package() {
+  cd "gp-arch-$pkgver"
+  install -Dm755 target/release/gp-gui -t "$pkgdir/usr/bin/"
+  install -Dm644 installers/gui/gp-tui.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 installers/gui/gp-tui.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  local size
+  for size in 32 48 64 128 256 512; do
+    install -Dm644 "packaging/icons/hicolor/${size}x${size}/apps/gp-tui.png" \
+      -t "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/"
+  done
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 crates/gp-gui/assets/fonts/LICENSE-Inter.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 crates/gp-gui/assets/icons/LICENSE-Lucide.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 README.md docs/gpui.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

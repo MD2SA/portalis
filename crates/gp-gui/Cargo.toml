@@ -15,3 +15,74 @@ gp-tui = { path = "../.." }
 # GPUI is pre-1.0. Keep the versions that were prototyped and locked.
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+
+# Distribution packaging metadata (cargo-deb / cargo-generate-rpm). Built by
+# packaging/build.sh, which passes the release version from the root
+# Cargo.toml; see docs/PACKAGING.md. Asset paths are relative to this crate.
+[package.metadata.deb]
+name = "gp-tui"
+maintainer = "MD2SA <https://github.com/MD2SA>"
+copyright = "gp-tui contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Unofficial GlobalProtect VPN desktop client for Linux, written in Rust with \
+GPUI. It drives the free globalprotect-openconnect backend (gpclient, gpauth) \
+or the official GlobalProtect CLI, which must be installed separately. \
+Not affiliated with Palo Alto Networks."""
+section = "net"
+priority = "optional"
+homepage = "https://github.com/MD2SA/gp-arch"
+# $auto: libc6, libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0 (linked).
+# Vulkan and the Wayland client library are loaded at runtime by GPUI.
+depends = "$auto, libvulkan1, libwayland-client0"
+recommends = "mesa-vulkan-drivers | vulkan-icd, fontconfig, sudo | doas"
+suggests = "globalprotect-openconnect, libegl1"
+assets = [
+    ["target/release/gp-gui", "usr/bin/", "755"],
+    ["../../installers/gui/gp-tui.desktop", "usr/share/applications/", "644"],
+    ["../../installers/gui/gp-tui.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/icons/hicolor/32x32/apps/gp-tui.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+    ["../../packaging/icons/hicolor/48x48/apps/gp-tui.png", "usr/share/icons/hicolor/48x48/apps/", "644"],
+    ["../../packaging/icons/hicolor/64x64/apps/gp-tui.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["../../packaging/icons/hicolor/128x128/apps/gp-tui.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../../packaging/icons/hicolor/256x256/apps/gp-tui.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../packaging/icons/hicolor/512x512/apps/gp-tui.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+    ["../../README.md", "usr/share/doc/gp-tui/", "644"],
+    ["../../docs/gpui.md", "usr/share/doc/gp-tui/", "644"],
+    ["assets/fonts/LICENSE-Inter.txt", "usr/share/doc/gp-tui/", "644"],
+    ["assets/icons/LICENSE-Lucide.txt", "usr/share/doc/gp-tui/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "gp-tui"
+summary = "Unofficial GlobalProtect VPN desktop client"
+license = "MIT AND OFL-1.1 AND ISC"
+url = "https://github.com/MD2SA/gp-arch"
+# Linked libraries are found by auto-req; Vulkan and the Wayland client
+# library are loaded at runtime, so require them by soname. Sonames resolve on
+# both Fedora (vulkan-loader, libwayland-client) and openSUSE (libvulkan1,
+# libwayland-client0).
+auto-req = "builtin"
+assets = [
+    { source = "target/release/gp-gui", dest = "/usr/bin/gp-gui", mode = "755" },
+    { source = "../../installers/gui/gp-tui.desktop", dest = "/usr/share/applications/gp-tui.desktop", mode = "644" },
+    { source = "../../installers/gui/gp-tui.svg", dest = "/usr/share/icons/hicolor/scalable/apps/gp-tui.svg", mode = "644" },
+    { source = "../../packaging/icons/hicolor/32x32/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/32x32/apps/gp-tui.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/48x48/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/48x48/apps/gp-tui.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/64x64/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/64x64/apps/gp-tui.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/128x128/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/128x128/apps/gp-tui.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/256x256/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/256x256/apps/gp-tui.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/512x512/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/512x512/apps/gp-tui.png", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/gp-tui/LICENSE", mode = "644", doc = true },
+    { source = "assets/fonts/LICENSE-Inter.txt", dest = "/usr/share/licenses/gp-tui/LICENSE-Inter.txt", mode = "644", doc = true },
+    { source = "assets/icons/LICENSE-Lucide.txt", dest = "/usr/share/licenses/gp-tui/LICENSE-Lucide.txt", mode = "644", doc = true },
+    { source = "../../README.md", dest = "/usr/share/doc/gp-tui/README.md", mode = "644", doc = true },
+    { source = "../../docs/gpui.md", dest = "/usr/share/doc/gp-tui/gpui.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+"libvulkan.so.1()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+
+[package.metadata.generate-rpm.recommends]
+fontconfig = "*"

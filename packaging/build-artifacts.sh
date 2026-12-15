@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+#
+# build-artifacts.sh - build the gp-gui release binary once and wrap it as a
+# portable tarball, a .deb and an .rpm, plus SHA256SUMS.
+#
+# Runs inside the builder image (packaging/containers/Containerfile.builder) or
+# any Debian/Ubuntu host with rustup stable, cargo-deb and cargo-generate-rpm.
+# packaging/build.sh and .github/workflows/release.yml both call it.
+#
+# Usage: packaging/build-artifacts.sh [OUT_DIR]   (default: <repo>/target/packages)
+#
+# Environment:
+#   CARGO_TARGET_DIR   Cargo build directory (default: <repo>/target)
+#   FORMATS            Space-separated subset of "tarball deb rpm" (default: all)
+#
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${1:-$ROOT/target/packages}"
+FORMATS="${FORMATS:-tarball deb rpm}"
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+case "$TARGET_DIR" in /*) ;; *) TARGET_DIR="$ROOT/$TARGET_DIR" ;; esac
+export CARGO_TARGET_DIR="$TARGET_DIR"
+
+log() { printf '==> %s\n' "$*"; }
+die() {
+    printf 'error: %s\n' "$*" >&2
+    exit 1
+}
+want() { case " $FORMATS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# The release version is the root crate's (the tag is v$VERSION); gp-gui's own
+# crate version is internal.
+VERSION="$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' "$ROOT/Cargo.toml" | head -n1)"
+[ -n "$VERSION" ] || die "cannot read the version from $ROOT/Cargo.toml"
+ARCH="$(uname -m)"
+[ "$ARCH" = x86_64 ] || die "only x86_64 is packaged (this host is $ARCH)"
+
+mkdir -p "$OUT"
+rm -f "$OUT"/gp-tui[-_]* "$OUT/SHA256SUMS"
+
+log "building gp-gui $VERSION (release, stripped) in $TARGET_DIR"
+(
+    cd -- "$ROOT"
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p gp-gui
+)
+BIN="$TARGET_DIR/release/gp-gui"
+[ -x "$BIN" ] || die "build finished but $BIN is missing"
+
+GLIBC_MAX="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)"
+log "highest glibc symbol version: ${GLIBC_MAX:-unknown}"
+
+if want tarball; then
+    name="gp-tui-$VERSION-$ARCH-linux-gnu"
+    stage="$TARGET_DIR/packaging/$name"
+    log "assembling $name.tar.gz"
+    rm -rf "$stage"
+    install -Dm755 "$BIN" "$stage/bin/gp-gui"
+    install -Dm644 "$ROOT/installers/gui/gp-tui.desktop" "$stage/share/applications/gp-tui.desktop"
+    install -Dm644 "$ROOT/installers/gui/gp-tui.svg" "$stage/share/icons/hicolor/scalable/apps/gp-tui.svg"
+    for size in 32 48 64 128 256 512; do
+        install -Dm644 "$ROOT/packaging/icons/hicolor/${size}x${size}/apps/gp-tui.png" \
+            "$stage/share/icons/hicolor/${size}x${size}/apps/gp-tui.png"
+    done
+    install -Dm755 "$ROOT/packaging/tarball/install.sh" "$stage/install.sh"
+    install -Dm644 "$ROOT/packaging/tarball/README.txt" "$stage/README.txt"
+    install -Dm644 "$ROOT/LICENSE" "$stage/LICENSE"
+    install -Dm644 "$ROOT/crates/gp-gui/assets/fonts/LICENSE-Inter.txt" "$stage/LICENSE-Inter.txt"
+    install -Dm644 "$ROOT/crates/gp-gui/assets/icons/LICENSE-Lucide.txt" "$stage/LICENSE-Lucide.txt"
+    printf '%s\n' "$VERSION" >"$stage/VERSION"
+    # Reproducible-ish archive: fixed owner and sorted names.
+    tar --sort=name --owner=0 --group=0 --numeric-owner \
+        -C "$TARGET_DIR/packaging" -czf "$OUT/$name.tar.gz" "$name"
+fi
+
+if want deb; then
+    log "building .deb with cargo-deb"
+    (
+        cd -- "$ROOT"
+        cargo deb -p gp-gui --no-build --no-strip --deb-version "$VERSION-1" \
+            --output "$OUT/gp-tui_${VERSION}-1_amd64.deb"
+    )
+fi
+
+if want rpm; then
+    log "building .rpm with cargo-generate-rpm"
+    (
+        cd -- "$ROOT"
+        cargo generate-rpm -p crates/gp-gui \
+            --set-metadata "version = \"$VERSION\"" \
+            --set-metadata 'release = "1"' \
+            --output "$OUT/gp-tui-$VERSION-1.$ARCH.rpm"
+    )
+fi
+
+(
+    cd -- "$OUT"
+    sha256sum gp-tui[-_]* >SHA256SUMS
+)
+log "artifacts in $OUT:"
+cat "$OUT/SHA256SUMS"

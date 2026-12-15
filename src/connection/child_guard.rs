@@ -423,7 +423,7 @@ pub(super) fn protected_process(inspector: &dyn ProcessInspector, pid: u32, comm
     if pid <= 1 || pid == std::process::id() {
         return true;
     }
-    if comm == "gpservice" || comm == "gpgui" {
+    if matches!(comm, "gpservice" | "gpgui" | "gpgui-helper") {
         return true;
     }
     inspector

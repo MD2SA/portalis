@@ -1185,6 +1185,7 @@ fn protected_processes_in_the_tree_are_never_signalled() {
     for (name, argv) in [
         ("gpservice", vec!["gpservice"]),
         ("gpgui", vec!["gpgui"]),
+        ("gpgui-helper", vec!["gpgui-helper"]),
         ("gpclient", vec!["gpclient", "launch-gui"]),
     ] {
         let (child, descendant) = spawn_stubborn_tree("protected");

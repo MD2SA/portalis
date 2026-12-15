@@ -2274,7 +2274,7 @@ impl SettingsView {
                                     .hover(|this| this.bg(theme::surface_raised()))
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.open_url(
-                                            "https://github.com/MD2SA/gp-arch/blob/main/LICENSE",
+                                            "https://github.com/MD2SA/portalis/blob/main/LICENSE",
                                         );
                                     }))
                                     .child(ui::icon(
@@ -2305,7 +2305,7 @@ impl SettingsView {
                                     .cursor_pointer()
                                     .hover(|this| this.bg(theme::surface_raised()))
                                     .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.open_url("https://github.com/MD2SA/gp-arch");
+                                        cx.open_url("https://github.com/MD2SA/portalis");
                                     }))
                                     .child(ui::icon(
                                         "icons/external-link.svg",
@@ -2335,7 +2335,7 @@ impl SettingsView {
                                     .cursor_pointer()
                                     .hover(|this| this.bg(theme::surface_raised()))
                                     .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.open_url("https://github.com/MD2SA/gp-arch");
+                                        cx.open_url("https://github.com/MD2SA/portalis");
                                     }))
                                     .child(ui::icon("icons/star.svg", 12.0, theme::muted()))
                                     .child("Star on GitHub"),
@@ -2395,9 +2395,9 @@ impl SettingsView {
                     .text_color(theme::accent())
                     .hover(|this| this.text_color(theme::text()))
                     .on_click(cx.listener(|_, _, _, cx| {
-                        cx.open_url("https://github.com/MD2SA/gp-arch");
+                        cx.open_url("https://github.com/MD2SA/portalis");
                     }))
-                    .child("github.com/MD2SA/gp-arch")
+                    .child("github.com/MD2SA/portalis")
                     .child(ui::icon(
                         "icons/arrow-up-right.svg",
                         12.0,

@@ -9,7 +9,7 @@ pkgver=0.12.2
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)'
 arch=('x86_64')
-url='https://github.com/MD2SA/gp-arch'
+url='https://github.com/MD2SA/portalis'
 # The app is MIT; the binary embeds Inter (OFL-1.1) and Lucide icons (ISC).
 license=('MIT' 'OFL-1.1' 'ISC')
 # Linked directly (glibc, gcc-libs) or loaded at runtime by GPUI (the rest).
@@ -37,27 +37,27 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "gp-arch-$pkgver"
+  cd "portalis-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "gp-arch-$pkgver"
+  cd "portalis-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release -p portalis
 }
 
 check() {
-  cd "gp-arch-$pkgver"
+  cd "portalis-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo test --frozen --release --lib
 }
 
 package() {
-  cd "gp-arch-$pkgver"
+  cd "portalis-$pkgver"
   install -Dm755 target/release/portalis -t "$pkgdir/usr/bin/"
   install -Dm644 installers/gui/portalis.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 installers/gui/portalis.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"

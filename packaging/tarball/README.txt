@@ -26,4 +26,4 @@ Runtime requirements (not installed by this script)
     the official GlobalProtect CLI (globalprotect)
 
 Distribution packages (.deb, .rpm, Arch PKGBUILD) pull the libraries in
-automatically. Documentation: https://github.com/MD2SA/gp-arch
+automatically. Documentation: https://github.com/MD2SA/portalis

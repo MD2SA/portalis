@@ -140,7 +140,7 @@ step_arch() {
     cp "$HERE/arch/PKGBUILD" "$work/PKGBUILD"
     # Same layout and file name as the GitHub tag archive the PKGBUILD downloads;
     # makepkg uses an existing source file instead of fetching it.
-    git -C "$ROOT" archive --format=tar.gz --prefix="gp-arch-$version/" \
+    git -C "$ROOT" archive --format=tar.gz --prefix="portalis-$version/" \
         -o "$work/portalis-$version.tar.gz" HEAD
     # shellcheck disable=SC2016 # the script is expanded by the container shell
     "$RT" run --rm \

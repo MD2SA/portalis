@@ -31,7 +31,7 @@ const ADDRESS_CARET_WIDTH: f32 = 1.5;
 const ADDRESS_SCROLL_PAD: f32 = 2.0;
 const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
 const ERROR_REPORT_LOG_LINES: usize = 30;
-const GITHUB_REPO_URL: &str = "https://github.com/MD2SA/gp-arch";
+const GITHUB_REPO_URL: &str = "https://github.com/MD2SA/portalis";
 
 /// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

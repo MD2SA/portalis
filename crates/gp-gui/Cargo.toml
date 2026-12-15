@@ -7,7 +7,7 @@ edition = "2021"
 rust-version = "1.95"
 description = "Native GPUI frontend for Portalis"
 license = "MIT"
-homepage = "https://github.com/MD2SA/gp-arch"
+homepage = "https://github.com/MD2SA/portalis"
 publish = false
 
 [dependencies]
@@ -67,7 +67,7 @@ assets = [
 name = "portalis"
 summary = "Unofficial GlobalProtect VPN desktop client"
 license = "MIT AND OFL-1.1 AND ISC"
-url = "https://github.com/MD2SA/gp-arch"
+url = "https://github.com/MD2SA/portalis"
 # Linked libraries are found by auto-req; Vulkan and the Wayland client
 # library are loaded at runtime, so require them by soname. Sonames resolve on
 # both Fedora (vulkan-loader, libwayland-client) and openSUSE (libvulkan1,

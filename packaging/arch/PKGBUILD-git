@@ -11,7 +11,7 @@ pkgver=0.12.2.r0.g0000000
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect, git version)'
 arch=('x86_64')
-url='https://github.com/MD2SA/gp-arch'
+url='https://github.com/MD2SA/portalis'
 # The app is MIT; the binary embeds Inter (OFL-1.1) and Lucide icons (ISC).
 license=('MIT' 'OFL-1.1' 'ISC')
 # Linked directly (glibc, gcc-libs) or loaded at runtime by GPUI (the rest).

@@ -802,6 +802,14 @@ pub trait ManagedChild: Send {
 
     fn is_grouped(&self) -> bool;
 
+    /// Compatibility escape hatch for callers that still expect a
+    /// `std::process::Child`. Transfers ownership of the direct child without
+    /// terminating it and disables this handle's drop cleanup. The default
+    /// drops the handle (running its cleanup) and reports unsupported.
+    fn into_std_child(self: Box<Self>) -> Result<std::process::Child, String> {
+        Err("managed child implementation does not expose a std::process::Child".to_string())
+    }
+
     /// Write bytes to piped stdin and close it.
     fn write_stdin(&mut self, data: &[u8]) -> io::Result<()> {
         let Some(mut stdin) = self.take_stdin() else {
@@ -941,6 +949,14 @@ pub trait ProcessInspector: Send + Sync {
 
     /// Effective UID of the current process.
     fn current_uid(&self) -> u32;
+
+    /// Process start-time ticks for stable identity comparisons.
+    ///
+    /// `Ok(None)` means this inspector implementation does not expose start
+    /// times; `Err(NotFound)` means the process is gone.
+    fn start_ticks(&self, _pid: u32) -> Result<Option<u64>, ProcessError> {
+        Ok(None)
+    }
 }
 
 /// Portable signal set used by process control.
@@ -1060,6 +1076,11 @@ pub trait NetworkProbe: Send + Sync {
     /// First tunnel address, if any.
     fn tunnel_address(&self) -> Result<Option<TunnelAddress>, NetworkError> {
         Ok(self.list_tunnel_addresses()?.into_iter().next())
+    }
+
+    /// First tunnel IPv4 address, if any.
+    fn tunnel_ipv4(&self) -> Result<Option<std::net::Ipv4Addr>, NetworkError> {
+        Ok(self.tunnel_address()?.map(|address| address.address))
     }
 }
 

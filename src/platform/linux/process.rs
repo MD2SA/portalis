@@ -138,6 +138,15 @@ impl ProcessInspector for LinuxProcessInspector {
         // effects.
         unsafe { libc::geteuid() as u32 }
     }
+
+    fn start_ticks(&self, pid: u32) -> Result<Option<u64>, ProcessError> {
+        let path = self.proc_root.join(pid.to_string()).join("stat");
+        match read_proc_string(&path, pid) {
+            Ok(text) => Ok(parse_stat_start_ticks(&text)),
+            Err(ProcessError::NotFound { pid }) => Err(ProcessError::NotFound { pid }),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 fn read_proc_string(path: &Path, pid: u32) -> Result<String, ProcessError> {
@@ -177,6 +186,19 @@ pub fn parse_stat_state_char(text: &str) -> Option<char> {
 /// Parse procfs `stat` into a typed [`ProcessState`].
 pub fn parse_process_state(text: &str) -> Option<ProcessState> {
     parse_stat_state_char(text).map(ProcessState::from_stat_char)
+}
+
+/// Parse the process start time (field 22) from procfs `stat`.
+pub fn parse_stat_start_ticks(text: &str) -> Option<u64> {
+    let (_, rest) = text.rsplit_once(')')?;
+    let mut fields = rest.split_whitespace();
+    // State, ppid, pgrp, session; then skip tty_nr (7) through itrealvalue (21)
+    // so the next field is starttime (22).
+    let _state = fields.next()?;
+    let _ppid = fields.next()?;
+    let _pgrp = fields.next()?;
+    let _session = fields.next()?;
+    fields.nth(15)?.parse().ok()
 }
 
 /// Parse `/proc/<pid>/cmdline` NUL-separated arguments (lossy UTF-8).
@@ -337,6 +359,28 @@ mod tests {
         assert_eq!(ProcessState::from_stat_char('Z'), ProcessState::Zombie);
         assert!(!ProcessState::Zombie.is_alive());
         assert!(ProcessState::Sleeping.is_alive());
+    }
+
+    #[test]
+    fn parses_and_reads_stat_start_ticks() {
+        let stat = "123 (gpclient) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 99999\n";
+        assert_eq!(parse_stat_start_ticks(stat), Some(99999));
+        assert_eq!(parse_stat_start_ticks("123 (gpclient) S 1 2"), None);
+
+        let root = TempDir::new("procfs-ticks");
+        let base = root.join("proc/321");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(
+            base.join("stat"),
+            "321 (gpclient) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 424242\n",
+        )
+        .unwrap();
+        let inspector = LinuxProcessInspector::with_proc_root(root.join("proc"));
+        assert_eq!(inspector.start_ticks(321), Ok(Some(424242)));
+        assert_eq!(
+            inspector.start_ticks(999),
+            Err(ProcessError::NotFound { pid: 999 })
+        );
     }
 
     #[test]

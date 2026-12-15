@@ -205,7 +205,12 @@ impl Platform {
     /// here; process/network probes remain lazy and no service command is
     /// started.
     pub fn detect_linux() -> Self {
-        let env = EnvSnapshot::from_process();
+        Self::detect_linux_with_env(EnvSnapshot::from_process())
+    }
+
+    /// Like [`Self::detect_linux`] but with an injected environment snapshot
+    /// (avoids reading process-global environment in tests/embedding).
+    pub fn detect_linux_with_env(env: EnvSnapshot) -> Self {
         let path_dirs = env.path_dirs();
         let tools: Arc<dyn ToolLocator> = Arc::new(LinuxToolLocator::new(env.clone(), path_dirs));
         let commands: Arc<dyn CommandRunner> = Arc::new(LinuxCommandRunner::new());
@@ -219,6 +224,34 @@ impl Platform {
             processes: Arc::new(LinuxProcessInspector::new()),
             process_control: Arc::new(LinuxProcessControl::new()),
             network: Arc::new(LinuxNetworkProbe::new()),
+            privileges,
+            services,
+            paths,
+            report: OnceLock::new(),
+        }
+    }
+
+    /// Build a platform facade from explicitly injected adapters (tests and
+    /// embedding). Production code should prefer [`Self::detect_linux`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_parts(
+        env: EnvSnapshot,
+        tools: Arc<dyn ToolLocator>,
+        commands: Arc<dyn CommandRunner>,
+        processes: Arc<dyn ProcessInspector>,
+        process_control: Arc<dyn ProcessControl>,
+        network: Arc<dyn NetworkProbe>,
+        privileges: Arc<dyn PrivilegeBroker>,
+        services: Arc<dyn ServiceManager>,
+        paths: PlatformPaths,
+    ) -> Self {
+        Self {
+            env,
+            tools,
+            commands,
+            processes,
+            process_control,
+            network,
             privileges,
             services,
             paths,

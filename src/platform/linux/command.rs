@@ -328,6 +328,15 @@ impl ManagedChild for LinuxChild {
     fn is_grouped(&self) -> bool {
         self.grouped
     }
+
+    fn into_std_child(mut self: Box<Self>) -> Result<Child, String> {
+        if self.reaped.is_some() {
+            return Err("child has already been reaped".to_string());
+        }
+        self.child
+            .take()
+            .ok_or_else(|| "child handle is no longer available".to_string())
+    }
 }
 
 impl LinuxChild {
@@ -751,6 +760,20 @@ mod tests {
             wait_gone(member),
             "background group member {member} survived terminate"
         );
+    }
+
+    #[test]
+    fn into_std_child_transfers_without_terminating() {
+        let runner = LinuxCommandRunner::new();
+        let managed = runner
+            .spawn(&SpawnSpec::new("sleep").arg("30").process_group(true))
+            .unwrap();
+        let pid = managed.pid();
+        let mut child = managed.into_std_child().expect("extract std child");
+        assert!(Path::new(&format!("/proc/{pid}")).exists());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(wait_gone(pid));
     }
 
     #[test]

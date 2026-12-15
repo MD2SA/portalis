@@ -50,8 +50,15 @@ impl TempDir {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).expect("create parent test directory");
         }
-        fs::write(&path, contents).expect("write test file");
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod test file");
+        let sequence = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file");
+        let temp = path.with_file_name(format!(".{name}.{}-{sequence}.tmp", std::process::id()));
+        fs::write(&temp, contents).expect("write test file");
+        fs::set_permissions(&temp, fs::Permissions::from_mode(mode)).expect("chmod test file");
+        fs::rename(&temp, &path).expect("publish test file");
         path
     }
 

@@ -166,7 +166,8 @@ mod tests {
         for address in addresses {
             assert!(is_tun_interface(&address.interface));
         }
-        // Safe smoke check that the default method works too.
+        // Safe smoke check that the default methods work too.
         probe.tunnel_address().expect("probe does not panic");
+        probe.tunnel_ipv4().expect("tunnel_ipv4 does not panic");
     }
 }

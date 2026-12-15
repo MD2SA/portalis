@@ -124,9 +124,12 @@ The shared core includes a Linux platform foundation under `src/platform/**`:
   plus `GP_TUI_GPCLIENT_LOCK`;
 - a cached capability report used by diagnostics and error reports.
 
-Backend, client and engine adoption of the platform layer is in progress; see
-[`docs/gpui.md`](docs/gpui.md#linux-platform-layer) for the environment
-overrides and current limitations.
+Backend/client/connection now use the platform layer (`src/backend/**` adapter
+abstraction with official/gpclient/fake backends, `src/client.rs` compatibility
+facade, and process control wired through platform inspectors/signals). Engine
+still consumes the `client` facade (not a direct `Arc<dyn VpnBackend>` yet);
+see [`docs/gpui.md`](docs/gpui.md#linux-platform-layer) for overrides and
+current limitations.
 
 ## Current status
 
@@ -137,7 +140,9 @@ terminal UI has been removed; features that are not exposed in the desktop app
 are not available yet.
 
 - Home shows live backend status, the active profile or No profile and a tunnel
-  summary. While disconnected or idle it can edit the server address, switch
+  summary. The status orb and main button share the same primary action, and
+  failures appear as a floating notification with contextual **Copy error**.
+  While disconnected or idle it can edit the server address, switch
   mode (Portal or Gateway) and choose No profile or a saved profile; editing
   while a saved profile is active detaches to No profile without changing the
   saved profile. It can connect, disconnect, cancel browser sign-in, cancel

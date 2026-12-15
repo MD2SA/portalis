@@ -30,13 +30,17 @@ exposed by the desktop app yet.
 
 - [x] **Foundation** — `[workspace]` with `default-members = ["."]`, `src/lib.rs`
   exposing the shared modules, and the `crates/gp-gui` binary.
-- [x] **Linux platform foundation** — `src/platform/**` defines object-safe
-  ports and native Linux adapters: procfs process inspection, `getifaddrs`
-  tunnel probing, native signals, Rust-enforced command deadlines, `sudo`/`doas`,
-  systemd/OpenRC/runit service adapters, tool discovery with environment
-  overrides, `/run` + `/var/run` lock candidates and a cached capability report.
-  Adoption of these adapters by the existing client, connection and engine code
-  is in progress; the foundation itself is complete and unit-tested.
+- [x] **Linux platform foundation and adoption** — `src/platform/**` defines
+  object-safe ports and native Linux adapters: procfs process inspection,
+  `getifaddrs` tunnel probing, native signals, Rust-enforced command deadlines,
+  `sudo`/`doas`, systemd/OpenRC/runit service adapters, tool discovery with
+  environment overrides, `/run` + `/var/run` lock candidates and a cached
+  capability report. `src/backend/**` (`official`, `gpclient`, `fake`) plus the
+  `src/client.rs` facade route backend operations through the platform layer,
+  and `src/connection.rs` uses platform process control/inspection for tunnel
+  lifecycle (with a small procfs stat helper kept for PID-reuse-safe descendant
+  identity tracking). Engine still uses the client facade, not direct
+  `Arc<dyn VpnBackend>` injection.
 - [x] **Visual shell** — 360×500 Home window, 1150×860 Settings window, shared
   theme tokens, bundled Inter and Lucide icons.
 - [x] **Read-only engine** — `src/engine.rs` produces a frontend-neutral
@@ -168,6 +172,7 @@ From the GP Connect screenshots:
 | accent blue | `#3b82f6` |
 | success | `#22c55e` |
 | warning | `#eab308` |
+| error | `#ef4444` (floating failure notification / error states) |
 | error | `#ef4444` |
 
 - Main window: about 360×500 px, dark, rounded, centered status orb, state
@@ -235,8 +240,10 @@ engine state machines.
 - Unit tests use fake adapters and injected `EnvSnapshot` values; the
   `detect_linux` smoke test only reads host capabilities and starts no service.
 
-Backend/client/engine migration onto these ports remains in progress, so do not
-assume every lower layer already calls the platform adapters.
+Backend and connection code now use these adapters (through `src/backend/**`,
+`src/client.rs` and `connection.rs`). Remaining polish is mainly Engine-level
+backend injection/ownership cleanup (`Arc<dyn VpnBackend>`, `ManagedChild`
+end-to-end) and cross-distro validation.
 
 ### Engine thread
 

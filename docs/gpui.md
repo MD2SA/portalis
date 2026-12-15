@@ -85,10 +85,15 @@ versions are not supported by this code.
 
 The shared core includes a Linux platform layer under `src/platform/**`. It
 keeps distribution details out of the client and engine and probes capabilities
-at runtime instead of detecting a distribution or package manager. The native
-foundation is in place; backend/client/engine adoption of it is still in
-progress, so some older code paths may still be in use until that lands.
+at runtime instead of detecting a distribution or package manager.
 
+- Backend operations are routed through `src/backend/**` (`official`,
+  `gpclient`, `fake`) and the `src/client.rs` compatibility facade, both backed
+  by `src/platform/**`.
+- Connection lifecycle signalling/inspection uses platform process control and
+  inspection (`src/connection.rs`), with a small procfs stat helper retained for
+  PID-reuse-safe descendant identity tracking. The engine still consumes the
+  `client` facade rather than holding `Arc<dyn VpnBackend>` directly.
 - Process inspection reads `/proc`, network probing uses `getifaddrs` and native
   `libc` signals replace external `kill`; commands run with Rust-enforced
   deadlines and process-group cleanup.
@@ -141,19 +146,20 @@ The platform facade also builds a cached capability report
 `capability_report()`). Its rendered form lists every resolved tool and source,
 the privilege adapter and whether password authentication is supported, the
 service backend, native adapters, lock candidates and config/cache/log paths.
-It is intended for diagnostics and error reports as the client/engine wiring
-lands.
+It is intended for diagnostics and error reports (the report exists in code; the
+GUI does not yet expose a dedicated diagnostics export button).
 
 ## Home window
 
 Home is a fixed 360×500 window and is the normal entry point.
 
-- The status orb, title and chip follow the live backend state: not connected,
-  connecting, waiting for the browser, waiting for sudo, connected,
-  disconnecting or error.
-- While connected, the chip shows the session duration reported by the backend
-  and the card shows the gateway and server. IP, protocol and the full tunnel
-  fields live in **Connection details**.
+- The status orb, title and primary action follow the live backend state: not
+  connected, connecting, waiting for the browser, waiting for sudo, connected,
+  disconnecting or error. The orb itself triggers the same primary action as the
+  main button (Connect/Disconnect/Cancel). A discreet star icon in the header
+  opens the GitHub repository.
+- While connected, the card shows the gateway and server. IP, protocol and the
+  full tunnel fields live in **Connection details**.
 - While disconnected or idle, the server card is editable:
   - The profile pill opens **Choose profile** with **No profile**, the saved
     profiles and **Manage profiles** (which opens Servers).
@@ -192,8 +198,8 @@ Home is a fixed 360×500 window and is the normal entry point.
   error, the connection/tunnel context and the recent engine log tail.
   **Copy logs** stays in the Engine log section. It is also reachable from the
   floating failure notice.
-- Engine failures show a floating notice instead of an inline status chip. It
-  offers **Copy error** (copies the same contextual report and briefly shows
+- Engine failures show a floating notice (no inline status chip). It offers
+  **Copy error** (copies the same contextual report and briefly shows
   **Copied**) next to **Details** and a dismiss button.
 - The help button (top right) opens the About card with the project link and
   the MIT/no-affiliation notice.

@@ -12,22 +12,16 @@ pub(super) const FALLBACK_STOP_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub(super) struct StopSuppression {
-    /// Tunnel process identities involved in the local stop. A poll that still
-    /// reports one of these must not resurrect Connecting/Connected.
     pub(super) tunnels: Vec<ProcessIdentity>,
     pub(super) started: Instant,
     pub(super) escalated: bool,
 }
 
-/// Result of reconciling one backend poll with local connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReconcileOutcome {
     Normal,
-    /// A stale/stopping poll was ignored.
     Suppressed,
-    /// The same stopped tunnel process is still reported after the
-    /// confirmation timeout; the state was moved to Error and the frontend
-    /// should surface an explicit error.
+    /// Same stopped tunnel still reported after the confirmation timeout; state became Error.
     PersistentStoppedTunnel(ProcessIdentity),
 }
 

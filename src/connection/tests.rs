@@ -1,6 +1,6 @@
 use super::child_guard::{
-    default_process_control, default_process_inspector, discover_tree, identity_alive,
-    process_comm, process_state, protected_process, signal_group, signal_pid,
+    discover_tree, identity_alive, linux_platform, process_comm, process_state, protected_process,
+    signal_group, signal_pid,
 };
 use super::*;
 use crate::platform::{
@@ -404,14 +404,14 @@ fn cancelling_connecting_terminates_the_owned_child() {
     assert!(connection.has_child());
     let epoch = connection.epoch();
 
-    assert!(connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_some());
 
     assert_eq!(connection.state(), VpnState::Disconnected);
     assert!(!connection.has_child());
     assert!(exited(pid));
     assert_ne!(connection.epoch(), epoch);
     // A repeated cancel is a no-op and cannot resurrect the state.
-    assert!(!connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_none());
     assert_eq!(connection.state(), VpnState::Disconnected);
     assert_eq!(connection.reap_child(), None);
     connection.reconcile(VpnState::Disconnected, connection.has_child());
@@ -424,7 +424,7 @@ fn stale_connecting_or_connected_poll_after_cancel_is_suppressed() {
     let child = sleeper();
     let pid = child.id();
     connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
-    assert!(connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_some());
     assert!(exited(pid));
 
     // A poll captured before the child died cannot resurrect the tunnel.
@@ -457,7 +457,7 @@ fn auth_cancellation_also_suppresses_a_stale_connected_poll() {
 fn cancelling_connecting_without_an_owned_child_is_not_claimed() {
     let mut connection = Connection::new(VpnState::Connecting);
 
-    assert!(!connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_none());
 
     assert_eq!(connection.state(), VpnState::Connecting);
     assert!(!connection.has_child());
@@ -540,7 +540,7 @@ fn grouped_sleeper() -> Child {
 }
 
 fn stopped(pid: u32) -> bool {
-    let inspector = default_process_inspector();
+    let inspector = linux_platform().1;
     let mut gone = false;
     for _ in 0..200 {
         if !process_state(&*inspector, pid).is_some_and(ProcessState::is_alive) {
@@ -582,7 +582,8 @@ fn grouped_termination_kills_descendant_in_a_new_session() {
         .expect("spawn grouped test child");
     let leader = child.id();
     let descendant = wait_for_pid_file(&path);
-    let lineage = default_process_inspector()
+    let lineage = linux_platform()
+        .1
         .lineage(descendant)
         .expect("descendant lineage");
     let (pgrp, session) = (lineage.pgrp, lineage.session);
@@ -596,7 +597,7 @@ fn grouped_termination_kills_descendant_in_a_new_session() {
     let bystander_pid = bystander.id();
 
     let mut guard = ChildGuard::new_group(managed_std_child(child, true));
-    let report = guard.terminate_tracked().expect("termination report");
+    let report = guard.terminate().expect("termination report");
 
     assert!(
         report.survivors.is_empty(),
@@ -609,8 +610,7 @@ fn grouped_termination_kills_descendant_in_a_new_session() {
     );
     assert!(stopped(leader));
     assert!(
-        process_state(&*default_process_inspector(), bystander_pid)
-            .is_some_and(ProcessState::is_alive),
+        process_state(&*linux_platform().1, bystander_pid).is_some_and(ProcessState::is_alive),
         "unrelated bystander was killed"
     );
 
@@ -639,7 +639,7 @@ fn grouped_termination_kills_descendant_that_outlives_its_leader() {
     let descendant = wait_for_pid_file(&path);
 
     let mut guard = ChildGuard::new_group(managed_std_child(child, true));
-    let report = guard.terminate_tracked().expect("termination report");
+    let report = guard.terminate().expect("termination report");
 
     assert!(
         report.survivors.is_empty(),
@@ -658,12 +658,9 @@ fn grouped_termination_kills_descendant_that_outlives_its_leader() {
 fn stopped_tunnel_identity_is_suppressed_until_clean_or_new_process() {
     let mut connection = Connection::new(VpnState::Disconnected);
     let child = grouped_sleeper();
-    let identity =
-        process_identity(&*default_process_inspector(), child.id()).expect("child identity");
+    let identity = process_identity(&*linux_platform().1, child.id()).expect("child identity");
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
-    let report = connection
-        .cancel_connecting_with_report()
-        .expect("owned cancel report");
+    let report = connection.cancel_connecting().expect("owned cancel report");
     assert!(report.survivors.is_empty());
     assert_eq!(connection.state(), VpnState::Disconnected);
 
@@ -689,10 +686,9 @@ fn stopped_tunnel_identity_is_suppressed_until_clean_or_new_process() {
 fn persistent_stopped_tunnel_escalates_to_error_instead_of_bouncing() {
     let mut connection = Connection::new(VpnState::Disconnected);
     let child = grouped_sleeper();
-    let identity =
-        process_identity(&*default_process_inspector(), child.id()).expect("child identity");
+    let identity = process_identity(&*linux_platform().1, child.id()).expect("child identity");
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
-    assert!(connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_some());
     connection.backdate_stop_suppression(STOP_CONFIRM_TIMEOUT + Duration::from_millis(50));
 
     assert_eq!(
@@ -898,16 +894,16 @@ impl ProcessInspector for FakeInspector {
 fn platform_signal_wrappers_guard_targets_and_ignore_esrch() {
     let control = RecordingControl::default();
 
-    assert!(!signal_pid(&control, 0, Signal::Term));
-    assert!(!signal_pid(&control, 1, Signal::Kill));
-    assert!(!signal_pid(&control, std::process::id(), Signal::Term));
-    assert!(!signal_group(&control, 0, Signal::Term));
-    assert!(!signal_group(&control, 1, Signal::Kill));
+    signal_pid(&control, 0, Signal::Term);
+    signal_pid(&control, 1, Signal::Kill);
+    signal_pid(&control, std::process::id(), Signal::Term);
+    signal_group(&control, 0, Signal::Term);
+    signal_group(&control, 1, Signal::Kill);
     assert!(control.pid_calls.lock().unwrap().is_empty());
     assert!(control.group_calls.lock().unwrap().is_empty());
 
-    assert!(signal_pid(&control, 4242, Signal::Term));
-    assert!(signal_group(&control, 4343, Signal::Kill));
+    signal_pid(&control, 4242, Signal::Term);
+    signal_group(&control, 4343, Signal::Kill);
     assert_eq!(
         *control.pid_calls.lock().unwrap(),
         vec![(4242, Signal::Term)]
@@ -921,11 +917,11 @@ fn platform_signal_wrappers_guard_targets_and_ignore_esrch() {
         fail_esrch: true,
         ..Default::default()
     };
-    assert!(signal_pid(&esrch, 4242, Signal::Term));
-    assert!(signal_group(&esrch, 4343, Signal::Kill));
+    signal_pid(&esrch, 4242, Signal::Term);
+    signal_group(&esrch, 4343, Signal::Kill);
 
-    assert!(!signal_pid(&DeniedControl, 4242, Signal::Term));
-    assert!(!signal_group(&DeniedControl, 4343, Signal::Kill));
+    signal_pid(&DeniedControl, 4242, Signal::Term);
+    signal_group(&DeniedControl, 4343, Signal::Kill);
 }
 
 #[test]
@@ -968,10 +964,10 @@ fn child_guard_uses_injected_process_control() {
         managed_std_child(child, true),
         true,
         control.clone(),
-        default_process_inspector(),
+        linux_platform().1,
     );
 
-    let report = guard.terminate_tracked().expect("termination report");
+    let report = guard.terminate().expect("termination report");
 
     assert!(report.status.is_some(), "child should exit naturally");
     let group_calls = control.group_calls.lock().unwrap().clone();
@@ -989,7 +985,7 @@ fn connection_propagates_platform_adapters_to_owned_children() {
     let mut connection = Connection::with_process_platform(
         VpnState::Disconnected,
         control.clone(),
-        default_process_inspector(),
+        linux_platform().1,
     );
     let child = Command::new("sleep")
         .arg("0.15")
@@ -999,7 +995,7 @@ fn connection_propagates_platform_adapters_to_owned_children() {
     let pid = child.id();
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
 
-    assert!(connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_some());
     assert_eq!(connection.state(), VpnState::Disconnected);
     let group_calls = control.group_calls.lock().unwrap().clone();
     let pid_calls = control.pid_calls.lock().unwrap().clone();
@@ -1043,12 +1039,11 @@ fn cancel_while_connecting_leaves_no_orphans_and_stale_polls_cannot_resurrect() 
     let mut connection = Connection::new(VpnState::Disconnected);
     let (child, descendant) = spawn_stubborn_tree("cancel");
     let leader = child.id();
-    let tunnel =
-        process_identity(&*default_process_inspector(), descendant).expect("descendant identity");
+    let tunnel = process_identity(&*linux_platform().1, descendant).expect("descendant identity");
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
     assert_eq!(connection.state(), VpnState::Connecting);
 
-    let report = connection.cancel_connecting_with_report().expect("report");
+    let report = connection.cancel_connecting().expect("report");
     assert!(report.survivors.is_empty());
     assert_no_orphans(leader, descendant);
     assert_eq!(connection.state(), VpnState::Disconnected);
@@ -1076,7 +1071,7 @@ fn a_different_verified_tunnel_is_adopted_after_cancel() {
     let (child, descendant) = spawn_stubborn_tree("other");
     let leader = child.id();
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
-    assert!(connection.cancel_connecting());
+    assert!(connection.cancel_connecting().is_some());
     assert_no_orphans(leader, descendant);
 
     let other = ProcessIdentity {
@@ -1195,7 +1190,7 @@ fn protected_processes_in_the_tree_are_never_signalled() {
         let (child, descendant) = spawn_stubborn_tree("protected");
         let leader = child.id();
         let inspector = Arc::new(RenamingInspector {
-            inner: default_process_inspector(),
+            inner: linux_platform().1,
             renamed: vec![(
                 descendant,
                 name.to_string(),
@@ -1203,7 +1198,7 @@ fn protected_processes_in_the_tree_are_never_signalled() {
             )],
         });
         let control = Arc::new(SpyControl {
-            inner: default_process_control(),
+            inner: linux_platform().0,
             pids: Default::default(),
             groups: Default::default(),
         });
@@ -1214,7 +1209,7 @@ fn protected_processes_in_the_tree_are_never_signalled() {
             inspector,
         );
         guard.refresh_tracked();
-        let _ = guard.terminate_tracked();
+        let _ = guard.terminate();
 
         assert!(stopped(leader));
         assert!(
@@ -1223,8 +1218,7 @@ fn protected_processes_in_the_tree_are_never_signalled() {
         );
         assert!(!control.groups.lock().unwrap().contains(&descendant));
         assert!(
-            process_state(&*default_process_inspector(), descendant)
-                .is_some_and(ProcessState::is_alive),
+            process_state(&*linux_platform().1, descendant).is_some_and(ProcessState::is_alive),
             "protected {name} was killed"
         );
         // Test cleanup only.
@@ -1239,12 +1233,11 @@ fn protected_processes_in_the_tree_are_never_signalled() {
 fn a_recycled_pid_in_the_tracked_set_is_never_signalled() {
     let mut bystander = sleeper();
     let bystander_pid = bystander.id();
-    let real =
-        process_identity(&*default_process_inspector(), bystander_pid).expect("bystander identity");
+    let real = process_identity(&*linux_platform().1, bystander_pid).expect("bystander identity");
     let (child, descendant) = spawn_stubborn_tree("recycle");
     let leader = child.id();
     let control = Arc::new(SpyControl {
-        inner: default_process_control(),
+        inner: linux_platform().0,
         pids: Default::default(),
         groups: Default::default(),
     });
@@ -1252,13 +1245,13 @@ fn a_recycled_pid_in_the_tracked_set_is_never_signalled() {
         managed_std_child(child, true),
         true,
         control.clone(),
-        default_process_inspector(),
+        linux_platform().1,
     );
     guard.tracked.push(ProcessIdentity {
         pid: bystander_pid,
         start_ticks: real.start_ticks.wrapping_add(1),
     });
-    let report = guard.terminate_tracked().expect("report");
+    let report = guard.terminate().expect("report");
 
     assert_no_orphans(leader, descendant);
     assert!(report.survivors.is_empty());

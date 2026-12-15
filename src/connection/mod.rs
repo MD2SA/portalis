@@ -13,7 +13,7 @@ pub use suppression::ReconcileOutcome;
 
 use crate::model::VpnState;
 use crate::platform::{ProcessControl, ProcessInspector};
-use child_guard::{default_process_control, default_process_inspector};
+use child_guard::{linux_platform, merge_identities};
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,7 +31,6 @@ pub struct SudoRequest {
     pub cookie: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct CancelReport {
     pub survivors: Vec<ProcessIdentity>,
@@ -62,44 +61,28 @@ enum Phase {
 pub struct Connection {
     phase: Phase,
     child: Option<ChildGuard>,
-    /// Generation of the current deliberate operation. Completion messages are
-    /// matched against this value, so a late reply from a superseded operation
-    /// is ignored.
+    /// Matches deliberate-operation completions; replies from a superseded operation are ignored.
     operation_epoch: u64,
-    /// Generation used to tag snapshots and request results. It advances for
-    /// every operation transition *and* every local completion, so a snapshot
-    /// captured before a completion can never regress that completion.
+    /// Also advances on local completions, so a snapshot captured earlier can never regress them.
+    /// Distinct from `operation_epoch`, which completions cannot share.
     epoch: u64,
-    /// Last error adopted from a poll snapshot, if it is the one currently
-    /// shown. This lets a successful poll clear its own transient error without
-    /// discarding an error produced by a local connect/disconnect action.
+    /// Poll error currently shown, so a good poll clears only its own error, never a local one.
     poll_error: Option<String>,
     sudo_epoch: u64,
     auth_cancel: Option<AuthCancelReason>,
-    /// When auth cancellation was requested, for the engine watchdog.
     auth_cancel_started: Option<Instant>,
-    /// Last tunnel process identity verified by a poll snapshot.
     last_tunnel: Option<ProcessIdentity>,
-    /// Local stop suppression tied to verified process identities rather than
-    /// only a fixed time window.
     stop_suppression: Option<StopSuppression>,
-    /// Platform signal adapters used by the owned child process trees.
     process_control: Arc<dyn ProcessControl>,
-    /// Platform process inspection adapter used by the owned child trees.
     process_inspector: Arc<dyn ProcessInspector>,
 }
 
 impl Connection {
     pub fn new(initial: VpnState) -> Self {
-        Self::with_process_platform(
-            initial,
-            default_process_control(),
-            default_process_inspector(),
-        )
+        let (control, inspector) = linux_platform();
+        Self::with_process_platform(initial, control, inspector)
     }
 
-    /// Constructs a connection with explicit platform process adapters.
-    #[allow(dead_code)]
     pub fn with_process_platform(
         initial: VpnState,
         process_control: Arc<dyn ProcessControl>,
@@ -133,16 +116,16 @@ impl Connection {
         self.phase = phase_for(initial);
     }
 
-    fn add_identity(tunnels: &mut Vec<ProcessIdentity>, identity: ProcessIdentity) {
-        if !tunnels.contains(&identity) {
-            tunnels.push(identity);
-        }
-    }
-
-    fn install_stop_suppression(&mut self, mut tunnels: Vec<ProcessIdentity>) {
-        if let Some(last) = self.last_tunnel {
-            Self::add_identity(&mut tunnels, last);
-        }
+    /// Records a local stop: polls that still report the stopped tunnel (the
+    /// given identities plus `last_tunnel`) must not resurrect Connecting or
+    /// Connected. A poll reporting a different process is a real external tunnel.
+    pub fn suppress_tunnels(&mut self, identities: impl IntoIterator<Item = ProcessIdentity>) {
+        let mut tunnels = self
+            .stop_suppression
+            .take()
+            .map(|suppression| suppression.tunnels)
+            .unwrap_or_default();
+        merge_identities(&mut tunnels, identities.into_iter().chain(self.last_tunnel));
         self.stop_suppression = Some(StopSuppression {
             tunnels,
             started: Instant::now(),
@@ -150,35 +133,11 @@ impl Connection {
         });
     }
 
-    /// Records a local stop and suppresses stale Connecting/Connected polls.
-    /// `last_tunnel` (if known) is included automatically so the real tunnel
-    /// process can be verified rather than relying on a short time window.
     pub fn suppress_stale_polls(&mut self) {
-        let tunnels = self
-            .stop_suppression
-            .take()
-            .map(|suppression| suppression.tunnels)
-            .unwrap_or_default();
-        self.install_stop_suppression(tunnels);
-    }
-
-    /// Adds explicit owned-tree process identities to the local stop
-    /// suppression. A poll reporting a different tunnel process is still
-    /// adopted as a real external tunnel.
-    pub fn suppress_tunnels(&mut self, identities: impl IntoIterator<Item = ProcessIdentity>) {
-        let mut tunnels = self
-            .stop_suppression
-            .take()
-            .map(|suppression| suppression.tunnels)
-            .unwrap_or_default();
-        for identity in identities {
-            Self::add_identity(&mut tunnels, identity);
-        }
-        self.install_stop_suppression(tunnels);
+        self.suppress_tunnels([]);
     }
 
     #[cfg(test)]
-    #[allow(dead_code)]
     pub fn backdate_stop_suppression(&mut self, by: Duration) {
         if let Some(suppression) = self.stop_suppression.as_mut() {
             suppression.started = suppression
@@ -290,11 +249,6 @@ impl Connection {
         self.auth_cancel
     }
 
-    /// True while a requested authentication cancellation is waiting for the
-    /// worker to confirm that the auth process has exited.
-    // Used by the shared engine library; the TUI binary compiles this module
-    // without the engine module.
-    #[allow(dead_code)]
     pub fn is_auth_cancelling(&self) -> bool {
         self.auth_cancel.is_some()
             && matches!(
@@ -303,24 +257,18 @@ impl Connection {
             )
     }
 
-    /// Time elapsed since authentication cancellation was requested, if one
-    /// is currently pending.
-    #[allow(dead_code)]
     pub fn auth_cancel_elapsed(&self) -> Option<Duration> {
         self.auth_cancel?;
         self.auth_cancel_started.map(|started| started.elapsed())
     }
 
     #[cfg(test)]
-    #[allow(dead_code)]
     pub fn backdate_auth_cancel(&mut self, by: Duration) {
         if let Some(started) = self.auth_cancel_started {
             self.auth_cancel_started = Some(started.checked_sub(by).unwrap_or(started));
         }
     }
 
-    /// Completes a requested cancellation after the worker reports that the
-    /// authentication process is gone.
     pub fn auth_cancelled(&mut self) -> Option<AuthCancelReason> {
         let reason = self.auth_cancel.take()?;
         self.auth_cancel_started = None;
@@ -413,18 +361,14 @@ impl Connection {
         self.next_generation();
     }
 
-    /// Cancels an owned tunnel startup and drains its complete process tree.
-    /// Returns `None` when the connection is not in [`Phase::Connecting`] or
-    /// has no tracked child (for example a poll-derived Connecting state owned
-    /// by an external backend).
-    pub fn cancel_connecting_with_report(&mut self) -> Option<CancelReport> {
+    /// Cancels an owned tunnel startup and drains its whole process tree.
+    /// `None` when not in [`Phase::Connecting`] or when no child is owned
+    /// (a poll-derived Connecting state belongs to an external backend).
+    pub fn cancel_connecting(&mut self) -> Option<CancelReport> {
         if !matches!(self.phase, Phase::Connecting) || self.child.is_none() {
             return None;
         }
-        let report = self
-            .child
-            .take()
-            .and_then(|mut child| child.terminate_tracked());
+        let report = self.child.take().and_then(|mut child| child.terminate());
         let tracked = report
             .as_ref()
             .map(|report| report.tracked.clone())
@@ -438,20 +382,8 @@ impl Connection {
         } else {
             Phase::Failed
         };
-        // Invalidate stale poll snapshots and any completion from the
-        // superseded connect operation.
         self.next_epoch();
         Some(CancelReport { survivors })
-    }
-
-    /// Cancels an owned tunnel startup. Returns `false` when the connection is
-    /// not in [`Phase::Connecting`] or has no tracked child (for example a
-    /// poll-derived Connecting state owned by an external backend).
-    // Used by the shared engine library; the TUI binary compiles this module
-    // without the engine module.
-    #[allow(dead_code)]
-    pub fn cancel_connecting(&mut self) -> bool {
-        self.cancel_connecting_with_report().is_some()
     }
 
     pub fn connected(&mut self) {
@@ -460,10 +392,7 @@ impl Connection {
     }
 
     pub fn disconnected(&mut self) {
-        let report = self
-            .child
-            .take()
-            .and_then(|mut child| child.terminate_tracked());
+        let report = self.child.take().and_then(|mut child| child.terminate());
         let tracked = report.map(|report| report.tracked).unwrap_or_default();
         self.phase = Phase::Disconnected;
         self.auth_cancel_started = None;
@@ -478,8 +407,6 @@ impl Connection {
         self.next_generation();
     }
 
-    /// Records the error currently shown from a poll snapshot. `None` means the
-    /// last snapshot succeeded and its transient error (if any) may be cleared.
     pub fn set_poll_error(&mut self, error: Option<String>) {
         self.poll_error = error;
     }
@@ -490,7 +417,7 @@ impl Connection {
 
     pub fn terminate_child(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.terminate_tracked();
+            let _ = child.terminate();
         }
     }
 
@@ -498,9 +425,6 @@ impl Connection {
         self.epoch
     }
 
-    /// Generation of the current deliberate operation. Prefer this when
-    /// matching completion messages; [`Self::epoch`] is the snapshot/request
-    /// generation and also advances on local completions.
     pub fn operation_epoch(&self) -> u64 {
         self.operation_epoch
     }
@@ -509,8 +433,7 @@ impl Connection {
         self.operation_epoch == epoch
     }
 
-    // Used by tests and simple callers that do not have a tunnel identity.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn reconcile(&mut self, snapshot: VpnState, gpclient_running: bool) {
         let _ = self.reconcile_snapshot(snapshot, gpclient_running, None);
     }
@@ -527,7 +450,6 @@ impl Connection {
     ) -> ReconcileOutcome {
         let next = reconcile_state(self.state(), snapshot, gpclient_running);
         if snapshot == VpnState::Disconnected && tunnel.is_none() {
-            // A clean snapshot confirms the stop completed.
             self.stop_suppression = None;
         } else if self.stop_suppression.is_some() {
             let matches_stopped = match tunnel {
@@ -541,7 +463,6 @@ impl Connection {
                 None => true,
             };
             if !matches_stopped {
-                // A different verified process is a real external tunnel.
                 self.stop_suppression = None;
             } else if tunnel.is_none()
                 && self
@@ -617,13 +538,8 @@ impl Connection {
         self.child = None;
         if !status.success() {
             self.phase = Phase::Failed;
-        } else {
-            match self.phase {
-                Phase::Connecting => self.phase = Phase::Disconnected,
-                Phase::Connected | Phase::Disconnecting | Phase::Failed => {}
-                Phase::WaitingSudo { .. } => {}
-                _ => {}
-            }
+        } else if matches!(self.phase, Phase::Connecting) {
+            self.phase = Phase::Disconnected;
         }
         // The tunnel process is gone for good. Snapshots captured while it was
         // alive must not restore a stale Connected/Connecting view.

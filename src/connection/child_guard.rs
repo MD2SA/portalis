@@ -1,22 +1,19 @@
 use crate::platform::{
     LinuxProcessControl, LinuxProcessInspector, ManagedChild, ProcessControl, ProcessInspector,
-    ProcessLineage, ProcessState, Signal, SignalError,
+    ProcessLineage, ProcessState, Signal,
 };
 use std::collections::HashSet;
 use std::io;
 use std::process::ExitStatus;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(super) fn default_process_control() -> Arc<dyn ProcessControl> {
-    static CONTROL: OnceLock<Arc<dyn ProcessControl>> = OnceLock::new();
-    Arc::clone(CONTROL.get_or_init(|| Arc::new(LinuxProcessControl::new())))
-}
-
-pub(super) fn default_process_inspector() -> Arc<dyn ProcessInspector> {
-    static INSPECTOR: OnceLock<Arc<dyn ProcessInspector>> = OnceLock::new();
-    Arc::clone(INSPECTOR.get_or_init(|| Arc::new(LinuxProcessInspector::new())))
+pub(super) fn linux_platform() -> (Arc<dyn ProcessControl>, Arc<dyn ProcessInspector>) {
+    (
+        Arc::new(LinuxProcessControl::new()),
+        Arc::new(LinuxProcessInspector::new()),
+    )
 }
 
 /// Stable identity of a process: its PID plus the start time reported by the
@@ -30,19 +27,14 @@ pub struct ProcessIdentity {
 
 #[derive(Debug, Clone, Default)]
 pub struct TerminationReport {
-    /// Exit status of the directly spawned child when it was reaped in time.
     pub status: Option<ExitStatus>,
-    /// Every process that was identified as part of the owned process tree.
     pub tracked: Vec<ProcessIdentity>,
-    /// Tracked processes that were still alive after termination attempts.
+    /// Tracked processes still alive after TERM and KILL.
     pub survivors: Vec<ProcessIdentity>,
 }
 
-/// Owns a spawned tunnel process. The platform [`ManagedChild`] is held
-/// end-to-end (never downgraded to `std::process::Child`), and every tunnel
-/// child is wrapped in this guard. Dropping the
-/// guard kills and waits for the whole owned process tree, which keeps a live
-/// tunnel from being silently orphaned by a phase transition or by quitting.
+/// Owns a spawned tunnel process; dropping it terminates and reaps the whole owned tree so a live
+/// tunnel is never orphaned by a phase change or quit.
 pub struct ChildGuard {
     child: Option<Box<dyn ManagedChild>>,
     grouped: bool,
@@ -56,30 +48,19 @@ pub struct ChildGuard {
 
 impl ChildGuard {
     pub fn new(child: Box<dyn ManagedChild>) -> Self {
-        Self::with_process_platform(
-            child,
-            false,
-            default_process_control(),
-            default_process_inspector(),
-        )
+        let (control, inspector) = linux_platform();
+        Self::with_process_platform(child, false, control, inspector)
     }
 
-    /// Wraps a child that was spawned as the leader of its own process group.
     pub fn new_group(child: Box<dyn ManagedChild>) -> Self {
-        let mut guard = Self::with_process_platform(
-            child,
-            true,
-            default_process_control(),
-            default_process_inspector(),
-        );
+        let (control, inspector) = linux_platform();
+        let mut guard = Self::with_process_platform(child, true, control, inspector);
         // Seed descendant tracking as early as possible while the leader is
         // guaranteed to be alive (some wrappers fork a monitor/session leader).
         guard.refresh_tracked();
         guard
     }
 
-    /// Wraps a child with explicit platform process adapters (useful for tests
-    /// and future engine wiring).
     pub fn with_process_platform(
         child: Box<dyn ManagedChild>,
         grouped: bool,
@@ -120,7 +101,7 @@ impl ChildGuard {
             // Do not let std reap the leader before the group has been
             // signalled: a TERM-ignoring helper may still hold the pgid and
             // outlive its parent.
-            let report = self.terminate_tracked();
+            let report = self.terminate();
             return Ok(report.and_then(|report| report.status));
         }
         let Some(child) = self.child.as_mut() else {
@@ -133,7 +114,6 @@ impl ChildGuard {
         Ok(status)
     }
 
-    /// Transfers the process back to the caller without terminating it.
     pub fn into_child(mut self) -> Option<Box<dyn ManagedChild>> {
         self.child.take()
     }
@@ -156,28 +136,14 @@ impl ChildGuard {
         merge_identities(&mut self.tracked, discovered);
     }
 
-    /// Stops the process (and its whole owned process tree when it owns one)
-    /// and waits for it. Returns its exit status when it was still tracked.
+    /// Terminates the owned tree: TERM, grace, KILL, then reap.
     ///
-    /// Direct `sudo` children are especially important here: sudo 1.9.x
-    /// defaults to `use_pty`, which starts a monitor in a new session and runs
-    /// the real command in yet another process group. Signalling only the
-    /// original group therefore misses the actual `gpclient` process. This
-    /// method discovers descendants, sessions and process groups of the owned
-    /// tree before signalling, escalates TERM to KILL, and does not return
-    /// while the identified tree is still alive (unless a wrapper is truly
-    /// unkillable, in which case survivors are reported).
-    pub fn terminate(&mut self) -> Option<ExitStatus> {
-        self.terminate_tracked().and_then(|report| report.status)
-    }
-
-    /// Like [`Self::terminate`], but also returns the identities of the tree
-    /// and any processes that survived termination.
-    pub fn terminate_tracked(&mut self) -> Option<TerminationReport> {
+    /// sudo 1.9 `use_pty` runs the real command in a new session behind a monitor, so signalling
+    /// the original group alone misses the actual `gpclient`; descendants are discovered first.
+    pub fn terminate(&mut self) -> Option<TerminationReport> {
         let mut child = self.child.take()?;
         let pid = child.pid();
         if !self.grouped {
-            // TERM, grace, KILL and reap through the platform child.
             let status = child.terminate().ok().flatten();
             return Some(TerminationReport {
                 status,
@@ -319,7 +285,7 @@ impl ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.terminate_tracked();
+        let _ = self.terminate();
     }
 }
 
@@ -341,8 +307,6 @@ pub(super) fn reap_with_timeout(
     }
 }
 
-/// Stable identity of `pid` from the platform inspector (`None` when the
-/// process is gone or the inspector does not expose process lineage).
 pub(crate) fn process_identity(
     inspector: &dyn ProcessInspector,
     pid: u32,
@@ -467,40 +431,22 @@ pub(super) fn protected_process(inspector: &dyn ProcessInspector, pid: u32, comm
         .is_ok_and(|info| info.argv.iter().any(|arg| arg == "launch-gui"))
 }
 
-pub(super) fn signal_succeeded(result: Result<(), SignalError>) -> bool {
-    match result {
-        Ok(()) => true,
-        // Process already gone is idempotent. The Linux adapter maps ESRCH to
-        // Ok already; keep this guard for injected/alternative controllers.
-        Err(SignalError::Io {
-            raw_os_error: Some(code),
-            ..
-        }) if code == libc::ESRCH => true,
-        Err(_) => false,
+pub(super) fn signal_pid(control: &dyn ProcessControl, pid: u32, signal: Signal) {
+    if pid > 1 && pid != std::process::id() {
+        let _ = control.signal_pid(pid, signal);
     }
 }
 
-pub(super) fn signal_pid(control: &dyn ProcessControl, pid: u32, signal: Signal) -> bool {
-    if pid <= 1 || pid == std::process::id() {
-        return false;
+pub(super) fn signal_group(control: &dyn ProcessControl, pgid: u32, signal: Signal) {
+    if pgid > 1 {
+        let _ = control.signal_group(pgid, signal);
     }
-    signal_succeeded(control.signal_pid(pid, signal))
 }
 
-pub(super) fn signal_group(control: &dyn ProcessControl, pgid: u32, signal: Signal) -> bool {
-    if pgid <= 1 {
-        return false;
-    }
-    signal_succeeded(control.signal_group(pgid, signal))
-}
-
-/// Process state from the platform inspector. Any inspection error is treated
-/// as an unknown/missing process, matching the previous procfs read behavior.
 pub(super) fn process_state(inspector: &dyn ProcessInspector, pid: u32) -> Option<ProcessState> {
     inspector.inspect(pid).ok().map(|info| info.state)
 }
 
-/// Wraps a test-spawned `std::process::Child` as the platform child type.
 #[cfg(test)]
 pub(crate) fn managed_std_child(
     child: std::process::Child,

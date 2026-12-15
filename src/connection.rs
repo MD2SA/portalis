@@ -1,11 +1,25 @@
 use crate::model::VpnState;
+use crate::platform::{
+    LinuxProcessControl, LinuxProcessInspector, ProcessControl, ProcessInspector, ProcessState,
+    Signal, SignalError,
+};
 use std::collections::HashSet;
 use std::io;
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
+
+fn default_process_control() -> Arc<dyn ProcessControl> {
+    static CONTROL: OnceLock<Arc<dyn ProcessControl>> = OnceLock::new();
+    Arc::clone(CONTROL.get_or_init(|| Arc::new(LinuxProcessControl::new())))
+}
+
+fn default_process_inspector() -> Arc<dyn ProcessInspector> {
+    static INSPECTOR: OnceLock<Arc<dyn ProcessInspector>> = OnceLock::new();
+    Arc::clone(INSPECTOR.get_or_init(|| Arc::new(LinuxProcessInspector::new())))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SudoAction {
@@ -110,28 +124,59 @@ pub struct ChildGuard {
     /// track of descendants even when a wrapper such as sudo puts them in a
     /// new session/process group or the leader exits before cleanup finishes.
     tracked: Vec<ProcessIdentity>,
+    process_control: Arc<dyn ProcessControl>,
+    process_inspector: Arc<dyn ProcessInspector>,
 }
 
 impl ChildGuard {
     pub fn new(child: Child) -> Self {
-        Self {
-            child: Some(child),
-            grouped: false,
-            tracked: Vec::new(),
-        }
+        Self::with_process_platform(
+            child,
+            false,
+            default_process_control(),
+            default_process_inspector(),
+        )
     }
 
     /// Wraps a child that was spawned as the leader of its own process group.
     pub fn new_group(child: Child) -> Self {
-        let mut guard = Self {
-            child: Some(child),
-            grouped: true,
-            tracked: Vec::new(),
-        };
+        let mut guard = Self::with_process_platform(
+            child,
+            true,
+            default_process_control(),
+            default_process_inspector(),
+        );
         // Seed descendant tracking as early as possible while the leader is
         // guaranteed to be alive (some wrappers fork a monitor/session leader).
         guard.refresh_tracked();
         guard
+    }
+
+    /// Wraps a child with explicit platform process adapters (useful for tests
+    /// and future engine wiring).
+    pub fn with_process_platform(
+        child: Child,
+        grouped: bool,
+        process_control: Arc<dyn ProcessControl>,
+        process_inspector: Arc<dyn ProcessInspector>,
+    ) -> Self {
+        Self {
+            child: Some(child),
+            grouped,
+            tracked: Vec::new(),
+            process_control,
+            process_inspector,
+        }
+    }
+
+    fn with_platform_from(
+        mut self,
+        process_control: Arc<dyn ProcessControl>,
+        process_inspector: Arc<dyn ProcessInspector>,
+    ) -> Self {
+        self.process_control = process_control;
+        self.process_inspector = process_inspector;
+        self
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -141,20 +186,16 @@ impl ChildGuard {
         if self.grouped {
             self.refresh_tracked();
             let pid = self.child.as_ref().map(Child::id).unwrap_or(0);
-            match process_state(pid) {
-                Some('Z') => {
-                    // Do not let std reap the leader before the group has been
-                    // signalled: a TERM-ignoring helper may still hold the
-                    // pgid and outlive its parent.
-                    let report = self.terminate_tracked();
-                    return Ok(report.and_then(|report| report.status));
-                }
-                Some(_) => return Ok(None),
-                None => {
-                    let report = self.terminate_tracked();
-                    return Ok(report.and_then(|report| report.status));
-                }
+            let leader_alive =
+                process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive);
+            if leader_alive {
+                return Ok(None);
             }
+            // Do not let std reap the leader before the group has been
+            // signalled: a TERM-ignoring helper may still hold the pgid and
+            // outlive its parent.
+            let report = self.terminate_tracked();
+            return Ok(report.and_then(|report| report.status));
         }
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
@@ -228,32 +269,32 @@ impl ChildGuard {
         // Phase 1: polite SIGTERM to the leader's process group (sudo forwards
         // it to its monitor/command) and to non-sudo descendants that moved to
         // another session/process group (or crossed a wrapper).
-        let leader_running = !matches!(process_state(pid), Some('Z') | None);
-        signal_group(pid, libc::SIGTERM);
+        let leader_running =
+            process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive);
+        signal_group(&*self.process_control, pid, Signal::Term);
         if leader_running {
-            signal_pid(pid, libc::SIGTERM);
+            signal_pid(&*self.process_control, pid, Signal::Term);
         }
         for identity in self.tracked.clone() {
-            if identity.pid == pid || !identity_alive(identity) {
+            if identity.pid == pid || !identity_alive(&*self.process_inspector, identity) {
                 continue;
             }
-            let comm = process_comm(identity.pid);
-            if comm == "sudo" || protected_process(identity.pid, &comm) {
+            let comm = process_comm(&*self.process_inspector, identity.pid);
+            if comm == "sudo" || protected_process(&*self.process_inspector, identity.pid, &comm) {
                 continue;
             }
-            signal_pid(identity.pid, libc::SIGTERM);
+            signal_pid(&*self.process_control, identity.pid, Signal::Term);
         }
 
         // Phase 2: give gpclient time to tear down its tunnel/DNS/routes.
         let term_deadline = Instant::now() + Duration::from_millis(500);
         loop {
             self.refresh_tracked_for(pid);
-            let leader_done = matches!(process_state(pid), Some('Z') | None);
-            let live_descendants = self
-                .tracked
-                .iter()
-                .copied()
-                .any(|identity| identity.pid != pid && identity_alive(identity));
+            let leader_done =
+                !process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive);
+            let live_descendants = self.tracked.iter().copied().any(|identity| {
+                identity.pid != pid && identity_alive(&*self.process_inspector, identity)
+            });
             if leader_done && !live_descendants {
                 break;
             }
@@ -266,24 +307,24 @@ impl ChildGuard {
         // Phase 3: force-stop. Kill the leader/group first: the sudo monitor
         // detects EOF on its backchannel and tears down the command even when
         // that command runs as root and cannot be signalled by our uid.
-        if !matches!(process_state(pid), Some('Z') | None) {
-            signal_pid(pid, libc::SIGKILL);
+        if process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive) {
+            signal_pid(&*self.process_control, pid, Signal::Kill);
         }
         // Even when the leader is a zombie its pgid is still reserved and
         // helpers in that group must not survive.
-        signal_group(pid, libc::SIGKILL);
+        signal_group(&*self.process_control, pid, Signal::Kill);
         self.refresh_tracked_for(pid);
         for identity in self.tracked.clone() {
-            if identity.pid == pid || !identity_alive(identity) {
+            if identity.pid == pid || !identity_alive(&*self.process_inspector, identity) {
                 continue;
             }
-            let comm = process_comm(identity.pid);
+            let comm = process_comm(&*self.process_inspector, identity.pid);
             // Do not kill a sudo monitor directly while non-wrapper children
             // may still be alive; it is what cleans up a root-owned gpclient.
-            if comm == "sudo" || protected_process(identity.pid, &comm) {
+            if comm == "sudo" || protected_process(&*self.process_inspector, identity.pid, &comm) {
                 continue;
             }
-            signal_pid(identity.pid, libc::SIGKILL);
+            signal_pid(&*self.process_control, identity.pid, Signal::Kill);
         }
 
         // Wait for wrapper cleanup. sudo's monitor uses a 2s sleep before its
@@ -296,7 +337,7 @@ impl ChildGuard {
                 .tracked
                 .iter()
                 .copied()
-                .filter(|identity| identity_alive(*identity))
+                .filter(|identity| identity_alive(&*self.process_inspector, *identity))
                 .collect();
             if survivors.is_empty() {
                 break;
@@ -304,15 +345,19 @@ impl ChildGuard {
             // Once only wrapper processes remain, no tunnel command can be
             // orphaned by stopping the lingering monitor.
             let has_non_wrapper = survivors.iter().any(|identity| {
-                let comm = process_comm(identity.pid);
-                comm != "sudo" && !protected_process(identity.pid, &comm)
+                let comm = process_comm(&*self.process_inspector, identity.pid);
+                comm != "sudo" && !protected_process(&*self.process_inspector, identity.pid, &comm)
             });
             if !has_non_wrapper {
                 for identity in survivors {
                     if identity.pid != pid
-                        && !protected_process(identity.pid, &process_comm(identity.pid))
+                        && !protected_process(
+                            &*self.process_inspector,
+                            identity.pid,
+                            &process_comm(&*self.process_inspector, identity.pid),
+                        )
                     {
-                        signal_pid(identity.pid, libc::SIGKILL);
+                        signal_pid(&*self.process_control, identity.pid, Signal::Kill);
                     }
                 }
             }
@@ -326,7 +371,7 @@ impl ChildGuard {
         let survivors: Vec<ProcessIdentity> = tracked
             .iter()
             .copied()
-            .filter(|identity| identity_alive(*identity))
+            .filter(|identity| identity_alive(&*self.process_inspector, *identity))
             .collect();
 
         let (status, remaining_child) = reap_with_timeout(child, Duration::from_millis(300));
@@ -404,6 +449,10 @@ struct ProcEntry {
     start_ticks: u64,
 }
 
+/// Minimal procfs stat read kept for owned-tree tracking only:
+/// `ProcessInfo` does not expose ppid, pgrp, session id or start time, and
+/// there is no platform API to enumerate the whole process table. Everything
+/// else (state, name, argv, signalling) goes through the platform adapters.
 pub(crate) fn process_identity(pid: u32) -> Option<ProcessIdentity> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let entry = parse_proc_stat(pid, &stat)?;
@@ -426,12 +475,12 @@ fn proc_entries() -> Vec<ProcEntry> {
         .collect()
 }
 
-fn identity_alive(identity: ProcessIdentity) -> bool {
+fn identity_alive(inspector: &dyn ProcessInspector, identity: ProcessIdentity) -> bool {
     let Some(current) = process_identity(identity.pid) else {
         return false;
     };
     current.start_ticks == identity.start_ticks
-        && !matches!(process_state(identity.pid), None | Some('Z'))
+        && process_state(inspector, identity.pid).is_some_and(ProcessState::is_alive)
 }
 
 fn merge_identities(
@@ -516,45 +565,56 @@ fn select_tree_identities(
         .collect()
 }
 
-fn process_comm(pid: u32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/comm"))
-        .map(|text| text.trim().to_string())
+fn process_comm(inspector: &dyn ProcessInspector, pid: u32) -> String {
+    inspector
+        .inspect(pid)
+        .map(|info| info.name)
         .unwrap_or_default()
 }
 
-fn protected_process(pid: u32, comm: &str) -> bool {
+fn protected_process(inspector: &dyn ProcessInspector, pid: u32, comm: &str) -> bool {
     if pid <= 1 || pid == std::process::id() {
         return true;
     }
     if comm == "gpservice" || comm == "gpgui" {
         return true;
     }
-    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
-        return false;
-    };
-    cmdline
-        .split(|&byte| byte == 0)
-        .any(|arg| arg == b"launch-gui")
+    inspector
+        .inspect(pid)
+        .is_ok_and(|info| info.argv.iter().any(|arg| arg == "launch-gui"))
 }
 
-fn signal_pid(pid: u32, signal: i32) -> bool {
+fn signal_succeeded(result: Result<(), SignalError>) -> bool {
+    match result {
+        Ok(()) => true,
+        // Process already gone is idempotent. The Linux adapter maps ESRCH to
+        // Ok already; keep this guard for injected/alternative controllers.
+        Err(SignalError::Io {
+            raw_os_error: Some(code),
+            ..
+        }) if code == libc::ESRCH => true,
+        Err(_) => false,
+    }
+}
+
+fn signal_pid(control: &dyn ProcessControl, pid: u32, signal: Signal) -> bool {
     if pid <= 1 || pid == std::process::id() {
         return false;
     }
-    unsafe { libc::kill(pid as libc::pid_t, signal) == 0 }
+    signal_succeeded(control.signal_pid(pid, signal))
 }
 
-fn signal_group(pid: u32, signal: i32) -> bool {
-    if pid <= 1 {
+fn signal_group(control: &dyn ProcessControl, pgid: u32, signal: Signal) -> bool {
+    if pgid <= 1 {
         return false;
     }
-    unsafe { libc::kill(-(pid as libc::pid_t), signal) == 0 }
+    signal_succeeded(control.signal_group(pgid, signal))
 }
 
-fn process_state(pid: u32) -> Option<char> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, rest) = stat.rsplit_once(')')?;
-    rest.trim_start().chars().next()
+/// Process state from the platform inspector. Any inspection error is treated
+/// as an unknown/missing process, matching the previous procfs read behavior.
+fn process_state(inspector: &dyn ProcessInspector, pid: u32) -> Option<ProcessState> {
+    inspector.inspect(pid).ok().map(|info| info.state)
 }
 
 enum Phase {
@@ -632,10 +692,28 @@ pub struct Connection {
     /// Local stop suppression tied to verified process identities rather than
     /// only a fixed time window.
     stop_suppression: Option<StopSuppression>,
+    /// Platform signal adapters used by the owned child process trees.
+    process_control: Arc<dyn ProcessControl>,
+    /// Platform process inspection adapter used by the owned child trees.
+    process_inspector: Arc<dyn ProcessInspector>,
 }
 
 impl Connection {
     pub fn new(initial: VpnState) -> Self {
+        Self::with_process_platform(
+            initial,
+            default_process_control(),
+            default_process_inspector(),
+        )
+    }
+
+    /// Constructs a connection with explicit platform process adapters.
+    #[allow(dead_code)]
+    pub fn with_process_platform(
+        initial: VpnState,
+        process_control: Arc<dyn ProcessControl>,
+        process_inspector: Arc<dyn ProcessInspector>,
+    ) -> Self {
         Self {
             phase: phase_for(initial),
             child: None,
@@ -647,6 +725,8 @@ impl Connection {
             auth_cancel_started: None,
             last_tunnel: None,
             stop_suppression: None,
+            process_control,
+            process_inspector,
         }
     }
 
@@ -931,7 +1011,11 @@ impl Connection {
 
     pub fn start_gpclient(&mut self, child: impl Into<ChildGuard>) {
         self.terminate_child();
-        self.child = Some(child.into());
+        let child = child.into().with_platform_from(
+            Arc::clone(&self.process_control),
+            Arc::clone(&self.process_inspector),
+        );
+        self.child = Some(child);
         self.phase = Phase::Connecting;
         self.stop_suppression = None;
         self.last_tunnel = None;
@@ -1205,6 +1289,7 @@ fn reconcile_state(current: VpnState, snapshot: VpnState, gpclient_running: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{ProcessError, ProcessInfo};
     use std::path::Path;
     use std::process::Command;
     use std::time::Duration;
@@ -1662,9 +1747,10 @@ mod tests {
     }
 
     fn stopped(pid: u32) -> bool {
+        let inspector = default_process_inspector();
         let mut gone = false;
         for _ in 0..200 {
-            if matches!(process_state(pid), None | Some('Z')) {
+            if !process_state(&*inspector, pid).is_some_and(ProcessState::is_alive) {
                 gone = true;
                 break;
             }
@@ -1735,7 +1821,8 @@ mod tests {
         );
         assert!(stopped(leader));
         assert!(
-            process_state(bystander_pid).is_some(),
+            process_state(&*default_process_inspector(), bystander_pid)
+                .is_some_and(ProcessState::is_alive),
             "unrelated bystander was killed"
         );
 
@@ -1901,5 +1988,232 @@ mod tests {
             ReconcileOutcome::Suppressed
         );
         assert_eq!(connection.state(), VpnState::Disconnected);
+    }
+
+    #[derive(Default)]
+    struct RecordingControl {
+        pid_calls: std::sync::Mutex<Vec<(u32, Signal)>>,
+        group_calls: std::sync::Mutex<Vec<(u32, Signal)>>,
+        fail_esrch: bool,
+    }
+
+    impl ProcessControl for RecordingControl {
+        fn signal_pid(&self, pid: u32, signal: Signal) -> Result<(), SignalError> {
+            self.pid_calls.lock().unwrap().push((pid, signal));
+            if self.fail_esrch {
+                Err(SignalError::Io {
+                    target: pid,
+                    raw_os_error: Some(libc::ESRCH),
+                    detail: "gone".to_string(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+
+        fn signal_group(&self, pgid: u32, signal: Signal) -> Result<(), SignalError> {
+            self.group_calls.lock().unwrap().push((pgid, signal));
+            if self.fail_esrch {
+                Err(SignalError::Io {
+                    target: pgid,
+                    raw_os_error: Some(libc::ESRCH),
+                    detail: "gone".to_string(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct DeniedControl;
+
+    impl ProcessControl for DeniedControl {
+        fn signal_pid(&self, pid: u32, _signal: Signal) -> Result<(), SignalError> {
+            Err(SignalError::PermissionDenied {
+                target: pid,
+                detail: "denied".to_string(),
+            })
+        }
+
+        fn signal_group(&self, pgid: u32, _signal: Signal) -> Result<(), SignalError> {
+            Err(SignalError::PermissionDenied {
+                target: pgid,
+                detail: "denied".to_string(),
+            })
+        }
+    }
+
+    struct FakeInspector;
+
+    impl FakeInspector {
+        fn info(pid: u32, name: &str, state: ProcessState, argv: &[&str]) -> ProcessInfo {
+            ProcessInfo {
+                pid,
+                name: name.to_string(),
+                uid: 1000,
+                state,
+                argv: argv.iter().map(|arg| (*arg).to_string()).collect(),
+            }
+        }
+    }
+
+    impl ProcessInspector for FakeInspector {
+        fn inspect(&self, pid: u32) -> Result<ProcessInfo, ProcessError> {
+            match pid {
+                10 => Ok(Self::info(
+                    pid,
+                    "gpclient",
+                    ProcessState::Running,
+                    &["gpclient", "connect"],
+                )),
+                11 => Ok(Self::info(pid, "gpclient", ProcessState::Zombie, &[])),
+                12 => Ok(Self::info(pid, "gpclient", ProcessState::Dead, &[])),
+                13 => Ok(Self::info(pid, "gpclient", ProcessState::Stopped, &[])),
+                14 => Ok(Self::info(
+                    pid,
+                    "gpservice",
+                    ProcessState::Sleeping,
+                    &["gpservice"],
+                )),
+                15 => Ok(Self::info(
+                    pid,
+                    "gpclient",
+                    ProcessState::Running,
+                    &["gpclient", "launch-gui"],
+                )),
+                16 => Err(ProcessError::NotFound { pid }),
+                17 => Err(ProcessError::PermissionDenied {
+                    pid: Some(pid),
+                    path: std::path::PathBuf::from("/proc/17"),
+                    detail: "denied".to_string(),
+                }),
+                _ => Err(ProcessError::Io {
+                    pid: Some(pid),
+                    path: std::path::PathBuf::from("/proc"),
+                    detail: "io".to_string(),
+                }),
+            }
+        }
+
+        fn list_named(&self, _name: &str) -> Result<Vec<ProcessInfo>, ProcessError> {
+            Ok(Vec::new())
+        }
+
+        fn current_uid(&self) -> u32 {
+            1000
+        }
+    }
+
+    #[test]
+    fn platform_signal_wrappers_guard_targets_and_ignore_esrch() {
+        let control = RecordingControl::default();
+
+        assert!(!signal_pid(&control, 0, Signal::Term));
+        assert!(!signal_pid(&control, 1, Signal::Kill));
+        assert!(!signal_pid(&control, std::process::id(), Signal::Term));
+        assert!(!signal_group(&control, 0, Signal::Term));
+        assert!(!signal_group(&control, 1, Signal::Kill));
+        assert!(control.pid_calls.lock().unwrap().is_empty());
+        assert!(control.group_calls.lock().unwrap().is_empty());
+
+        assert!(signal_pid(&control, 4242, Signal::Term));
+        assert!(signal_group(&control, 4343, Signal::Kill));
+        assert_eq!(
+            *control.pid_calls.lock().unwrap(),
+            vec![(4242, Signal::Term)]
+        );
+        assert_eq!(
+            *control.group_calls.lock().unwrap(),
+            vec![(4343, Signal::Kill)]
+        );
+
+        let esrch = RecordingControl {
+            fail_esrch: true,
+            ..Default::default()
+        };
+        assert!(signal_pid(&esrch, 4242, Signal::Term));
+        assert!(signal_group(&esrch, 4343, Signal::Kill));
+
+        assert!(!signal_pid(&DeniedControl, 4242, Signal::Term));
+        assert!(!signal_group(&DeniedControl, 4343, Signal::Kill));
+    }
+
+    #[test]
+    fn process_inspector_maps_states_errors_and_protected_processes() {
+        let inspector = FakeInspector;
+
+        assert_eq!(process_state(&inspector, 10), Some(ProcessState::Running));
+        assert!(process_state(&inspector, 10).is_some_and(ProcessState::is_alive));
+        assert_eq!(process_state(&inspector, 11), Some(ProcessState::Zombie));
+        assert!(!process_state(&inspector, 11).is_some_and(ProcessState::is_alive));
+        assert_eq!(process_state(&inspector, 12), Some(ProcessState::Dead));
+        assert!(!process_state(&inspector, 12).is_some_and(ProcessState::is_alive));
+        assert_eq!(process_state(&inspector, 13), Some(ProcessState::Stopped));
+        assert!(process_state(&inspector, 13).is_some_and(ProcessState::is_alive));
+        assert_eq!(process_state(&inspector, 16), None);
+        assert_eq!(process_state(&inspector, 17), None);
+        assert_eq!(process_state(&inspector, 99), None);
+
+        assert_eq!(process_comm(&inspector, 10), "gpclient");
+        assert_eq!(process_comm(&inspector, 16), "");
+        assert!(protected_process(&inspector, 15, "gpclient"));
+        assert!(protected_process(&inspector, 14, "gpservice"));
+        assert!(!protected_process(&inspector, 10, "gpclient"));
+        assert!(protected_process(&inspector, 1, "init"));
+        assert!(protected_process(&inspector, std::process::id(), "gp-tui"));
+    }
+
+    #[test]
+    fn child_guard_uses_injected_process_control() {
+        use std::os::unix::process::CommandExt;
+
+        let control = Arc::new(RecordingControl::default());
+        let child = Command::new("sleep")
+            .arg("0.15")
+            .process_group(0)
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        let mut guard = ChildGuard::with_process_platform(
+            child,
+            true,
+            control.clone(),
+            default_process_inspector(),
+        );
+
+        let report = guard.terminate_tracked().expect("termination report");
+
+        assert!(report.status.is_some(), "child should exit naturally");
+        let group_calls = control.group_calls.lock().unwrap().clone();
+        let pid_calls = control.pid_calls.lock().unwrap().clone();
+        assert_eq!(group_calls.first().copied(), Some((pid, Signal::Term)));
+        assert_eq!(pid_calls.first().copied(), Some((pid, Signal::Term)));
+        assert!(group_calls.contains(&(pid, Signal::Kill)));
+    }
+
+    #[test]
+    fn connection_propagates_platform_adapters_to_owned_children() {
+        use std::os::unix::process::CommandExt;
+
+        let control = Arc::new(RecordingControl::default());
+        let mut connection = Connection::with_process_platform(
+            VpnState::Disconnected,
+            control.clone(),
+            default_process_inspector(),
+        );
+        let child = Command::new("sleep")
+            .arg("0.15")
+            .process_group(0)
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        connection.start_gpclient(ChildGuard::new_group(child));
+
+        assert!(connection.cancel_connecting());
+        assert_eq!(connection.state(), VpnState::Disconnected);
+        let group_calls = control.group_calls.lock().unwrap().clone();
+        let pid_calls = control.pid_calls.lock().unwrap().clone();
+        assert_eq!(group_calls.first().copied(), Some((pid, Signal::Term)));
+        assert_eq!(pid_calls.first().copied(), Some((pid, Signal::Term)));
     }
 }

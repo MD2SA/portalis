@@ -39,6 +39,8 @@ const ADDRESS_FIELD_GAP: f32 = 9.0;
 const ADDRESS_CARET_WIDTH: f32 = 1.5;
 const ADDRESS_SCROLL_PAD: f32 = 2.0;
 const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
+/// Maximum number of recent buffered engine log lines copied in an error report.
+const ERROR_REPORT_LOG_LINES: usize = 30;
 
 /// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,7 +368,8 @@ fn reconcile_notification(
     error_event: Option<&str>,
     prompt_open: bool,
     prompt_owns_error: bool,
-) {
+) -> bool {
+    let mut replaced = false;
     if let Some(message) = error_event {
         if prompt_owns_error {
             // The sudo modal shows this error itself; remember it so closing
@@ -375,6 +378,7 @@ fn reconcile_notification(
         } else {
             *notification = Some(HomeNotification::from_error(state, message));
             *last_error = Some(message.to_string());
+            replaced = true;
         }
     }
 
@@ -386,17 +390,23 @@ fn reconcile_notification(
                 } else {
                     *notification = Some(HomeNotification::from_error(state, error));
                     *last_error = Some(error.to_string());
+                    replaced = true;
                 }
             }
         }
         None if error_event.is_none() => {
             // Error cleared: drop any stale notice and allow a future failure
             // with the same text to notify again.
+            if notification.is_some() {
+                replaced = true;
+            }
             *notification = None;
             *last_error = None;
         }
         None => {}
     }
+
+    replaced
 }
 
 /// Reducer for engine events that do not belong in the immutable snapshot:
@@ -538,6 +548,110 @@ fn display_or(value: &str, fallback: &str) -> String {
     }
 }
 
+/// Gateway as the TUI resolves it: the profile gateway, falling back to the
+/// portal host in direct-gateway mode.
+fn effective_gateway_for(snapshot: &EngineSnapshot) -> String {
+    if !snapshot.gateway.trim().is_empty() {
+        snapshot.gateway.clone()
+    } else if snapshot.mode == ConnectMode::Gateway {
+        snapshot.portal.clone()
+    } else {
+        String::new()
+    }
+}
+
+fn gateway_label_for(snapshot: &EngineSnapshot) -> String {
+    match snapshot.mode {
+        ConnectMode::Portal => "Auto select".to_string(),
+        ConnectMode::Gateway => {
+            let gateway = effective_gateway_for(snapshot);
+            if gateway.is_empty() {
+                "Auto select".to_string()
+            } else {
+                gateway
+            }
+        }
+    }
+}
+
+/// Build the plain-text report copied by the Home **Copy error** actions.
+///
+/// Includes the untruncated failure, the connection context shown in
+/// Connection Details and the tail of the shared engine log so the report can
+/// be pasted into an issue or chat. Only uses [`EngineSnapshot`] and log text:
+/// no config secrets or sudo prompt content are reachable from here.
+fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
+    let error = snapshot.error.as_deref().unwrap_or("No error recorded");
+    let profile = display_or(&snapshot.active_profile, "No profile");
+    let portal = display_or(&snapshot.portal, "Not configured");
+    let gateway = gateway_label_for(snapshot);
+    let backend = format!(
+        "{} · {}",
+        snapshot.backend_label,
+        snapshot.preference.label()
+    );
+
+    let mut report = String::new();
+    report.push_str(&format!(
+        "gp-tui v{} connection error report\n",
+        gp_tui::VERSION
+    ));
+    report.push_str(&format!(
+        "Platform: {}/{}\n\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    report.push_str(&format!("Error: {error}\n\n"));
+    report.push_str(&format!("State: {}\n", snapshot.state.label()));
+    report.push_str(&format!("Profile: {profile}\n"));
+    report.push_str(&format!("Mode: {}\n", mode_label(snapshot.mode)));
+    report.push_str(&format!("Portal: {portal}\n"));
+    report.push_str(&format!("Gateway: {gateway}\n"));
+    report.push_str(&format!("Backend: {backend}\n"));
+    report.push_str(&format!("Client OS: {}\n", snapshot.client_os.as_arg()));
+    if !snapshot.username.trim().is_empty() {
+        report.push_str(&format!("User: {}\n", snapshot.username.trim()));
+    }
+    report.push_str(&format!(
+        "Live gateway: {}\n",
+        display_or(&snapshot.details.gateway, "—")
+    ));
+    report.push_str(&format!(
+        "Gateway IP: {}\n",
+        display_or(&snapshot.details.gateway_ip, "—")
+    ));
+    report.push_str(&format!("IP: {}\n", display_or(&snapshot.details.ip, "—")));
+    report.push_str(&format!(
+        "Protocol: {}\n",
+        display_or(&snapshot.details.protocol, "—")
+    ));
+    report.push_str(&format!(
+        "Active for: {}\n",
+        display_or(&snapshot.details.uptime, "—")
+    ));
+    report.push_str(&format!(
+        "Tracked tunnel: {}\n",
+        if snapshot.has_child { "yes" } else { "no" }
+    ));
+    report.push_str("\n--- Recent engine log ---\n");
+
+    let lines: Vec<&str> = logs
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.is_empty() {
+        report.push_str("No engine events buffered\n");
+    } else {
+        let start = lines.len().saturating_sub(ERROR_REPORT_LOG_LINES);
+        for line in &lines[start..] {
+            report.push_str(line);
+            report.push('\n');
+        }
+    }
+
+    report
+}
+
 fn details_row(label: &'static str, value: String) -> Div {
     div()
         .flex()
@@ -611,6 +725,9 @@ pub struct HomeView {
     profile_popover_error: Option<String>,
     /// Floating failure notice triggered by engine errors.
     notification: Option<HomeNotification>,
+    /// Whether the current floating notice's Copy error action was used, so
+    /// its label can confirm the copy until the notice changes or is dismissed.
+    notification_copied: bool,
     /// Last engine error already accounted for, to avoid reopening a dismissed
     /// notice on every poll of the same persistent error.
     last_engine_error: Option<String>,
@@ -724,6 +841,7 @@ impl HomeView {
             profile_popover_open: false,
             profile_popover_error: None,
             notification: None,
+            notification_copied: false,
             last_engine_error: None,
             quit_prompt: false,
             quit_pending: None,
@@ -942,7 +1060,7 @@ impl HomeView {
                 .and_then(|prompt| prompt.error.as_deref())
                 == Some(message)
         });
-        reconcile_notification(
+        if reconcile_notification(
             &mut self.notification,
             &mut self.last_engine_error,
             self.snapshot.state,
@@ -950,7 +1068,9 @@ impl HomeView {
             latest_error_event.as_deref(),
             prompt_open,
             prompt_owns_error,
-        );
+        ) {
+            self.notification_copied = false;
+        }
         if was_editing && !self.editing_enabled() {
             let address = displayed_address(&self.store.read(cx).connection());
             self.address.sync(address);
@@ -1137,11 +1257,16 @@ impl HomeView {
     }
 
     fn copy_error(&mut self, cx: &mut Context<Self>) {
-        let Some(error) = self.snapshot.error.clone() else {
+        if self.snapshot.error.is_none() {
             return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(error));
-        self.details_feedback = Some("Error copied to clipboard".to_string());
+        }
+        let logs = self.logs.read(cx).text();
+        let report = format_error_report(&self.snapshot, &logs);
+        cx.write_to_clipboard(ClipboardItem::new_string(report));
+        self.details_feedback = Some("Error report copied to clipboard".to_string());
+        if self.notification.is_some() && !self.details_open {
+            self.notification_copied = true;
+        }
         cx.notify();
     }
 
@@ -1158,6 +1283,7 @@ impl HomeView {
     fn copy_button(
         id: &'static str,
         label: &'static str,
+        height: f32,
         enabled: bool,
         action: fn(&mut HomeView, &mut Context<HomeView>),
         cx: &mut Context<Self>,
@@ -1170,7 +1296,7 @@ impl HomeView {
 
         div()
             .id(id)
-            .h(px(26.0))
+            .h(px(height))
             .px(px(8.0))
             .flex()
             .items_center()
@@ -1285,10 +1411,20 @@ impl HomeView {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
                                     .text_size(px(12.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child("Connection details"),
                             )
+                            .child(Self::copy_button(
+                                "details-copy-error",
+                                "Copy error",
+                                24.0,
+                                has_error,
+                                HomeView::copy_error,
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .id("details-close")
@@ -1335,29 +1471,14 @@ impl HomeView {
                             .child(details_section(
                                 "Error",
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(7.0))
+                                    .text_size(px(10.0))
+                                    .line_height(px(15.0))
+                                    .text_color(if has_error { tone } else { theme::muted() })
                                     .child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .line_height(px(15.0))
-                                            .text_color(if has_error {
-                                                tone
-                                            } else {
-                                                theme::muted()
-                                            })
-                                            .child(error.clone().unwrap_or_else(|| {
-                                                "No error recorded".to_string()
-                                            })),
-                                    )
-                                    .child(Self::copy_button(
-                                        "details-copy-error",
-                                        "Copy error",
-                                        has_error,
-                                        HomeView::copy_error,
-                                        cx,
-                                    )),
+                                        error
+                                            .clone()
+                                            .unwrap_or_else(|| "No error recorded".to_string()),
+                                    ),
                             ))
                             .child(details_section("Tunnel", tunnel))
                             .child(details_section(
@@ -1384,6 +1505,7 @@ impl HomeView {
                                     .child(Self::copy_button(
                                         "details-copy-logs",
                                         "Copy logs",
+                                        26.0,
                                         has_logs,
                                         HomeView::copy_logs,
                                         cx,
@@ -2324,30 +2446,8 @@ impl HomeView {
             )
     }
 
-    /// Gateway as the TUI resolves it: the profile gateway, falling back to the
-    /// portal host in direct-gateway mode.
-    fn effective_gateway(&self) -> String {
-        if !self.snapshot.gateway.trim().is_empty() {
-            self.snapshot.gateway.clone()
-        } else if self.snapshot.mode == ConnectMode::Gateway {
-            self.snapshot.portal.clone()
-        } else {
-            String::new()
-        }
-    }
-
     fn gateway_label(&self) -> String {
-        match self.snapshot.mode {
-            ConnectMode::Portal => "Auto select".to_string(),
-            ConnectMode::Gateway => {
-                let gateway = self.effective_gateway();
-                if gateway.is_empty() {
-                    "Auto select".to_string()
-                } else {
-                    gateway
-                }
-            }
-        }
+        gateway_label_for(&self.snapshot)
     }
 
     /// Prefer the live gateway reported by the backend once connected.
@@ -2385,6 +2485,12 @@ impl HomeView {
     fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let notification = self.notification.clone()?;
         let tone = notification.tone_color();
+        let has_error = self.snapshot.error.is_some();
+        let copy_label = if self.notification_copied {
+            "Copied"
+        } else {
+            "Copy error"
+        };
 
         Some(
             div()
@@ -2462,28 +2568,43 @@ impl HomeView {
                                         .child(notification.message),
                                 )
                                 .child(
-                                    div().flex().justify_end().child(
-                                        div()
-                                            .id("home-notification-details")
-                                            .h(px(24.0))
-                                            .px(px(9.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(6.0))
-                                            .border_1()
-                                            .border_color(theme::border())
-                                            .bg(theme::surface_raised())
-                                            .text_size(px(9.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(theme::text())
-                                            .cursor_pointer()
-                                            .hover(|this| this.border_color(theme::accent_line()))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.open_details(cx);
-                                            }))
-                                            .child("Details"),
-                                    ),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .gap(px(6.0))
+                                        .child(Self::copy_button(
+                                            "home-notification-copy",
+                                            copy_label,
+                                            24.0,
+                                            has_error,
+                                            HomeView::copy_error,
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("home-notification-details")
+                                                .h(px(24.0))
+                                                .px(px(9.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(6.0))
+                                                .border_1()
+                                                .border_color(theme::border())
+                                                .bg(theme::surface_raised())
+                                                .text_size(px(9.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme::text())
+                                                .cursor_pointer()
+                                                .hover(|this| {
+                                                    this.border_color(theme::accent_line())
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.open_details(cx);
+                                                }))
+                                                .child("Details"),
+                                        ),
                                 ),
                         ),
                 ),
@@ -2492,6 +2613,7 @@ impl HomeView {
 
     fn dismiss_notification(&mut self, cx: &mut Context<Self>) {
         if self.notification.take().is_some() {
+            self.notification_copied = false;
             cx.notify();
         }
     }
@@ -3617,10 +3739,36 @@ fn compact_backend_label_for(installed: bool, backend_label: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use gp_tui::client::BackendPreference;
+    use gp_tui::client::{BackendPreference, Details};
     use gp_tui::config::ClientOs;
 
     use super::*;
+
+    fn report_snapshot() -> EngineSnapshot {
+        EngineSnapshot {
+            state: VpnState::Error,
+            backend_label: "gpclient (openconnect)",
+            preference: BackendPreference::Auto,
+            installed: true,
+            active_profile: "Work".to_string(),
+            portal: "vpn.example.com".to_string(),
+            mode: ConnectMode::Gateway,
+            gateway: "gw.example.com".to_string(),
+            client_os: ClientOs::Linux,
+            username: "alice".to_string(),
+            details: Details {
+                ip: "10.20.30.40".to_string(),
+                gateway: "live-gw.example.com".to_string(),
+                gateway_ip: "203.0.113.10".to_string(),
+                protocol: "ESP".to_string(),
+                uptime: "00:12:34".to_string(),
+            },
+            gpa_active: false,
+            error: Some("gateway refused the session".to_string()),
+            has_child: true,
+            auth_cancelling: false,
+        }
+    }
 
     fn connection_draft(portal: &str, gateway: &str, mode: ConnectMode) -> ConnectionDraft {
         ConnectionDraft {
@@ -3984,6 +4132,96 @@ mod tests {
         assert!(!quit_needs_confirmation(VpnState::Error, false));
         assert!(!quit_needs_confirmation(VpnState::NoBackend, false));
         assert!(!quit_needs_confirmation(VpnState::Unknown, false));
+    }
+
+    #[test]
+    fn error_report_includes_connection_context_and_recent_logs() {
+        let snapshot = report_snapshot();
+        let logs = "10:00:00 Browser sign-in started\n10:00:05 gateway refused the session";
+        let report = format_error_report(&snapshot, logs);
+
+        assert!(report.starts_with(&format!(
+            "gp-tui v{} connection error report\n",
+            gp_tui::VERSION
+        )));
+        assert!(report.contains("Error: gateway refused the session"));
+        assert!(report.contains("State: Error"));
+        assert!(report.contains("Profile: Work"));
+        assert!(report.contains("Mode: Gateway"));
+        assert!(report.contains("Portal: vpn.example.com"));
+        assert!(report.contains("Gateway: gw.example.com"));
+        assert!(report.contains("Backend: gpclient (openconnect) · auto"));
+        assert!(report.contains("Client OS: Linux"));
+        assert!(report.contains("User: alice"));
+        assert!(report.contains("Live gateway: live-gw.example.com"));
+        assert!(report.contains("Gateway IP: 203.0.113.10"));
+        assert!(report.contains("IP: 10.20.30.40"));
+        assert!(report.contains("Protocol: ESP"));
+        assert!(report.contains("Active for: 00:12:34"));
+        assert!(report.contains("Tracked tunnel: yes"));
+        assert!(report.contains("--- Recent engine log ---"));
+        assert!(report.contains("10:00:00 Browser sign-in started"));
+        assert!(report.contains("10:00:05 gateway refused the session"));
+        assert!(!report.contains('\x1b'));
+    }
+
+    #[test]
+    fn error_report_falls_back_for_empty_context_and_logs() {
+        let mut snapshot = report_snapshot();
+        snapshot.mode = ConnectMode::Portal;
+        snapshot.gateway = "ignored.example.com".to_string();
+        snapshot.active_profile.clear();
+        snapshot.portal.clear();
+        snapshot.username.clear();
+        snapshot.details = Details::default();
+        snapshot.error = None;
+        snapshot.has_child = false;
+
+        let report = format_error_report(&snapshot, "");
+        assert!(report.contains("Error: No error recorded"));
+        assert!(report.contains("Profile: No profile"));
+        assert!(report.contains("Portal: Not configured"));
+        assert!(report.contains("Gateway: Auto select"));
+        assert!(report.contains("Live gateway: —"));
+        assert!(report.contains("Gateway IP: —"));
+        assert!(report.contains("IP: —"));
+        assert!(report.contains("Protocol: —"));
+        assert!(report.contains("Active for: —"));
+        assert!(report.contains("Tracked tunnel: no"));
+        assert!(report.contains("No engine events buffered"));
+        assert!(!report.contains("User:"));
+
+        // Gateway mode fallback uses the portal host when no gateway is set.
+        snapshot.mode = ConnectMode::Gateway;
+        snapshot.portal = "portal.example.com".to_string();
+        snapshot.gateway.clear();
+        let report = format_error_report(&snapshot, "");
+        assert!(report.contains("Gateway: portal.example.com"));
+    }
+
+    #[test]
+    fn error_report_keeps_only_the_recent_log_tail() {
+        let snapshot = report_snapshot();
+        let logs = (0..40)
+            .map(|index| format!("10:00:{index:02} entry-{index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let report = format_error_report(&snapshot, &logs);
+
+        assert!(!report.contains("entry-0\n"));
+        assert!(!report.contains("entry-9\n"));
+        assert!(report.contains("entry-10\n"));
+        assert!(report.contains("entry-39\n"));
+    }
+
+    #[test]
+    fn error_report_does_not_truncate_long_errors() {
+        let mut snapshot = report_snapshot();
+        let long_error = format!("backend failed: {}", "detail ".repeat(100));
+        snapshot.error = Some(long_error.clone());
+        let report = format_error_report(&snapshot, "");
+
+        assert!(report.contains(&format!("Error: {long_error}\n")));
     }
 
     #[test]

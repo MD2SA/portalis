@@ -102,8 +102,14 @@ Home is a fixed 360×500 window and is the normal entry point.
   details**, **Logs**, **Servers**, **Settings**, **About gp-tui** and
   **Quit**.
 - Connection Details opens a scrollable sheet with the full error, live tunnel
-  fields and the buffered engine logs, plus copy actions. It is also reachable
-  from the error notice.
+  fields and the buffered engine logs. **Copy error** sits in the sheet header
+  above the scrollable sections and copies a plain-text report with the full
+  error, the connection/tunnel context and the recent engine log tail.
+  **Copy logs** stays in the Engine log section. It is also reachable from the
+  floating failure notice.
+- Engine failures show a floating notice instead of an inline status chip. It
+  offers **Copy error** (copies the same contextual report and briefly shows
+  **Copied**) next to **Details** and a dismiss button.
 - The help button (top right) opens the About card with the project link and
   the MIT/no-affiliation notice.
 - Closing the window or choosing Quit while connected/busy asks
@@ -202,8 +208,9 @@ log buffer that Home fills from the engine and local notices.
 - **Load gpclient tail** appends the last 40 lines of
   `~/.cache/gp-tui/gpclient.log` as a one-shot load. There is no live file tail,
   search or persistence yet.
-- Connection Details reads the same buffer and keeps the full error plus copy
-  actions.
+- Connection Details reads the same buffer and keeps the full error; its
+  **Copy error** action copies a contextual report including the recent log
+  tail, while **Copy logs** copies the full buffered log.
 
 ## Configuration
 

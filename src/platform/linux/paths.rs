@@ -1,0 +1,261 @@
+//! Pure Linux path resolution for config, cache, logs and gpclient lock files.
+//!
+//! No directories or files are created here. Paths follow the XDG base
+//! directory specification with the same `~/.config/gp-tui` and
+//! `~/.cache/gp-tui` layout the terminal UI used.
+
+use std::path::PathBuf;
+
+use crate::platform::EnvSnapshot;
+
+const APP_DIR: &str = "gp-tui";
+const CONFIG_FILE: &str = "config.toml";
+const GPCLIENT_LOG_FILE: &str = "gpclient.log";
+const DIAGNOSTICS_FILE: &str = "diagnostics.txt";
+const DEFAULT_LOCK_PATHS: &[&str] = &["/run/gpclient.lock", "/var/run/gpclient.lock"];
+
+/// Resolved platform paths with injectable environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformPaths {
+    env: EnvSnapshot,
+}
+
+impl PlatformPaths {
+    /// Resolve paths against an injected environment snapshot.
+    pub fn new(env: EnvSnapshot) -> Self {
+        Self { env }
+    }
+
+    /// Resolve paths using the current process environment, falling back to
+    /// the user database (`dirs::home_dir`) when `HOME` is unset.
+    pub fn from_env() -> Self {
+        let mut env = EnvSnapshot::from_process();
+        if env.get_nonempty("HOME").is_none() {
+            if let Some(home) = dirs::home_dir() {
+                env.set("HOME", home);
+            }
+        }
+        Self::new(env)
+    }
+
+    /// Environment snapshot used for resolution.
+    pub fn env(&self) -> &EnvSnapshot {
+        &self.env
+    }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        let home = self.env.get_nonempty("HOME")?;
+        Some(PathBuf::from(home))
+    }
+
+    fn xdg_dir(&self, variable: &str) -> Option<PathBuf> {
+        let value = self.env.get_nonempty(variable)?;
+        let path = PathBuf::from(value);
+        // The XDG spec says relative values must be ignored.
+        path.is_absolute().then_some(path)
+    }
+
+    fn config_home(&self) -> Option<PathBuf> {
+        self.xdg_dir("XDG_CONFIG_HOME")
+            .or_else(|| self.home_dir().map(|home| home.join(".config")))
+    }
+
+    fn cache_home(&self) -> Option<PathBuf> {
+        self.xdg_dir("XDG_CACHE_HOME")
+            .or_else(|| self.home_dir().map(|home| home.join(".cache")))
+    }
+
+    /// `$XDG_CONFIG_HOME/gp-tui` or `~/.config/gp-tui`.
+    pub fn config_dir(&self) -> Option<PathBuf> {
+        self.config_home().map(|home| home.join(APP_DIR))
+    }
+
+    /// `.../gp-tui/config.toml`.
+    pub fn config_file(&self) -> Option<PathBuf> {
+        self.config_dir().map(|dir| dir.join(CONFIG_FILE))
+    }
+
+    /// `$XDG_CACHE_HOME/gp-tui` or `~/.cache/gp-tui`.
+    pub fn cache_dir(&self) -> Option<PathBuf> {
+        self.cache_home().map(|home| home.join(APP_DIR))
+    }
+
+    /// `.../gp-tui/gpclient.log`.
+    pub fn gpclient_log_file(&self) -> Option<PathBuf> {
+        self.cache_dir().map(|dir| dir.join(GPCLIENT_LOG_FILE))
+    }
+
+    /// `.../gp-tui/diagnostics.txt`.
+    pub fn diagnostics_file(&self) -> Option<PathBuf> {
+        self.cache_dir().map(|dir| dir.join(DIAGNOSTICS_FILE))
+    }
+
+    /// Explicit lock file override from `GP_TUI_GPCLIENT_LOCK`, if set and
+    /// non-empty.
+    pub fn gpclient_lock_override(&self) -> Option<PathBuf> {
+        self.env
+            .get_nonempty("GP_TUI_GPCLIENT_LOCK")
+            .map(PathBuf::from)
+    }
+
+    /// Candidate gpclient lock files in lookup order, deduplicated:
+    /// override, `/run/gpclient.lock`, `/var/run/gpclient.lock`.
+    pub fn gpclient_lock_candidates(&self) -> Vec<PathBuf> {
+        let mut candidates = Vec::new();
+        if let Some(override_path) = self.gpclient_lock_override() {
+            candidates.push(override_path);
+        }
+        for path in DEFAULT_LOCK_PATHS {
+            let path = PathBuf::from(path);
+            if !candidates.iter().any(|existing| existing == &path) {
+                candidates.push(path);
+            }
+        }
+        candidates
+    }
+
+    /// First lock candidate (the override when set, otherwise
+    /// `/run/gpclient.lock`).
+    pub fn primary_gpclient_lock(&self) -> Option<PathBuf> {
+        self.gpclient_lock_candidates().into_iter().next()
+    }
+}
+
+impl Default for PlatformPaths {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_xdg_directories_with_config_cache_and_files() {
+        let env = EnvSnapshot::new()
+            .with("XDG_CONFIG_HOME", "/tmp/xdg-config")
+            .with("XDG_CACHE_HOME", "/tmp/xdg-cache");
+        let paths = PlatformPaths::new(env);
+        assert_eq!(
+            paths.config_dir(),
+            Some(PathBuf::from("/tmp/xdg-config/gp-tui"))
+        );
+        assert_eq!(
+            paths.config_file(),
+            Some(PathBuf::from("/tmp/xdg-config/gp-tui/config.toml"))
+        );
+        assert_eq!(
+            paths.cache_dir(),
+            Some(PathBuf::from("/tmp/xdg-cache/gp-tui"))
+        );
+        assert_eq!(
+            paths.gpclient_log_file(),
+            Some(PathBuf::from("/tmp/xdg-cache/gp-tui/gpclient.log"))
+        );
+        assert_eq!(
+            paths.diagnostics_file(),
+            Some(PathBuf::from("/tmp/xdg-cache/gp-tui/diagnostics.txt"))
+        );
+    }
+
+    #[test]
+    fn falls_back_to_home_config_and_cache() {
+        let paths = PlatformPaths::new(EnvSnapshot::new().with("HOME", "/home/alice"));
+        assert_eq!(
+            paths.config_file(),
+            Some(PathBuf::from("/home/alice/.config/gp-tui/config.toml"))
+        );
+        assert_eq!(
+            paths.gpclient_log_file(),
+            Some(PathBuf::from("/home/alice/.cache/gp-tui/gpclient.log"))
+        );
+    }
+
+    #[test]
+    fn ignores_relative_xdg_directories() {
+        let env = EnvSnapshot::new()
+            .with("HOME", "/home/alice")
+            .with("XDG_CONFIG_HOME", "relative/config")
+            .with("XDG_CACHE_HOME", "./relative-cache");
+        let paths = PlatformPaths::new(env);
+        assert_eq!(
+            paths.config_dir(),
+            Some(PathBuf::from("/home/alice/.config/gp-tui"))
+        );
+        assert_eq!(
+            paths.cache_dir(),
+            Some(PathBuf::from("/home/alice/.cache/gp-tui"))
+        );
+    }
+
+    #[test]
+    fn missing_home_and_xdg_return_none() {
+        let paths = PlatformPaths::new(EnvSnapshot::new());
+        assert_eq!(paths.config_dir(), None);
+        assert_eq!(paths.config_file(), None);
+        assert_eq!(paths.cache_dir(), None);
+        assert_eq!(paths.gpclient_log_file(), None);
+        assert_eq!(paths.diagnostics_file(), None);
+    }
+
+    #[test]
+    fn lock_candidates_use_override_first_and_dedup() {
+        let default_paths = PlatformPaths::new(EnvSnapshot::new());
+        assert_eq!(
+            default_paths.gpclient_lock_candidates(),
+            vec![
+                PathBuf::from("/run/gpclient.lock"),
+                PathBuf::from("/var/run/gpclient.lock"),
+            ]
+        );
+        assert_eq!(default_paths.gpclient_lock_override(), None);
+
+        let custom =
+            PlatformPaths::new(EnvSnapshot::new().with("GP_TUI_GPCLIENT_LOCK", "/tmp/custom.lock"));
+        assert_eq!(
+            custom.gpclient_lock_candidates(),
+            vec![
+                PathBuf::from("/tmp/custom.lock"),
+                PathBuf::from("/run/gpclient.lock"),
+                PathBuf::from("/var/run/gpclient.lock"),
+            ]
+        );
+        assert_eq!(
+            custom.primary_gpclient_lock(),
+            Some(PathBuf::from("/tmp/custom.lock"))
+        );
+
+        let deduped = PlatformPaths::new(
+            EnvSnapshot::new().with("GP_TUI_GPCLIENT_LOCK", "/run/gpclient.lock"),
+        );
+        assert_eq!(
+            deduped.gpclient_lock_candidates(),
+            vec![
+                PathBuf::from("/run/gpclient.lock"),
+                PathBuf::from("/var/run/gpclient.lock"),
+            ]
+        );
+
+        let empty = PlatformPaths::new(EnvSnapshot::new().with("GP_TUI_GPCLIENT_LOCK", ""));
+        assert_eq!(empty.gpclient_lock_override(), None);
+        assert_eq!(empty.gpclient_lock_candidates().len(), 2);
+    }
+
+    #[test]
+    fn paths_are_pure_and_do_not_create_directories() {
+        let dir = crate::platform::linux::test_support::TempDir::new("paths-pure");
+        let root = dir.path();
+        let env = EnvSnapshot::new()
+            .with("HOME", root.join("home"))
+            .with("XDG_CONFIG_HOME", root.join("cfg"))
+            .with("XDG_CACHE_HOME", root.join("cache"));
+        let paths = PlatformPaths::new(env);
+        let _ = paths.config_file();
+        let _ = paths.gpclient_log_file();
+        let _ = paths.diagnostics_file();
+        assert!(!root.join("home").exists());
+        assert!(!root.join("cfg").exists());
+        assert!(!root.join("cache").exists());
+    }
+}

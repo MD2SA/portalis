@@ -14,6 +14,10 @@ const GPCLIENT_LOG_FILE: &str = "gpclient.log";
 const DIAGNOSTICS_FILE: &str = "diagnostics.txt";
 /// Application id gpauth (globalprotect-openconnect) uses for its data dirs.
 const GPAUTH_APP_ID: &str = "com.yuezk.gpauth";
+/// Per-user directory where the official GlobalProtect agent (PanGPA) writes
+/// its logs.
+const OFFICIAL_LOG_DIR: &str = ".GlobalProtect";
+const OFFICIAL_LOG_FILES: &[&str] = &["PanGPA.log"];
 const DEFAULT_LOCK_PATHS: &[&str] = &["/run/gpclient.lock", "/var/run/gpclient.lock"];
 
 /// Resolved platform paths with injectable environment.
@@ -115,6 +119,47 @@ impl PlatformPaths {
         self.cache_dir().map(|dir| dir.join(DIAGNOSTICS_FILE))
     }
 
+    /// User-readable logs of the official GlobalProtect agent
+    /// (`~/.GlobalProtect/PanGPA.log`). The service log lives in a root-owned
+    /// directory and is reached through `collect-log` instead.
+    pub fn official_log_files(&self) -> Vec<PathBuf> {
+        self.home_dir()
+            .map(|home| {
+                OFFICIAL_LOG_FILES
+                    .iter()
+                    .map(|name| home.join(OFFICIAL_LOG_DIR).join(name))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Where exported files go when no save dialog is available:
+    /// `$XDG_DOWNLOAD_DIR`, then `~/Downloads`, then `$HOME`.
+    ///
+    /// `XDG_DOWNLOAD_DIR` is normally defined in `user-dirs.dirs`; callers that
+    /// want that file honoured should pass it through [`Self::download_dir_with`].
+    pub fn download_dir(&self) -> Option<PathBuf> {
+        let user_dirs = self
+            .config_home()
+            .and_then(|home| std::fs::read_to_string(home.join("user-dirs.dirs")).ok());
+        self.download_dir_with(user_dirs.as_deref())
+    }
+
+    /// Pure variant of [`Self::download_dir`] with the `user-dirs.dirs`
+    /// content injected.
+    pub fn download_dir_with(&self, user_dirs: Option<&str>) -> Option<PathBuf> {
+        if let Some(path) = self.xdg_dir("XDG_DOWNLOAD_DIR") {
+            return Some(path);
+        }
+        let home = self.home_dir()?;
+        if let Some(path) =
+            user_dirs.and_then(|text| parse_user_dir(text, "XDG_DOWNLOAD_DIR", &home))
+        {
+            return Some(path);
+        }
+        Some(home.join("Downloads"))
+    }
+
     /// Explicit lock file override from `GP_TUI_GPCLIENT_LOCK`, if set and
     /// non-empty.
     pub fn gpclient_lock_override(&self) -> Option<PathBuf> {
@@ -150,6 +195,22 @@ impl Default for PlatformPaths {
     fn default() -> Self {
         Self::from_env()
     }
+}
+
+/// Parse one `KEY="$HOME/dir"` entry of `user-dirs.dirs`.
+fn parse_user_dir(text: &str, key: &str, home: &std::path::Path) -> Option<PathBuf> {
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        let value = line.strip_prefix(key)?.trim_start().strip_prefix('=')?;
+        let value = value.trim().trim_matches('"');
+        let path = if let Some(rest) = value.strip_prefix("$HOME") {
+            home.join(rest.trim_start_matches('/'))
+        } else {
+            PathBuf::from(value)
+        };
+        // `XDG_DOWNLOAD_DIR="$HOME/"` means "disabled": fall back.
+        (path.is_absolute() && path != home).then_some(path)
+    })
 }
 
 #[cfg(test)]
@@ -313,5 +374,41 @@ mod tests {
         assert!(!root.join("home").exists());
         assert!(!root.join("cfg").exists());
         assert!(!root.join("cache").exists());
+    }
+
+    #[test]
+    fn official_logs_and_download_dir_resolve_from_home() {
+        let paths = PlatformPaths::new(EnvSnapshot::new().with("HOME", "/home/alice"));
+        assert_eq!(
+            paths.official_log_files(),
+            vec![PathBuf::from("/home/alice/.GlobalProtect/PanGPA.log")]
+        );
+        assert_eq!(
+            paths.download_dir_with(None),
+            Some(PathBuf::from("/home/alice/Downloads"))
+        );
+        let user_dirs = "# comment\nXDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n";
+        assert_eq!(
+            paths.download_dir_with(Some(user_dirs)),
+            Some(PathBuf::from("/home/alice/Téléchargements"))
+        );
+        assert_eq!(
+            paths.download_dir_with(Some("XDG_DOWNLOAD_DIR=\"$HOME/\"")),
+            Some(PathBuf::from("/home/alice/Downloads"))
+        );
+
+        let env_override = PlatformPaths::new(
+            EnvSnapshot::new()
+                .with("HOME", "/home/alice")
+                .with("XDG_DOWNLOAD_DIR", "/data/dl"),
+        );
+        assert_eq!(
+            env_override.download_dir_with(Some(user_dirs)),
+            Some(PathBuf::from("/data/dl"))
+        );
+
+        let empty = PlatformPaths::new(EnvSnapshot::new());
+        assert!(empty.official_log_files().is_empty());
+        assert_eq!(empty.download_dir_with(None), None);
     }
 }

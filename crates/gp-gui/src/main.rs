@@ -4,8 +4,8 @@
 //! TUI. Home owns connect, disconnect, cancel sign-in and the sudo prompt, shows
 //! connection details with the shared buffered log, and guards quitting while a
 //! tunnel is active. Settings edits the active profile; Servers lists and
-//! activates saved profiles; Logs renders the same buffer plus the free
-//! backend's on-demand `gpclient.log` tail.
+//! activates saved profiles; Logs renders the same buffer interleaved with a
+//! live tail of the backend's own log files.
 
 mod assets;
 mod config;
@@ -181,6 +181,9 @@ fn main() {
             // One bounded in-memory log history shared by Home Details and the
             // Logs window.
             let logs = cx.new(|_| LogStore::new());
+            // Follow the backend log files from launch so a failed attempt is
+            // still in the history when Logs is opened later.
+            logs.update(cx, |logs, cx| logs.start_tailing(cx));
             // Home is always the entry point. `--settings` opens Settings on top
             // so its "Back to Home" action is truthful rather than closing the
             // only window.

@@ -2,7 +2,7 @@
 
 use crate::backend::{
     combine_bytes, error_message, lines, parse_details, parse_ssl_only, parse_status, Backend,
-    BackendError, Details, Snapshot, VpnBackend,
+    BackendError, BackendLogFile, Details, Snapshot, VpnBackend,
 };
 use crate::connection::AuthControl;
 use crate::platform::{
@@ -290,6 +290,21 @@ impl VpnBackend for OfficialBackend {
 
     fn collect_log(&self) -> Result<String, BackendError> {
         OfficialBackend::collect_log(self)
+    }
+
+    fn log_files(&self) -> Vec<BackendLogFile> {
+        self.platform
+            .paths
+            .official_log_files()
+            .into_iter()
+            .map(|path| BackendLogFile {
+                label: path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "GlobalProtect".to_string()),
+                path,
+            })
+            .collect()
     }
 
     fn ssl_only_status(&self) -> Result<bool, BackendError> {

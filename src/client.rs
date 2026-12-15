@@ -4,7 +4,7 @@
 //! `engine.rs` and the GPUI shell while all OS/tool access now lives in
 //! [`crate::backend`] and [`crate::platform`].
 
-use crate::backend::{default_catalog, BackendError};
+use crate::backend::{default_catalog, BackendError, VpnBackend};
 use crate::config::ConnectTarget;
 use crate::connection::AuthControl;
 use std::path::PathBuf;
@@ -13,8 +13,8 @@ use std::sync::Arc;
 pub use crate::backend::gpclient::parse_tun_ip;
 pub use crate::backend::{
     clean_output, parse_details, parse_ssl_only, parse_status, sudo_needs_password, AuthResult,
-    Backend, BackendPreference, Details, GpclientEarlyExit, GpclientStart, Snapshot,
-    AUTH_CANCELLED,
+    Backend, BackendLogFile, BackendPreference, Details, GpclientEarlyExit, GpclientStart,
+    Snapshot, AUTH_CANCELLED,
 };
 
 fn error_string(error: BackendError) -> String {
@@ -153,6 +153,25 @@ pub fn gpclient_disconnect() -> Result<(), String> {
 /// Cache log path for `gpclient`.
 pub fn gpclient_log_path() -> Option<PathBuf> {
     default_catalog().gpclient().gpclient_log_path()
+}
+
+/// Every backend log file a viewer can follow: the gpclient cache log and
+/// the official agent's user log, whichever backend is installed. Paths are
+/// resolved through the platform layer and may not exist yet.
+pub fn log_files() -> Vec<BackendLogFile> {
+    let catalog = default_catalog();
+    let mut files = catalog.gpclient().log_files();
+    for file in catalog.official().log_files() {
+        if !files.iter().any(|existing| existing.path == file.path) {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// Directory used for exports when no save dialog is available.
+pub fn download_dir() -> Option<PathBuf> {
+    crate::platform::PlatformPaths::from_env().download_dir()
 }
 
 /// Last `max` lines of the `gpclient` cache log.

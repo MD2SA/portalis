@@ -379,6 +379,26 @@ pub trait VpnBackend: Send + Sync {
     fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
         Err(unsupported_operation(self.kind(), "clear_credentials"))
     }
+
+    /// Plain-text log files this backend writes that a log viewer can follow.
+    /// Paths may not exist yet; followers must tolerate that.
+    fn log_files(&self) -> Vec<BackendLogFile> {
+        self.gpclient_log_path()
+            .map(|path| BackendLogFile {
+                label: "gpclient".to_string(),
+                path,
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
+/// One followable backend log file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendLogFile {
+    /// Short source label shown in the log viewer (`gpclient`, `PanGPA`).
+    pub label: String,
+    pub path: PathBuf,
 }
 
 /// Detect which backend is available using injected platform tools.

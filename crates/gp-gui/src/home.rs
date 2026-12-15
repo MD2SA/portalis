@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::config::{ConfigStore, ConnectionDraft};
-use crate::logs::{LogBuffer, LogStore};
+use crate::logs::{LogBuffer, LogLevel, LogStore};
 use crate::theme;
 use crate::ui;
 use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
@@ -466,7 +466,7 @@ impl HomeEvents {
                     prompt.busy = false;
                     prompt.error = Some(message.clone());
                 }
-                logs.push_now(format!("Error: {message}"));
+                logs.push_engine_now(LogLevel::Error, format!("Error: {message}"));
             }
             EngineEvent::Log(line) => logs.push_now(line.clone()),
             EngineEvent::SessionExpiring { warning, .. } => {
@@ -494,9 +494,9 @@ impl HomeEvents {
                 if *state != VpnState::WaitingSudo {
                     self.prompt = None;
                 }
-                if *state == VpnState::WaitingBrowser {
-                    logs.push_now("Waiting for browser sign-in");
-                }
+                // Every transition is recorded so the Logs window shows the
+                // engine timeline next to the backend's own output.
+                logs.push_engine_now(LogLevel::Info, format!("State → {}", state.label()));
             }
         }
     }
@@ -608,14 +608,6 @@ fn gateway_label_for(snapshot: &EngineSnapshot) -> String {
 /// no config secrets or sudo prompt content are reachable from here.
 fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
     let error = snapshot.error.as_deref().unwrap_or("No error recorded");
-    let profile = display_or(&snapshot.active_profile, "No profile");
-    let portal = display_or(&snapshot.portal, "Not configured");
-    let gateway = gateway_label_for(snapshot);
-    let backend = format!(
-        "{} · {}",
-        snapshot.backend_label,
-        snapshot.preference.label()
-    );
 
     let mut report = String::new();
     report.push_str(&format!(
@@ -628,6 +620,40 @@ fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
         std::env::consts::ARCH
     ));
     report.push_str(&format!("Error: {error}\n\n"));
+    report.push_str(&format_report_context(snapshot));
+    report.push_str("\n--- Recent engine log ---\n");
+
+    let lines: Vec<&str> = logs
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.is_empty() {
+        report.push_str("No engine events buffered\n");
+    } else {
+        let start = lines.len().saturating_sub(ERROR_REPORT_LOG_LINES);
+        for line in &lines[start..] {
+            report.push_str(line);
+            report.push('\n');
+        }
+    }
+
+    report
+}
+
+/// Connection context shared by the **Copy error** report and the Logs
+/// export header: state, profile, endpoints, backend and live tunnel fields.
+/// Only reads [`EngineSnapshot`], so no config secrets are reachable.
+pub(crate) fn format_report_context(snapshot: &EngineSnapshot) -> String {
+    let profile = display_or(&snapshot.active_profile, "No profile");
+    let portal = display_or(&snapshot.portal, "Not configured");
+    let gateway = gateway_label_for(snapshot);
+    let backend = format!(
+        "{} · {}",
+        snapshot.backend_label,
+        snapshot.preference.label()
+    );
+
+    let mut report = String::new();
     report.push_str(&format!("State: {}\n", snapshot.state.label()));
     report.push_str(&format!("Profile: {profile}\n"));
     report.push_str(&format!("Mode: {}\n", mode_label(snapshot.mode)));
@@ -659,22 +685,6 @@ fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
         "Tracked tunnel: {}\n",
         if snapshot.has_child { "yes" } else { "no" }
     ));
-    report.push_str("\n--- Recent engine log ---\n");
-
-    let lines: Vec<&str> = logs
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    if lines.is_empty() {
-        report.push_str("No engine events buffered\n");
-    } else {
-        let start = lines.len().saturating_sub(ERROR_REPORT_LOG_LINES);
-        for line in &lines[start..] {
-            report.push_str(line);
-            report.push('\n');
-        }
-    }
-
     report
 }
 
@@ -1093,6 +1103,7 @@ impl HomeView {
         });
         let home_events = &mut self.events;
         let change = self.logs.update(cx, |store, cx| {
+            store.set_snapshot(snapshot.clone());
             store.mutate(cx, |logs| {
                 home_events.apply_update(snapshot.state, sudo_purpose, &events, logs)
             })
@@ -1358,7 +1369,7 @@ impl HomeView {
             return;
         }
         let logs = self.logs.read(cx).text();
-        let report = format_error_report(&self.snapshot, &logs);
+        let report = gp_tui::redact::redact(&format_error_report(&self.snapshot, &logs));
         cx.write_to_clipboard(ClipboardItem::new_string(report));
         self.details_feedback = Some("Error report copied to clipboard".to_string());
         if self.notification.is_some() && !self.details_open {
@@ -1538,7 +1549,7 @@ impl HomeView {
         if logs.is_empty() {
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(logs));
+        cx.write_to_clipboard(ClipboardItem::new_string(gp_tui::redact::redact(&logs)));
         self.details_feedback = Some("Logs copied to clipboard".to_string());
         cx.notify();
     }

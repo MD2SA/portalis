@@ -1,10 +1,5 @@
 //! Desktop integration: tray icon, notifications, theme following and launch
 //! behaviour.
-//!
-//! [`Desktop`] is a GPUI global that owns the long-lived Home entity, so Home
-//! (and its engine worker) survives its window being closed to the tray. All
-//! D-Bus work runs on background threads; this module only drains their
-//! channels on a short UI timer.
 
 pub mod autostart;
 pub mod notify;
@@ -27,11 +22,8 @@ use self::notify::{Notice, Notifier};
 use self::prefs::DesktopPrefs;
 use self::tray::{TrayCommand, TrayLink, TrayModel, TraySpawn};
 
-/// How often tray commands and portal changes are moved onto the UI thread.
 const PUMP_INTERVAL: Duration = Duration::from_millis(100);
-/// Startup wait for the first portal answer, to avoid a dark-to-light flash.
 const PORTAL_STARTUP_WAIT: Duration = Duration::from_millis(300);
-/// Give up on "connect on launch" if the backend never reports a state.
 const LAUNCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Desktop {
@@ -43,7 +35,6 @@ pub struct Desktop {
     notifier: Notifier,
     home: Entity<HomeView>,
     home_window: Option<WindowHandle<HomeView>>,
-    /// A window is being created; avoids duplicates while the open is pending.
     home_opening: bool,
     last_model: Option<TrayModel>,
     launch_connect: Option<std::time::Instant>,
@@ -51,8 +42,7 @@ pub struct Desktop {
 
 impl Global for Desktop {}
 
-/// Build Home, start the tray/portal/notification threads and open the first
-/// window(s). `settings_only` mirrors the `--settings` flag.
+/// Build Home, start the tray/portal/notification threads and open the first window(s).
 pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, settings_only: bool) {
     let prefs = DesktopPrefs::load();
 
@@ -94,7 +84,6 @@ pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, se
         launch_connect,
     });
 
-    // Profile renames/additions change the tray's profile submenu.
     cx.observe(&store, |_, cx| publish_from_home(cx)).detach();
     publish_from_home(cx);
 
@@ -113,7 +102,6 @@ pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, se
 }
 
 fn pump(cx: &mut App) {
-    // Theme changes from the portal.
     let mut portal_changed = false;
     {
         let desktop = cx.global_mut::<Desktop>();
@@ -126,7 +114,6 @@ fn pump(cx: &mut App) {
         apply_theme(cx);
     }
 
-    // Late tray registration (slow session start).
     let mut tray_arrived = false;
     {
         let desktop = cx.global_mut::<Desktop>();

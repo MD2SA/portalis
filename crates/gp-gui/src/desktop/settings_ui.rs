@@ -8,8 +8,6 @@ use crate::settings::SettingsView;
 use crate::theme::{self, ThemeMode};
 use crate::ui;
 
-/// Segmented control. `apply` runs on click and may fail with a message that
-/// is logged (the control then simply keeps its old state on next render).
 fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: &[(T, &'static str)],

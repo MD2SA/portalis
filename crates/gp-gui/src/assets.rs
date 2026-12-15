@@ -1,8 +1,5 @@
 //! Embedded fonts and SVG icons.
 //!
-//! Assets are compiled into the binary so the app runs from any working
-//! directory. `assets/fonts/LICENSE-Inter.txt` and
-//! `assets/icons/LICENSE-Lucide.txt` ship the upstream notices.
 
 use std::borrow::Cow;
 
@@ -127,8 +124,7 @@ impl AssetSource for Assets {
     }
 }
 
-/// Register the bundled UI face. GPUI falls back to system fonts when this is
-/// unavailable.
+/// Register the bundled UI face.
 pub fn load_fonts(cx: &App) {
     let fonts = vec![
         Cow::Borrowed(FONT_REGULAR),

@@ -1,9 +1,5 @@
 //! Native desktop notifications (`org.freedesktop.Notifications`).
 //!
-//! [`NoticeTracker`] is the pure decision logic: it watches engine updates and
-//! decides which transitions deserve a notification. [`Notifier`] delivers them
-//! on its own thread so a slow or missing notification daemon never blocks the
-//! UI.
 
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -15,21 +11,10 @@ use gp_tui::model::VpnState;
 /// Something worth telling the user while the window may be hidden.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
-    Connected {
-        target: String,
-    },
-    /// An established tunnel went away without the user asking.
-    Dropped {
-        reason: Option<String>,
-    },
-    /// A connect attempt or live operation failed.
-    Failed {
-        message: String,
-    },
-    /// The gateway session ends soon (`EngineEvent::SessionExpiring`).
-    SessionExpiring {
-        minutes: u64,
-    },
+    Connected { target: String },
+    Dropped { reason: Option<String> },
+    Failed { message: String },
+    SessionExpiring { minutes: u64 },
 }
 
 impl Notice {
@@ -74,15 +59,11 @@ impl Notice {
 #[derive(Debug, Default)]
 pub struct NoticeTracker {
     connected: bool,
-    /// Last failure already notified, so a persistent error repeated by
-    /// consecutive updates is reported once.
     last_failure: Option<String>,
 }
 
 impl NoticeTracker {
-    /// `user_stop` is true while the latest user command was Disconnect or
-    /// Cancel: the resulting disconnect or cancellation error is expected and
-    /// must stay silent.
+    /// `user_stop` is true while the latest user command was Disconnect or Cancel.
     pub fn observe(
         &mut self,
         state: VpnState,
@@ -136,15 +117,13 @@ impl NoticeTracker {
         notices
     }
 
-    /// A new user Connect starts a fresh attempt: the same error may be
-    /// reported again.
+    /// A new user Connect starts a fresh attempt.
     pub fn reset_failure(&mut self) {
         self.last_failure = None;
     }
 }
 
-/// Fire-and-forget delivery thread. Each notice replaces the previous one so
-/// a flapping connection does not stack popups.
+/// Fire-and-forget delivery thread.
 pub struct Notifier {
     tx: Sender<Notice>,
 }
@@ -216,7 +195,6 @@ mod tests {
             .observe(VpnState::Connecting, &[], false, "vpn")
             .is_empty());
         connected(&mut tracker);
-        // Later polls of the same state stay quiet.
         assert!(tracker
             .observe(VpnState::Connected, &[], false, "vpn")
             .is_empty());
@@ -258,7 +236,6 @@ mod tests {
                 reason: Some("gpclient exited".to_string())
             }]
         );
-        // The same persistent error on the next poll is not repeated.
         assert!(tracker
             .observe(
                 VpnState::Error,

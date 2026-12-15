@@ -1,8 +1,5 @@
 //! Small shared visual primitives.
 //!
-//! These encode the spacing, radii and control shapes from the visual
-//! prototype. Interactive controls are only kept where the production shell
-//! has a real action behind them.
 
 use gpui::prelude::*;
 use gpui::{div, px, svg, App, ClickEvent, Div, Hsla, SharedString, Stateful, Window};
@@ -123,8 +120,7 @@ pub fn setting_row(
         .child(div().flex_none().child(control))
 }
 
-/// A value shown in place of an editable control. Values come from the real
-/// config and are deliberately plain text, not styled form fields.
+/// A value shown in place of an editable control.
 pub fn read_only_value(value: impl Into<SharedString>, max_width: f32) -> Div {
     div()
         .max_w(px(max_width))

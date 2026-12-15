@@ -1,9 +1,5 @@
 //! StatusNotifierItem tray icon (KDE, GNOME with AppIndicator, waybar, …).
 //!
-//! `ksni` runs the D-Bus service on its own thread. Menu clicks are turned into
-//! [`TrayCommand`]s on a channel that the GPUI side drains; model updates go
-//! the other way through a small updater thread, so the UI thread never waits
-//! on D-Bus.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::OnceLock;
@@ -17,9 +13,7 @@ use ksni::menu::{MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 /// What the user picked in the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayCommand {
-    /// Same as clicking Home's main button (Connect / Disconnect / Cancel).
     Primary,
-    /// `None` selects No profile.
     SelectProfile(Option<String>),
     ShowWindow,
     Quit,
@@ -49,7 +43,6 @@ impl TrayIconKind {
         }
     }
 
-    /// Fill color as 0xRRGGBB.
     fn color(self) -> u32 {
         match self {
             TrayIconKind::Disconnected => 0x9ca3af,
@@ -149,15 +142,11 @@ impl ksni::Tray for GpTray {
         }
     }
 
-    /// The panel went away (for example waybar restarted). Bring Home back so
-    /// a hidden window is never stranded; the item re-registers on its own
-    /// once a host returns.
     fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
         self.send(TrayCommand::ShowWindow);
         true
     }
 
-    /// Left click toggles nothing destructive: it just brings Home back.
     fn activate(&mut self, _x: i32, _y: i32) {
         self.send(TrayCommand::ShowWindow);
     }
@@ -242,9 +231,7 @@ impl TrayLink {
 /// Outcome of the registration attempt, reported back to the UI thread.
 pub type TraySpawn = Result<TrayLink, String>;
 
-/// Register the tray off the UI thread. The result arrives on the returned
-/// channel; registration fails cleanly when no StatusNotifierWatcher/host
-/// exists (plain GNOME without the AppIndicator extension, bare compositors).
+/// Register the tray off the UI thread.
 pub fn spawn() -> Receiver<TraySpawn> {
     let (result_tx, result_rx) = mpsc::channel();
     let _ = thread::Builder::new()
@@ -285,8 +272,7 @@ pub fn spawn() -> Receiver<TraySpawn> {
     result_rx
 }
 
-/// How long startup waits for the tray before deciding whether Home can
-/// start hidden. Registration is normally a few milliseconds.
+/// How long startup waits for the tray before deciding whether Home can start hidden.
 pub const STARTUP_WAIT: Duration = Duration::from_millis(1500);
 
 const ICON_SIZES: [i32; 3] = [22, 32, 48];
@@ -310,8 +296,6 @@ fn icons(kind: TrayIconKind) -> &'static [ksni::Icon] {
     &cache[kind.index()]
 }
 
-/// Draw the status glyph: a filled disc (connected/error), a ring with a dot
-/// (connecting) or a plain ring (disconnected). ARGB32, network byte order.
 fn render_icon(kind: TrayIconKind, size: i32) -> ksni::Icon {
     let n = size as f32;
     let center = n / 2.0;
@@ -331,7 +315,6 @@ fn render_icon(kind: TrayIconKind, size: i32) -> ksni::Icon {
             let dx = x as f32 + 0.5 - center;
             let dy = y as f32 + 0.5 - center;
             let d = (dx * dx + dy * dy).sqrt();
-            // Antialiased coverage of a disc of radius `radius`.
             let disc = |radius: f32| (radius - d + 0.5).clamp(0.0, 1.0);
             let ring = disc(outer) * (1.0 - disc(outer - stroke));
             let alpha = match kind {
@@ -395,7 +378,6 @@ mod tests {
         for kind in kinds {
             for icon in icons(kind) {
                 assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
-                // Corners are transparent, the shape is not.
                 assert_eq!(icon.data[0], 0);
                 assert!(icon.data.chunks(4).any(|px| px[0] == 255));
             }

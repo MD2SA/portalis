@@ -1,9 +1,5 @@
 //! Production Home window.
 //!
-//! The visual composition comes from the static prototype and the values come
-//! from a live [`EngineSnapshot`]. A dedicated worker thread owns the engine and
-//! receives commands over a channel; this view only holds a snapshot and the
-//! worker handle, and drains updates on a short UI timer.
 
 use std::time::{Duration, Instant};
 
@@ -22,14 +18,8 @@ use crate::theme;
 use crate::ui;
 use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
 
-/// How often the GUI drains finished engine work. The worker itself polls the
-/// backend on the 2s active / 5s idle cadence; this timer only moves messages
-/// across the thread boundary.
 const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
-/// How long "Disconnect and quit" waits for the worker to report a clean
-/// shutdown before returning to the confirmation instead of dropping a tunnel.
 const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Home's editable address card is as wide as the 360px window content.
 const ADDRESS_CARD_WIDTH: f32 = 320.0;
 const ADDRESS_CARD_HEIGHT: f32 = 44.0;
 const ADDRESS_FIELD_TEXT_SIZE: f32 = 12.5;
@@ -39,9 +29,7 @@ const ADDRESS_FIELD_GAP: f32 = 9.0;
 const ADDRESS_CARET_WIDTH: f32 = 1.5;
 const ADDRESS_SCROLL_PAD: f32 = 2.0;
 const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
-/// Maximum number of recent buffered engine log lines copied in an error report.
 const ERROR_REPORT_LOG_LINES: usize = 30;
-/// Public repository, opened from the discreet star action.
 const GITHUB_REPO_URL: &str = "https://github.com/MD2SA/gp-arch";
 
 /// What the primary button should send to the worker.
@@ -60,13 +48,7 @@ pub struct PrimaryAction {
     pub enabled: bool,
 }
 
-/// Pure state -> primary action mapping, kept separate for tests and so the
-/// click handler can never act on a stale label.
-///
-/// `has_child` comes from [`EngineSnapshot::has_child`]. A tracked tunnel child
-/// outlives a visible `Error` or stale `Disconnected` state, so it must still
-/// offer Disconnect instead of starting a second Connect. `auth_cancelling`
-/// disables the button while a requested sign-in cancellation is winding down.
+/// Pure state -> primary action mapping, kept separate for tests and so the click handler can never act on a stale label.
 pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -> PrimaryAction {
     match state {
         VpnState::Connected => PrimaryAction {
@@ -89,7 +71,6 @@ pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -
             label: "Waiting for sudo",
             enabled: false,
         },
-        // Connecting is cancellable, before any generic tracked-child branch.
         VpnState::Connecting => PrimaryAction {
             command: Some(PrimaryCommand::CancelAuth),
             label: "Cancel",
@@ -135,7 +116,6 @@ fn state_title_label(state: VpnState, auth_cancelling: bool) -> &'static str {
     }
 }
 
-/// Address shown in Home's editable card for the current mode.
 fn displayed_address(draft: &ConnectionDraft) -> String {
     match draft.mode {
         ConnectMode::Portal => draft.portal.clone(),
@@ -149,7 +129,6 @@ fn displayed_address(draft: &ConnectionDraft) -> String {
     }
 }
 
-/// Whether the typed address differs from the normalized store value.
 fn address_is_dirty(typed: &str, stored: &str) -> bool {
     normalize_server(typed) != normalize_server(stored)
 }
@@ -161,7 +140,6 @@ fn empty_address_message(mode: ConnectMode) -> &'static str {
     }
 }
 
-/// Horizontal pixel offset for a single-line field so the caret stays visible.
 fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
     let viewport = viewport_width.max(1.0);
     if text_width + ADDRESS_CARET_WIDTH <= viewport {
@@ -173,12 +151,10 @@ fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -
     centred.clamp(0.0, max_offset)
 }
 
-/// Single-line editable address field backed by a byte cursor and focus handle.
 struct AddressField {
     value: String,
     cursor: usize,
     focus: FocusHandle,
-    /// Store-derived displayed address at the last config sync.
     synced: String,
     error: Option<String>,
 }
@@ -262,16 +238,12 @@ impl AddressField {
     }
 }
 
-/// Whether closing the Home window may leave a tunnel (or a connection
-/// operation that owns a child process) behind.
+/// Whether closing the Home window may leave a tunnel (or a connection operation that owns a child process) behind.
 pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
-/// The open sudo prompt. `password` only lives here until Submit moves it into
-/// the worker command channel; it is never logged or copied into the snapshot.
-///
-/// Deliberately not `Debug`: a derived formatter would print the password.
+/// The open sudo prompt.
 #[derive(PartialEq, Eq)]
 pub struct SudoPrompt {
     pub purpose: SudoPurpose,
@@ -324,8 +296,7 @@ impl NotificationTone {
     }
 }
 
-/// Compact, dismissible failure notice shown over Home content instead of
-/// taking permanent layout height inline.
+/// Compact, dismissible failure notice shown over Home content instead of taking permanent layout height inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeNotification {
     pub tone: NotificationTone,
@@ -356,12 +327,6 @@ impl HomeNotification {
     }
 }
 
-/// Reconcile the floating failure notification with one worker update.
-///
-/// New `EngineEvent::Error` text always shows (or replaces) the notice. Polls
-/// that repeat the same `snapshot.error` do not reopen a dismissed notice, and
-/// a cleared error resets the tracker so a later failure shows again. Sudo
-/// failures stay in the prompt modal instead of surfacing as a toast.
 fn reconcile_notification(
     notification: &mut Option<HomeNotification>,
     last_error: &mut Option<String>,
@@ -412,17 +377,13 @@ fn reconcile_notification(
 }
 
 /// Reducer for engine events that do not belong in the immutable snapshot:
-/// the sudo prompt. Every engine log line and local status transition is
-/// appended to the shared [`LogBuffer`] so Home Details and the Logs window
-/// always render the same history.
 #[derive(Default)]
 pub struct HomeEvents {
     pub prompt: Option<SudoPrompt>,
 }
 
 impl HomeEvents {
-    /// Apply a worker update and report whether the sudo prompt appeared or
-    /// disappeared because of it.
+    /// Apply a worker update and report whether the sudo prompt appeared or disappeared because of it.
     pub fn apply_update(
         &mut self,
         state: VpnState,
@@ -494,16 +455,11 @@ impl HomeEvents {
                 if *state != VpnState::WaitingSudo {
                     self.prompt = None;
                 }
-                // Every transition is recorded so the Logs window shows the
-                // engine timeline next to the backend's own output.
                 logs.push_engine_now(LogLevel::Info, format!("State → {}", state.label()));
             }
         }
     }
 
-    /// A poll can report `WaitingSudo` without a fresh event (for example when
-    /// the GUI starts while the TUI is already waiting). Use the worker's
-    /// `sudo_purpose` to open the prompt in that case.
     fn sync_prompt(&mut self, state: VpnState, sudo_purpose: Option<SudoPurpose>) {
         if state != VpnState::WaitingSudo {
             self.prompt = None;
@@ -517,8 +473,6 @@ impl HomeEvents {
     }
 }
 
-/// Progress of "Disconnect and quit": the worker was asked to cancel or
-/// disconnect and Home waits for a snapshot with no tracked child.
 #[derive(Debug, Clone, Copy)]
 struct QuitPending {
     started: Instant,
@@ -571,8 +525,6 @@ fn display_or(value: &str, fallback: &str) -> String {
     }
 }
 
-/// Gateway as the TUI resolves it: the profile gateway, falling back to the
-/// portal host in direct-gateway mode.
 fn effective_gateway_for(snapshot: &EngineSnapshot) -> String {
     if !snapshot.gateway.trim().is_empty() {
         snapshot.gateway.clone()
@@ -600,12 +552,6 @@ fn gateway_label_for(snapshot: &EngineSnapshot) -> String {
     }
 }
 
-/// Build the plain-text report copied by the Home **Copy error** actions.
-///
-/// Includes the untruncated failure, the connection context shown in
-/// Connection Details and the tail of the shared engine log so the report can
-/// be pasted into an issue or chat. Only uses [`EngineSnapshot`] and log text:
-/// no config secrets or sudo prompt content are reachable from here.
 fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
     let error = snapshot.error.as_deref().unwrap_or("No error recorded");
 
@@ -640,9 +586,6 @@ fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
     report
 }
 
-/// Connection context shared by the **Copy error** report and the Logs
-/// export header: state, profile, endpoints, backend and live tunnel fields.
-/// Only reads [`EngineSnapshot`], so no config secrets are reachable.
 pub(crate) fn format_report_context(snapshot: &EngineSnapshot) -> String {
     let profile = display_or(&snapshot.active_profile, "No profile");
     let portal = display_or(&snapshot.portal, "Not configured");
@@ -688,7 +631,6 @@ pub(crate) fn format_report_context(snapshot: &EngineSnapshot) -> String {
     report
 }
 
-/// Discreet remaining-session label for Connection Details.
 fn session_expiry_text(snapshot: &EngineSnapshot) -> String {
     match snapshot.session_expires_at {
         Some(at) => match at.duration_since(std::time::SystemTime::now()) {
@@ -752,14 +694,10 @@ fn details_section(title: &'static str, body: Div) -> Div {
 mod desktop_glue;
 
 pub struct HomeView {
-    /// Notification decisions and whether the latest stop was the user's.
     notices: crate::desktop::notify::NoticeTracker,
     user_stop: bool,
-    /// The same store Settings saves through.
     store: Entity<ConfigStore>,
-    /// Bounded history shared with the standalone Logs window.
     logs: Entity<LogStore>,
-    /// Store revision currently loaded into the worker.
     config_revision: u64,
     credential_clears: u64,
     worker: WorkerHandle,
@@ -770,36 +708,22 @@ pub struct HomeView {
     address: AddressField,
     menu_open: bool,
     help_open: bool,
-    /// Full connection/error/log sheet.
     details_open: bool,
     details_feedback: Option<String>,
     mode_modal_open: bool,
     mode_modal_error: Option<String>,
     profile_popover_open: bool,
     profile_popover_error: Option<String>,
-    /// Floating failure notice triggered by engine errors.
     notification: Option<HomeNotification>,
-    /// Whether the current floating notice's Copy error action was used, so
-    /// its label can confirm the copy until the notice changes or is dismissed.
     notification_copied: bool,
-    /// "Clear credentials & retry" waits for a second, explicit click.
     clear_confirm: bool,
-    /// Last engine error already accounted for, to avoid reopening a dismissed
-    /// notice on every poll of the same persistent error.
     last_engine_error: Option<String>,
-    /// Close guard state: the platform close hook or menu Quit opens this
-    /// overlay, then either waits for Disconnect or quits immediately.
     quit_prompt: bool,
     quit_pending: Option<QuitPending>,
     quit_error: Option<String>,
     allow_quit: bool,
-    /// Dropping the subscription stops config updates to the worker.
     _config_subscription: Subscription,
-    /// Repaint the open details sheet when another window clears or appends to
-    /// the shared log.
     _logs_subscription: Subscription,
-    /// Dropping the task stops the UI timer; dropping the view drops the
-    /// worker handle, which asks the engine to stop without freezing teardown.
     _worker_task: Task<()>,
 }
 
@@ -813,8 +737,6 @@ impl HomeView {
                 displayed_address(&store.connection()),
             )
         };
-        // `Engine::new` only detects the backend on PATH; the worker runs the
-        // first real `client::snapshot` poll on its own thread.
         let engine = Engine::new(config);
         let snapshot = engine.snapshot().clone();
         let worker = WorkerHandle::spawn(engine);
@@ -925,8 +847,6 @@ impl HomeView {
         }
     }
 
-    /// Push a new store revision to the worker; the returned update refreshes
-    /// the visible profile, portal, gateway and backend.
     fn apply_config(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
         let (revision, config, draft) = {
             let store = store.read(cx);
@@ -946,17 +866,10 @@ impl HomeView {
         self.address.sync(address);
     }
 
-    /// The server card is editable only when no connection operation is live.
     fn editing_enabled(&self) -> bool {
         !self.state().is_active() && !self.snapshot.has_child
     }
 
-    /// Commit the Home address edit into the shared store (detaching a saved
-    /// profile into No profile) and push the new config to the worker first.
-    ///
-    /// Untouched text (including a fresh empty address) is not validated here:
-    /// a first-run No profile can open the mode/profile pickers before typing a
-    /// host. Editing the field to an empty value does show inline validation.
     fn commit_address(&mut self, cx: &mut Context<Self>) -> bool {
         let draft = self.store.read(cx).connection();
         if self.address.value == self.address.synced {
@@ -1012,8 +925,6 @@ impl HomeView {
         }
     }
 
-    /// Connect must not send an empty target even when the address field was
-    /// never touched (for example a fresh No profile).
     fn validate_connect_address(&mut self, cx: &mut Context<Self>) -> bool {
         let draft = self.store.read(cx).connection();
         let portal = normalize_server(&draft.portal);
@@ -1104,8 +1015,6 @@ impl HomeView {
         }
     }
 
-    /// Merge one engine update into the view state and append its log lines and
-    /// local notices to the shared buffer.
     fn apply_update(&mut self, update: WorkerUpdate, cx: &mut Context<Self>) -> PromptChange {
         let WorkerUpdate {
             snapshot,
@@ -1153,8 +1062,6 @@ impl HomeView {
         change
     }
 
-    /// Persist gateways the backend reported so Settings can offer them in the
-    /// gateway picker. Only writes when a gateway is new for this connection.
     fn remember_reported_gateways(&mut self, gateways: &[KnownGateway], cx: &mut Context<Self>) {
         let all_known = {
             let known = self.store.read(cx).known_gateways();
@@ -1174,8 +1081,6 @@ impl HomeView {
         });
     }
 
-    /// Save the ad-hoc "No profile" connection as a new saved profile named
-    /// after its host. It can be renamed in Manage profiles.
     fn save_no_profile_as_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.commit_address(cx) {
             return;
@@ -1202,8 +1107,6 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Send the action behind the primary button; the enabled flag and command
-    /// both come from [`primary_action`] so the label and action cannot drift.
     fn on_primary_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let action = self.primary_action();
         if !action.enabled {
@@ -1245,7 +1148,6 @@ impl HomeView {
         )
     }
 
-    /// Open the full details sheet from the notification or the overflow menu.
     fn open_details(&mut self, cx: &mut Context<Self>) {
         self.close_overlays();
         self.details_open = true;
@@ -1253,8 +1155,6 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Quit action shared by the overflow menu and the platform close hook.
-    /// If a tunnel is active, show the confirmation instead of dropping it.
     fn request_quit(&mut self, cx: &mut Context<Self>) {
         self.close_overlays();
 
@@ -1269,8 +1169,6 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Platform close hook: returning `false` keeps Home open with the
-    /// confirmation overlay.
     pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.allow_quit || crate::desktop::keep_in_tray(cx) {
             // Keep-in-tray: closing only hides the window.
@@ -1316,11 +1214,6 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Drive "Disconnect and quit" from the engine snapshots. It cancels an
-    /// in-flight sign-in or sudo prompt first and asks for a real disconnect
-    /// once a tunnel exists. Returns `true` only after the worker reports that
-    /// no child is tracked. A timeout returns to the three-way choice so the
-    /// user can explicitly choose "Quit anyway" or stay.
     fn advance_quit(&mut self, cx: &mut Context<Self>) -> bool {
         if self.quit_pending.is_none() {
             return false;
@@ -1430,8 +1323,6 @@ impl HomeView {
             .child(label)
     }
 
-    /// Retry / Extend session / Clear credentials & retry (confirmed) /
-    /// pending reconnect status with Stop.
     fn recovery_actions(&self, cx: &mut Context<Self>) -> Div {
         let state = self.state();
         let idle = !state.is_busy() && self.snapshot.installed;
@@ -1612,8 +1503,6 @@ impl HomeView {
             .child(label)
     }
 
-    /// Full details sheet: untruncated error, live tunnel fields and the
-    /// bounded engine log, all inside one scrollable card.
     fn details_sheet(&self, cx: &mut Context<Self>) -> Div {
         let error = self.snapshot.error.clone();
         let has_error = error.is_some();
@@ -1826,8 +1715,6 @@ impl HomeView {
             )
     }
 
-    /// Narrow three-way quit confirmation. It is a sibling overlay so it wins
-    /// over the sudo prompt; choosing Disconnect first lets that prompt finish.
     fn quit_modal(&self, cx: &mut Context<Self>) -> Div {
         let pending = self.quit_pending.is_some();
         let state = self.state();
@@ -2273,9 +2160,6 @@ impl HomeView {
         self.snapshot.state
     }
 
-    /// Whether the engine currently holds an established tunnel. The Servers
-    /// window uses this to explain that a new profile applies next time rather
-    /// than reconnecting the live session.
     pub(crate) fn is_connected(&self) -> bool {
         self.state() == VpnState::Connected
     }
@@ -2788,7 +2672,6 @@ impl HomeView {
         gateway_label_for(&self.snapshot)
     }
 
-    /// Prefer the live gateway reported by the backend once connected.
     fn live_gateway(&self) -> String {
         if self.snapshot.details.gateway.trim().is_empty() {
             self.gateway_label()
@@ -2817,9 +2700,6 @@ impl HomeView {
         compact_backend_label_for(self.snapshot.installed, self.snapshot.backend_label)
     }
 
-    /// Floating failure notice anchored below the header. It is a sibling of
-    /// the base content so it never consumes layout height or moves the
-    /// Connect button/footer, and later modal layers paint above it.
     fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let notification = self.notification.clone()?;
         let tone = notification.tone_color();
@@ -3391,8 +3271,6 @@ impl HomeView {
             }))
     }
 
-    /// Modal sudo prompt. The password lives only in this struct until Submit
-    /// moves it into the worker; the field shows bullets and is never logged.
     fn sudo_modal(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(prompt) = self.events.prompt.as_ref() else {
             return div();
@@ -4226,8 +4104,6 @@ mod tests {
             assert_eq!(action.label, "Disconnect");
         }
 
-        // Connected and the busy prompts keep their existing actions;
-        // Connecting still cancels even when a child is tracked.
         assert_eq!(
             primary_action(VpnState::Connected, true, false).command,
             Some(PrimaryCommand::Disconnect)
@@ -4315,8 +4191,6 @@ mod tests {
         );
         assert!(notification.is_some());
 
-        // Dismissing hides the notice; later polls for the same error and
-        // without a fresh error event must not reopen it.
         notification = None;
         reconcile_notification(
             &mut notification,
@@ -4329,7 +4203,6 @@ mod tests {
         );
         assert!(notification.is_none());
 
-        // Clearing the error after dismissal does nothing but resets tracking.
         reconcile_notification(
             &mut notification,
             &mut last_error,
@@ -4342,7 +4215,6 @@ mod tests {
         assert!(notification.is_none());
         assert!(last_error.is_none());
 
-        // The same failure after a clear is a new error and shows again.
         reconcile_notification(
             &mut notification,
             &mut last_error,
@@ -4357,7 +4229,6 @@ mod tests {
             Some("connect failed")
         );
 
-        // A new error event reopens a dismissed notice even with the same text.
         notification = None;
         reconcile_notification(
             &mut notification,
@@ -4569,7 +4440,6 @@ mod tests {
         assert!(report.contains("No engine events buffered"));
         assert!(!report.contains("User:"));
 
-        // Gateway mode fallback uses the portal host when no gateway is set.
         snapshot.mode = ConnectMode::Gateway;
         snapshot.portal = "portal.example.com".to_string();
         snapshot.gateway.clear();
@@ -4645,7 +4515,6 @@ mod tests {
         assert!(prompt.password.is_empty());
         assert!(!prompt.busy);
 
-        // A failed sudo attempt stays in WaitingSudo and keeps the modal up.
         let change = events.apply_update(
             VpnState::WaitingSudo,
             Some(SudoPurpose::Connect),
@@ -4657,7 +4526,6 @@ mod tests {
         assert_eq!(prompt.error.as_deref(), Some("incorrect password"));
         assert!(!prompt.busy);
 
-        // A later poll without events must not clear the error or prompt.
         assert_eq!(
             events.apply_update(
                 VpnState::WaitingSudo,

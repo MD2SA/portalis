@@ -1,9 +1,5 @@
 //! Visual tokens for the GPUI shell.
 //!
-//! The dark set mirrors the palette documented in `docs/gpui-migration.md`; the
-//! light set keeps the same roles with WCAG AA contrast for text. Every view
-//! reads colors through the functions below, so switching the active scheme
-//! and refreshing the windows restyles the whole app.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -24,15 +20,13 @@ pub enum Scheme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
-    /// Follow the freedesktop portal `color-scheme`, dark when unknown.
     #[default]
     System,
     Dark,
     Light,
 }
 
-/// `org.freedesktop.appearance color-scheme` as reported by the Settings
-/// portal: 0 = no preference, 1 = prefer dark, 2 = prefer light.
+/// `org.freedesktop.appearance color-scheme` as reported by the Settings portal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortalScheme {
     NoPreference,
@@ -50,8 +44,7 @@ impl PortalScheme {
     }
 }
 
-/// Pick the painted scheme. `System` follows the portal and falls back to the
-/// original dark look when the portal is missing or has no preference.
+/// Pick the painted scheme.
 pub fn resolve(mode: ThemeMode, portal: Option<PortalScheme>) -> Scheme {
     match mode {
         ThemeMode::Dark => Scheme::Dark,
@@ -93,7 +86,6 @@ const DARK: Palette = Palette {
     shadow_alpha: 0.35,
 };
 
-/// Zinc neutrals with darker status hues so tone text stays readable on white.
 const LIGHT: Palette = Palette {
     bg: 0xf4f4f5,
     surface: 0xffffff,
@@ -112,8 +104,6 @@ const LIGHT: Palette = Palette {
 const SCHEME_DARK: u8 = 0;
 const SCHEME_LIGHT: u8 = 1;
 
-/// Painted scheme. GPUI renders on one thread, but an atomic keeps the token
-/// functions free of context arguments and safe to call from tests.
 static ACTIVE: AtomicU8 = AtomicU8::new(SCHEME_DARK);
 
 pub fn scheme() -> Scheme {
@@ -123,8 +113,7 @@ pub fn scheme() -> Scheme {
     }
 }
 
-/// Switch the painted scheme. Returns `true` when it changed, so the caller
-/// knows to refresh open windows.
+/// Switch the painted scheme.
 pub fn set_scheme(scheme: Scheme) -> bool {
     let value = match scheme {
         Scheme::Dark => SCHEME_DARK,
@@ -181,8 +170,6 @@ pub fn warning() -> Hsla {
     rgb(palette().warning).into()
 }
 
-/// Reserved for connection-error states in the production app.
-#[allow(dead_code)]
 pub fn error() -> Hsla {
     rgb(palette().error).into()
 }
@@ -212,7 +199,6 @@ pub fn warning_soft() -> Hsla {
     warning().alpha(0.10)
 }
 
-#[allow(dead_code)]
 pub fn error_soft() -> Hsla {
     error().alpha(0.10)
 }
@@ -292,7 +278,6 @@ mod tests {
     fn both_palettes_meet_text_contrast() {
         for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
             for background in [palette.bg, palette.surface, palette.surface_raised] {
-                // Body and secondary text: WCAG AA for normal text.
                 for (role, fg) in [("text", palette.text), ("muted", palette.muted)] {
                     let ratio = contrast(fg, background);
                     assert!(
@@ -300,7 +285,6 @@ mod tests {
                         "{name} {role} on {background:06x}: {ratio:.2}"
                     );
                 }
-                // Tone colors are used for small labels and icons.
                 for (role, fg) in [
                     ("accent", palette.accent),
                     ("success", palette.success),
@@ -315,11 +299,9 @@ mod tests {
                 }
             }
         }
-        // Light tone text is held to AA on the card surface.
         for fg in [LIGHT.accent, LIGHT.success, LIGHT.warning, LIGHT.error] {
             assert!(contrast(fg, LIGHT.surface) >= 4.5, "{fg:06x}");
         }
-        // White label on the filled accent button.
         for palette in [&DARK, &LIGHT] {
             assert!(contrast(0xffffff, palette.accent_hover) >= 4.5);
         }

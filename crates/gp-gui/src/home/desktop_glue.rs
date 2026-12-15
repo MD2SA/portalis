@@ -10,7 +10,6 @@ use crate::desktop::tray::TrayModel;
 use crate::desktop::{self, notify::Notice};
 
 impl HomeView {
-    /// Everything the tray needs to render.
     pub(crate) fn tray_model(&self, cx: &gpui::App) -> TrayModel {
         let store = self.store.read(cx);
         let config = store.config();
@@ -26,8 +25,6 @@ impl HomeView {
         }
     }
 
-    /// Same action as Home's main button. Returns true when the window should
-    /// be shown (nothing could be done without the user).
     pub(crate) fn tray_primary(&mut self, cx: &mut Context<Self>) -> bool {
         let action = self.primary_action();
         if !action.enabled {
@@ -56,8 +53,6 @@ impl HomeView {
         false
     }
 
-    /// Switch profile from the tray. Returns true on failure so the window can
-    /// show why.
     pub(crate) fn tray_select_profile(
         &mut self,
         name: Option<String>,
@@ -96,8 +91,6 @@ impl HomeView {
         self.request_quit(cx);
     }
 
-    /// "Connect on launch": returns true once handled (connected, attempted,
-    /// or impossible), false while the first backend poll is still pending.
     pub(crate) fn launch_connect(&mut self, cx: &mut Context<Self>) -> bool {
         if self.state() == VpnState::Unknown {
             return false;
@@ -108,7 +101,6 @@ impl HomeView {
         true
     }
 
-    /// Called at the end of each engine update.
     pub(super) fn publish_desktop(&mut self, events: &[EngineEvent], cx: &mut Context<Self>) {
         let target = displayed_address(&self.store.read(cx).connection());
         let notices: Vec<Notice> =

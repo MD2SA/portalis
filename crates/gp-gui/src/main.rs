@@ -1,11 +1,5 @@
 //! GPUI desktop shell for gp-tui.
 //!
-//! This binary loads the real `gp-tui` config and drives the same backend as the
-//! TUI. Home owns connect, disconnect, cancel sign-in and the sudo prompt, shows
-//! connection details with the shared buffered log, and guards quitting while a
-//! tunnel is active. Settings edits the active profile; Servers lists and
-//! activates saved profiles; Logs renders the same buffer interleaved with a
-//! live tail of the backend's own log files.
 
 mod assets;
 mod config;
@@ -39,8 +33,6 @@ const LOGS_WIDTH: f32 = 900.0;
 const LOGS_HEIGHT: f32 = 600.0;
 const LOGS_MIN_WIDTH: f32 = 680.0;
 const LOGS_MIN_HEIGHT: f32 = 420.0;
-/// Minimum Settings size that still fits a 1366x768 display. The layout is
-/// already responsive down to this width.
 const SETTINGS_MIN_WIDTH: f32 = 1000.0;
 const SETTINGS_MIN_HEIGHT: f32 = 700.0;
 const SERVERS_WIDTH: f32 = 520.0;
@@ -121,7 +113,6 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| SettingsView::new(store, cx));
         let close_view = view.downgrade();
-        // The titlebar close button follows the same dirty-state guard as Back.
         window.on_window_should_close(cx, move |_window, cx| {
             close_view
                 .update(cx, |this, cx| this.allow_close(cx))
@@ -132,9 +123,6 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
     .detach_and_log_err(cx);
 }
 
-/// Open the saved-server list. It keeps a handle to Home only so the footer can
-/// tell whether a live tunnel would ignore the new active profile until the
-/// next connection.
 pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entity<HomeView>) {
     let options = window_options(
         cx,
@@ -151,9 +139,6 @@ pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entit
     .detach_and_log_err(cx);
 }
 
-/// Open the standalone log viewer. It shares Home's log entity, so every engine
-/// event is visible without a second buffer. The transparent window background
-/// lets the rounded content corners define the window edge.
 pub(crate) fn open_logs(cx: &mut App, logs: Entity<LogStore>) {
     let mut options = window_options(
         cx,
@@ -188,8 +173,6 @@ fn main() {
             .detach();
 
             let store = cx.new(|_| ConfigStore::load());
-            // One bounded in-memory log history shared by Home Details and the
-            // Logs window.
             let logs = cx.new(|_| LogStore::new());
             // Follow the backend log files from launch so a failed attempt is
             // still in the history when Logs is opened later.

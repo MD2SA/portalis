@@ -1,10 +1,5 @@
 //! Settings window: visual sidebar plus the real config page.
 //!
-//! Connection, HIP, Authentication and SSL/TLS edit the active gp-tui profile
-//! (or the ad-hoc connection) through the shared [`ConfigStore`]; they share
-//! one draft and one Save. Home observes the same store and reloads its worker
-//! after a successful save. The other categories are deliberately marked as
-//! planned rather than showing mock toggles or buttons.
 
 use gp_tui::client::BackendPreference;
 use gp_tui::config::{ClientOs, ConnectMode, KnownGateway, OptionField};
@@ -94,7 +89,6 @@ impl Section {
         }
     }
 
-    /// What the persistent sidebar/footer may claim about this category.
     fn access(self) -> SectionAccess {
         match self {
             Section::Connection | Section::Hip | Section::Authentication | Section::Tls => {
@@ -106,8 +100,6 @@ impl Section {
     }
 }
 
-/// Truthful state label for a Settings category. Only the per-profile pages own
-/// a real config editor; the planned pages must not look writable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SectionAccess {
     Editable,
@@ -205,8 +197,6 @@ impl Field {
         }
     }
 
-    /// Settings page that shows this field, so a validation error can switch
-    /// to the page where it is highlighted.
     fn section(self) -> Section {
         match self {
             Field::Portal
@@ -244,10 +234,6 @@ const FIELD_PAD_X: f32 = 10.0;
 const CARET_WIDTH: f32 = 1.5;
 const SCROLL_PAD: f32 = 2.0;
 
-/// Horizontal pixel offset for a single-line field so the caret stays visible.
-///
-/// The offset is positive (text shifts left). When the value fits there is no
-/// scroll; otherwise the caret is roughly centred, clamped to the text edges.
 fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
     let viewport = viewport_width.max(1.0);
     if text_width + CARET_WIDTH <= viewport {
@@ -259,11 +245,6 @@ fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -
     centred.clamp(0.0, max_offset)
 }
 
-/// Minimal single-line text field built from GPUI 0.3 primitives.
-///
-/// GPUI ships no widget crate at this version, so the field tracks a focus
-/// handle, a byte cursor and the typed value. It supports typing, pasting,
-/// backspace/delete and the usual cursor movement keys.
 struct TextField {
     value: String,
     cursor: usize,
@@ -535,14 +516,12 @@ impl Feedback {
     }
 }
 
-/// A guarded action that would discard the Connection draft.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PendingAction {
     Close,
     Reload,
 }
 
-/// The three choices in the compact unsaved-changes confirmation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConfirmChoice {
     Stay,
@@ -552,27 +531,15 @@ enum ConfirmChoice {
 
 pub struct SettingsView {
     section: Section,
-    /// Shared with Home; never a private copy.
     store: Entity<ConfigStore>,
     form: ConnectionForm,
-    /// Store draft the form was loaded from, used for dirty checks independent
-    /// of later revisions written from Home or Servers.
     baseline: ConnectionDraft,
-    /// Config revision the form currently represents.
     form_revision: u64,
-    /// Set while this view writes/reloads the store so its own observer does
-    /// not mistake the change for an external edit.
     syncing_store: bool,
-    /// Observe Home/Servers changes so the form never saves a stale draft into
-    /// a newly selected target.
     _store_subscription: Subscription,
     feedback: Option<Feedback>,
-    /// Set when Back/Close or Reload is waiting for the user to resolve a dirty
-    /// form. The footer renders the inline Stay / Discard / Save confirmation.
     pending: Option<PendingAction>,
-    /// Field highlighted after a validation failure.
     field_error: Option<Field>,
-    /// Clear credentials waits for an explicit second click.
     clear_confirm: bool,
 }
 
@@ -601,8 +568,6 @@ impl SettingsView {
         }
     }
 
-    /// Reload the form from the shared store and adopt its current revision as
-    /// the baseline for dirty and stale checks.
     fn load_form_from_store(&mut self, cx: &App) {
         let (draft, revision) = {
             let store = self.store.read(cx);
@@ -613,8 +578,6 @@ impl SettingsView {
         self.form_revision = revision;
     }
 
-    /// React to config writes from Home or Servers. A clean form refreshes in
-    /// place; a dirty form keeps the user's draft but blocks Save until Reload.
     fn on_store_change(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
         if self.syncing_store {
             return;
@@ -942,8 +905,6 @@ impl SettingsView {
             .child(actions)
     }
 
-    /// Compact inline confirmation that replaces the normal footer actions when
-    /// Back/Close or Reload would drop a dirty Connection draft.
     fn confirm_footer(&self, action: PendingAction, cx: &mut Context<Self>) -> Div {
         let message = match action {
             PendingAction::Close => {
@@ -1171,8 +1132,6 @@ impl SettingsView {
             }))
     }
 
-    /// True when the visible Connection draft differs from the draft loaded at
-    /// the form's current baseline revision.
     fn is_dirty(&self) -> bool {
         self.form.draft() != self.baseline
     }
@@ -1183,8 +1142,6 @@ impl SettingsView {
         }
     }
 
-    /// Close guard shared by the Back button and the platform close request.
-    /// Returning `false` keeps the window open with the inline confirmation.
     pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_dirty() {
             self.pending = Some(PendingAction::Close);
@@ -1238,8 +1195,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Save the Connection draft. Returns whether the store accepted it so a
-    /// caller can continue a pending Close/Reload only after a successful write.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.is_stale(cx) {
             self.pending = None;
@@ -1272,7 +1227,6 @@ impl SettingsView {
         let result = self.store.update(cx, |store, cx| {
             let result = store.save_connection(&draft);
             if result.is_ok() {
-                // Notify Home's observer with the new revision.
                 cx.notify();
             }
             result
@@ -1866,8 +1820,6 @@ impl SettingsView {
             )
     }
 
-    /// A text field with its validation message directly underneath when it
-    /// is the field that blocked the last save.
     fn field_control(
         &self,
         field: Field,
@@ -1911,7 +1863,6 @@ impl SettingsView {
         self.selector(id_prefix, &[(false, "Off"), (true, "On")], value, apply, cx)
     }
 
-    /// Tinted information box used for scope notes and warnings.
     fn note(&self, tone: Hsla, title: &'static str, body: String) -> Div {
         div()
             .rounded(px(10.0))
@@ -1946,8 +1897,6 @@ impl SettingsView {
             )
     }
 
-    /// Per-profile gpclient options are not applied by the official CLI. Say
-    /// so instead of letting the backend ignore them silently.
     fn backend_scope_note(&self) -> Option<Div> {
         match self.form.backend {
             BackendPreference::Gpclient => None,
@@ -2084,8 +2033,6 @@ impl SettingsView {
         ))
     }
 
-    /// Portal-mode gateway choice: Auto plus every gateway the backend has
-    /// reported for this profile.
     fn gateway_picker(&self, cx: &mut Context<Self>) -> Div {
         let known = self.store.read(cx).known_gateways();
         let selected = self.form.selected_gateway.clone();
@@ -2609,20 +2556,16 @@ mod tests {
 
     #[test]
     fn text_field_scrolls_to_keep_the_caret_visible() {
-        // A value that fits never scrolls, even with the caret at the end.
         assert_eq!(scroll_offset_for_caret(24.0, 24.0, 100.0), 0.0);
         assert_eq!(scroll_offset_for_caret(98.0, 98.0, 100.0), 0.0);
-        // Cursors near the start keep the leading text in view.
         assert_eq!(scroll_offset_for_caret(0.0, 240.0, 100.0), 0.0);
 
-        // At the end of a long value the caret stays inside the viewport.
         let end = scroll_offset_for_caret(240.0, 240.0, 100.0);
         assert!(end > 0.0, "{end}");
         let visible_caret = 240.0 - end;
         assert!((0.0..=100.0).contains(&visible_caret), "{visible_caret}");
         assert!(visible_caret + CARET_WIDTH <= 100.0, "{visible_caret}");
 
-        // A caret in the middle scrolls less than one at the end.
         let middle = scroll_offset_for_caret(120.0, 240.0, 100.0);
         assert!(middle > 0.0 && middle < end, "{middle}");
         let visible_middle = 120.0 - middle;

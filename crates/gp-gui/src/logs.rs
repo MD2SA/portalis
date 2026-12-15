@@ -1,21 +1,5 @@
 //! Shared bounded log history and the standalone Logs window.
 //!
-//! One [`LogStore`] entity is created in `main` and shared by Home and Logs.
-//! It holds two bounded rings:
-//!
-//! * **engine** – every engine event, state transition and local notice Home
-//!   appends as it arrives. Home Details and Copy error read only this ring, so
-//!   their content is unchanged by a chatty backend.
-//! * **backend** – lines live-tailed from the backend's own log files
-//!   (`gpclient.log`, the official agent's `PanGPA.log`). A background thread
-//!   follows them incrementally with [`gp_tui::logtail::LogTailer`]; file paths
-//!   come from the backend/platform layers via [`gp_tui::client::log_files`].
-//!
-//! Every entry carries a global sequence number, so the Logs window can show
-//! both rings interleaved in arrival order and filter them by source, level and
-//! a search string. Copy all and Export always pass through
-//! [`gp_tui::redact::redact`] so cookies, passwords and tokens never leave the
-//! app.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -39,23 +23,15 @@ use crate::ui;
 
 /// Engine history cap. Home Details renders this ring as one text block.
 pub const MAX_LOG_LINES: usize = 1000;
-/// Backend file tail cap, kept separate so a noisy `gpclient` cannot evict
-/// the engine timeline.
+/// Backend file tail cap, kept separate so a noisy `gpclient` cannot evict the engine timeline.
 pub const MAX_BACKEND_LINES: usize = 4000;
-/// How often the tail thread stats the followed files.
 const TAIL_POLL_INTERVAL: Duration = Duration::from_millis(500);
-/// How often the UI drains lines the tail thread produced.
 const TAIL_PUMP_INTERVAL: Duration = Duration::from_millis(250);
-/// Timestamp column width in the Logs list.
 const TIMESTAMP_WIDTH: f32 = 58.0;
-/// Source badge column width.
 const SOURCE_WIDTH: f32 = 64.0;
-/// Row height of the virtualised list. Rows are single-line; the selected row
-/// is shown in full in the detail strip.
 const ROW_HEIGHT: f32 = 22.0;
 
-/// Severity of one line. Ordered from least to most severe so filters can use
-/// "this level or worse".
+/// Severity of one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LogLevel {
     Debug,
@@ -74,9 +50,7 @@ impl LogLevel {
         }
     }
 
-    /// Guess a level from free-form text. Explicit `ERROR`/`WARN`/`INFO`/
-    /// `DEBUG`/`TRACE` tokens (env_logger, syslog style) win; otherwise common
-    /// failure and warning words decide.
+    /// Guess a level from free-form text.
     pub fn classify(text: &str) -> Self {
         let head: String = text.chars().take(64).collect();
         for token in head.split(|ch: char| !ch.is_ascii_alphabetic()) {
@@ -115,9 +89,7 @@ impl LogLevel {
 /// Where a line came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogSource {
-    /// Engine events, state transitions and local notices.
     Engine,
-    /// A followed backend log file, by short label (`gpclient`, `PanGPA`).
     Backend(Arc<str>),
 }
 
@@ -130,9 +102,7 @@ impl LogSource {
     }
 }
 
-/// One stamped log line. `at` is the receipt time (`HH:MM:SS`), not a time
-/// parsed from the backend output, because gpclient lines are not reliably
-/// timestamped.
+/// One stamped log line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
     /// Global arrival order across both rings.
@@ -156,17 +126,13 @@ impl LogEntry {
     }
 }
 
-/// Pure bounded rings plus follow state. Kept free of GPUI so the append, cap,
-/// merge and follow rules are unit-testable without a window.
+/// Pure bounded rings plus follow state.
 #[derive(Debug)]
 pub struct LogBuffer {
     engine: VecDeque<LogEntry>,
     backend: VecDeque<LogEntry>,
     next_seq: u64,
     following: bool,
-    /// Bumped on every mutation so [`LogStore::mutate`] can notify observers
-    /// only when something actually changed, and so the Logs window can cache
-    /// its filtered view.
     revision: u64,
 }
 
@@ -189,18 +155,15 @@ impl LogBuffer {
         self.engine.len()
     }
 
-    /// Whether the engine ring is empty.
     pub fn is_empty(&self) -> bool {
         self.engine.is_empty()
     }
 
-    /// Engine entries, oldest first.
     #[cfg(test)]
     pub fn entries(&self) -> &VecDeque<LogEntry> {
         &self.engine
     }
 
-    /// Lines across both rings.
     pub fn total_len(&self) -> usize {
         self.engine.len() + self.backend.len()
     }
@@ -213,8 +176,6 @@ impl LogBuffer {
         self.following
     }
 
-    /// Engine entries as `HH:MM:SS text` lines, newest last. Used by Home's
-    /// Connection Details and Copy error.
     pub fn text(&self) -> String {
         self.engine
             .iter()
@@ -223,7 +184,6 @@ impl LogBuffer {
             .join("\n")
     }
 
-    /// Both rings merged in arrival order.
     pub fn merged(&self) -> Vec<&LogEntry> {
         let mut out = Vec::with_capacity(self.total_len());
         let mut engine = self.engine.iter().peekable();
@@ -245,8 +205,7 @@ impl LogBuffer {
         out
     }
 
-    /// Append an engine line with the current local receipt time and a level
-    /// guessed from its text.
+    /// Append an engine line with the current local receipt time and a level guessed from its text.
     pub fn push_now(&mut self, text: impl Into<String>) {
         self.push_at(gp_tui::clock::timestamp(), text);
     }
@@ -257,8 +216,7 @@ impl LogBuffer {
         self.push_lines(&at, LogSource::Engine, Some(level), text.into().lines());
     }
 
-    /// Append one engine message at an explicit receipt time. Embedded newlines
-    /// are split into separate entries so every list row is one line.
+    /// Append one engine message at an explicit receipt time.
     pub fn push_at(&mut self, at: impl Into<String>, text: impl Into<String>) {
         let at = at.into();
         let text = text.into();
@@ -325,8 +283,7 @@ impl LogBuffer {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Flip follow and return the new state so the caller can jump to the
-    /// bottom when auto-follow is re-enabled.
+    /// Flip follow and return the new state so the caller can jump to the bottom when auto-follow is re-enabled.
     pub fn toggle_follow(&mut self) -> bool {
         self.set_following(!self.following);
         self.following
@@ -428,9 +385,7 @@ fn level_filter_label(level: Option<LogLevel>) -> &'static str {
     }
 }
 
-/// Build the redacted export/copy document: a header with app version,
-/// platform, export time, filter and the shared connection context (the same
-/// builder Copy error uses), then one line per entry.
+/// Build the redacted export/copy document.
 pub fn format_export<'a>(
     context: Option<&str>,
     filter: &LogFilter,
@@ -476,15 +431,12 @@ pub enum TailStatus {
     Error(String),
 }
 
-/// Messages from the tail thread.
 enum TailMessage {
     Lines { index: usize, lines: Vec<String> },
     Notice { index: usize, notice: TailNotice },
     Error { index: usize, error: String },
 }
 
-/// Start the background follower for `files`. The thread stops on its own
-/// once the receiver is dropped.
 fn spawn_tail_thread(files: Vec<PathBuf>) -> Receiver<TailMessage> {
     let (tx, rx) = mpsc::channel();
     let spawned = thread::Builder::new()
@@ -534,13 +486,10 @@ fn run_tail_thread(files: Vec<PathBuf>, tx: Sender<TailMessage>) {
     }
 }
 
-/// GPUI entity wrapper around [`LogBuffer`]. Home and Logs share one clone;
-/// mutating through [`Self::mutate`] notifies every observer, so another window
-/// sees a Clear or a Pause immediately.
+/// GPUI entity wrapper around [`LogBuffer`].
 #[derive(Default)]
 pub struct LogStore {
     buffer: LogBuffer,
-    /// Latest engine snapshot, published by Home, for export headers.
     snapshot: Option<EngineSnapshot>,
     sources: Vec<TailSource>,
     tail_task: Option<Task<()>>,
@@ -551,8 +500,7 @@ impl LogStore {
         Self::default()
     }
 
-    /// Start following every backend log file. Safe to call more than once;
-    /// only the first call starts the thread.
+    /// Start following every backend log file.
     pub fn start_tailing(&mut self, cx: &mut Context<Self>) {
         if self.tail_task.is_some() {
             return;
@@ -652,8 +600,7 @@ impl LogStore {
         cx.notify();
     }
 
-    /// Run a mutation and notify observers only when the buffer actually
-    /// changed.
+    /// Run a mutation and notify observers only when the buffer actually changed.
     pub fn mutate<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -668,7 +615,6 @@ impl LogStore {
     }
 
     /// Publish the latest engine snapshot for export headers. Does not notify:
-    /// nothing renders it directly.
     pub fn set_snapshot(&mut self, snapshot: EngineSnapshot) {
         self.snapshot = Some(snapshot);
     }
@@ -718,8 +664,6 @@ impl FeedbackTone {
     }
 }
 
-/// One-line feedback for copy/clear/export actions. Deliberately ephemeral;
-/// the log lines themselves are the durable state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Feedback {
     text: String,
@@ -749,7 +693,6 @@ impl Feedback {
     }
 }
 
-/// Filtered view cached per buffer revision and filter.
 struct FilteredView {
     revision: u64,
     filter: LogFilter,
@@ -761,15 +704,12 @@ pub struct LogsView {
     scroll: UniformListScrollHandle,
     root_focus: FocusHandle,
     search_focus: FocusHandle,
-    /// Cursor position in the search text, in chars.
     query_cursor: usize,
     filter: LogFilter,
     view: Option<FilteredView>,
-    /// Sequence number of the row shown in full in the detail strip.
     selected: Option<u64>,
     feedback: Option<Feedback>,
     exporting: bool,
-    /// Dropping the subscription stops repaints when the shared buffer changes.
     _store_subscription: Subscription,
 }
 
@@ -779,14 +719,12 @@ fn byte_index(text: &str, cursor: usize) -> usize {
         .map_or(text.len(), |(index, _)| index)
 }
 
-/// Insert at a char cursor; returns the new cursor.
 fn insert_at(text: &mut String, cursor: usize, insert: &str) -> usize {
     let cursor = cursor.min(text.chars().count());
     text.insert_str(byte_index(text, cursor), insert);
     cursor + insert.chars().count()
 }
 
-/// Delete the char before the cursor; returns the new cursor.
 fn backspace_at(text: &mut String, cursor: usize) -> usize {
     let cursor = cursor.min(text.chars().count());
     if cursor == 0 {
@@ -796,7 +734,6 @@ fn backspace_at(text: &mut String, cursor: usize) -> usize {
     cursor - 1
 }
 
-/// Delete the char at the cursor.
 fn delete_at(text: &mut String, cursor: usize) {
     if cursor < text.chars().count() {
         text.remove(byte_index(text, cursor));
@@ -1009,9 +946,6 @@ impl LogsView {
         cx.notify();
     }
 
-    /// Ask for a destination with the platform save dialog. When no dialog is
-    /// available (no portal, headless) fall back to the XDG download
-    /// directory and say where the file went.
     fn export(&mut self, cx: &mut Context<Self>) {
         if self.exporting {
             return;
@@ -1032,9 +966,7 @@ impl LogsView {
         cx.spawn(async move |this, cx| {
             let (target, via_fallback) = match prompt.await {
                 Ok(Ok(Some(path))) => (Some(path), false),
-                // The user cancelled the dialog.
                 Ok(Ok(None)) => (None, false),
-                // No dialog available: save next to the user's downloads.
                 Ok(Err(_)) | Err(_) => (fallback_dir.map(|dir| dir.join(&file_name)), true),
             };
             let result = match &target {
@@ -1435,7 +1367,6 @@ impl LogsView {
     fn list(&self, entries: Rc<Vec<LogEntry>>, cx: &mut Context<Self>) -> Div {
         let selected = self.selected;
         let count = entries.len();
-        // Long lines scroll horizontally; size the list from the widest row.
         let widest = entries
             .iter()
             .enumerate()
@@ -1734,8 +1665,6 @@ impl Render for LogsView {
     }
 }
 
-/// Write an export with owner-only permissions; it still contains host names
-/// and user names even after secret redaction.
 fn write_export(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -1755,7 +1684,6 @@ fn write_export(path: &Path, text: &str) -> std::io::Result<()> {
     file.flush()
 }
 
-/// Shorten `$HOME/...` to `~/...` for the footer.
 fn tilde(path: &Path) -> String {
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         if let Ok(rest) = path.strip_prefix(&home) {
@@ -1894,7 +1822,6 @@ mod tests {
             LogLevel::classify("[2024-01-01T00:00:00Z WARN gpclient] slow"),
             LogLevel::Warn
         );
-        // An explicit INFO token beats words in the message.
         assert_eq!(
             LogLevel::classify("[.. INFO gpclient] retry after error"),
             LogLevel::Info

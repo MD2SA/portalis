@@ -1,14 +1,5 @@
 //! Servers window: the saved server profiles, activation and profile CRUD.
 //!
-//! Add, rename and delete write through the shared [`ConfigStore`], so Home and
-//! Settings observe the same active profile and the same revision. Validation
-//! and last-profile protection live in `ConfigStore`, which in turn uses the
-//! TUI's `Config` methods and atomic writer.
-//!
-//! The TUI refuses profile changes while a tunnel is connected or busy. This
-//! window can only observe Home's established-tunnel flag, so editing is
-//! refused while connected; the footer states that policy. Activation while
-//! connected is allowed and applies to the next connection, as before.
 
 use gp_tui::config::{Config, ConnectMode};
 use gpui::prelude::*;
@@ -22,7 +13,6 @@ use crate::home::HomeView;
 use crate::theme;
 use crate::ui;
 
-/// Shared refusal copy for profile edits while Home has an established tunnel.
 const CONNECTED_EDIT_NOTICE: &str = "Disconnect before adding, renaming or deleting a server.";
 
 const FIELD_TEXT_SIZE: f32 = 11.5;
@@ -32,8 +22,6 @@ const SCROLL_PAD: f32 = 2.0;
 const EDITOR_WIDTH: f32 = 424.0;
 const EDITOR_FIELD_WIDTH: f32 = 380.0;
 
-/// One saved profile as the list needs it. Kept separate from [`Config`] so the
-/// mapping can be tested without a GPUI window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ServerEntry {
     name: String,
@@ -86,8 +74,6 @@ fn mode_icon(mode: ConnectMode) -> &'static str {
     }
 }
 
-/// Delete confirmation notice; No profile remains current when no saved
-/// profile is active.
 fn delete_notice(name: &str, active: &str, no_profile: bool) -> String {
     if no_profile {
         format!("Deleted '{name}'. No profile remains active.")
@@ -96,9 +82,6 @@ fn delete_notice(name: &str, active: &str, no_profile: bool) -> String {
     }
 }
 
-/// Footer copy shared by the renderer and its tests. Connected and idle use
-/// different wording so activation never looks like it reconnected the tunnel
-/// and the disconnected editing rule stays visible.
 fn footer_message(connected: bool) -> &'static str {
     if connected {
         "Tunnel connected · the new active server is used on the next connection; \
@@ -109,14 +92,10 @@ fn footer_message(connected: bool) -> &'static str {
     }
 }
 
-/// Why a profile edit is refused, if it is. Only an established tunnel is
-/// observable through Home; the busy states cannot be read from this window.
 fn edit_block_message(connected: bool) -> Option<&'static str> {
     connected.then_some(CONNECTED_EDIT_NOTICE)
 }
 
-/// Why deleting a profile is refused. The connected rule wins so the user is
-/// never told to add another server when disconnecting is the actual fix.
 fn delete_block_message(connected: bool, profile_count: usize) -> Option<&'static str> {
     if let Some(message) = edit_block_message(connected) {
         return Some(message);
@@ -124,8 +103,6 @@ fn delete_block_message(connected: bool, profile_count: usize) -> Option<&'stati
     (profile_count <= 1).then_some(LAST_PROFILE_ERROR)
 }
 
-/// Validation errors belong to the name field; a failed atomic write does not,
-/// because the typed name is still valid and retrying may succeed.
 fn name_error(message: &str) -> bool {
     !message.starts_with("Could not save")
 }
@@ -176,10 +153,6 @@ impl Notice {
     }
 }
 
-/// Horizontal pixel offset for a single-line field so the caret stays visible.
-///
-/// The offset is positive (text shifts left). When the value fits there is no
-/// scroll; otherwise the caret is roughly centred, clamped to the text edges.
 fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
     let viewport = viewport_width.max(1.0);
     if text_width + CARET_WIDTH <= viewport {
@@ -191,11 +164,6 @@ fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -
     centred.clamp(0.0, max_offset)
 }
 
-/// Minimal single-line text field built from GPUI 0.3 primitives.
-///
-/// GPUI ships no widget crate at this version, so the field tracks a focus
-/// handle, a byte cursor and the typed value. It supports typing, pasting,
-/// backspace/delete and the usual cursor movement keys.
 struct TextField {
     value: String,
     cursor: usize,
@@ -338,8 +306,6 @@ impl EditorField {
     }
 }
 
-/// Values captured from the form before the shared store validates and writes
-/// them. Kept plain so the mapping can be unit tested without a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProfileDraft {
     mode: FormMode,
@@ -350,7 +316,6 @@ struct ProfileDraft {
 
 struct ProfileForm {
     mode: FormMode,
-    /// Existing name for a rename; empty for a new server.
     target: String,
     name: TextField,
     portal: TextField,
@@ -418,16 +383,11 @@ enum Dialog {
 }
 
 pub struct ServersView {
-    /// The same store Home and Settings use; never a private config copy.
     store: Entity<ConfigStore>,
-    /// Used only to read whether a tunnel is live, so the footer can explain
-    /// that activation applies next time and edits need a disconnect.
     home: Entity<HomeView>,
     notice: Option<Notice>,
     dialog: Option<Dialog>,
-    /// Focus target for the delete confirmation, which has no text field.
     dialog_focus: FocusHandle,
-    /// Dropping either subscription stops updates from that entity.
     _store_subscription: Subscription,
     _home_subscription: Subscription,
 }
@@ -451,8 +411,6 @@ impl ServersView {
         }
     }
 
-    /// Persist `name` as the active profile through the shared store. The
-    /// current tunnel is left alone; the notice and footer say so explicitly.
     fn activate(&mut self, name: &str, cx: &mut Context<Self>) {
         let current = {
             let store = self.store.read(cx);
@@ -470,7 +428,6 @@ impl ServersView {
         let result = self.store.update(cx, |store, cx| {
             let result = store.select_profile(name);
             if result.is_ok() {
-                // Notify Home and any other observers with the new revision.
                 cx.notify();
             }
             result
@@ -578,7 +535,6 @@ impl ServersView {
             FormMode::Add => self.store.update(cx, |store, cx| {
                 let result = store.add_profile(&draft.name, &draft.portal);
                 if result.is_ok() {
-                    // Publish the new revision to Home and the other windows.
                     cx.notify();
                 }
                 result
@@ -1646,7 +1602,6 @@ fn backend_pill(backend: &str) -> Div {
 
 impl Render for ServersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Focus handles are created on first render, before the form paints.
         if let Some(Dialog::Editor(form)) = self.dialog.as_mut() {
             form.ensure_focus(cx);
         }

@@ -1,8 +1,5 @@
 //! XDG autostart entry (`$XDG_CONFIG_HOME/autostart/gp-tui.desktop`).
 //!
-//! The file itself is the source of truth: the toggle reflects whether it
-//! exists, so removing it by hand or through a desktop's startup manager is
-//! picked up on the next launch.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,8 +14,6 @@ pub fn is_enabled() -> bool {
     path().is_some_and(|path| is_enabled_at(&path))
 }
 
-/// A `Hidden=true` entry is how desktops disable autostart without deleting
-/// the file, so it counts as off.
 fn is_enabled_at(path: &Path) -> bool {
     fs::read_to_string(path).is_ok_and(|text| {
         !text
@@ -54,7 +49,6 @@ fn remove_entry(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Quote an `Exec` argument per the Desktop Entry spec when needed.
 fn exec_arg(exe: &Path) -> String {
     let raw = exe.to_string_lossy();
     if raw

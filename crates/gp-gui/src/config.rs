@@ -1,11 +1,5 @@
 //! Shared config store and read/write view for the GPUI shell.
 //!
-//! One [`ConfigStore`] entity is created at startup and handed to every window.
-//! Settings edits the connection fields of the active profile, Servers creates,
-//! renames, deletes and activates saved profiles; saving goes through
-//! `Config::save`, the same atomic writer the TUI uses. Home observes the store
-//! and pushes each new revision to its worker. Passwords and session material
-//! are never stored here.
 
 use std::sync::Arc;
 
@@ -19,17 +13,12 @@ use gp_tui::options::{
 };
 use gp_tui::session::SessionSettings;
 
-/// Refusal shared by [`ConfigStore::delete_profile`] and the Servers window, so
-/// the pre-check and the store cannot drift apart.
 pub(crate) const LAST_PROFILE_ERROR: &str =
     "At least one server is required; add another server before deleting this one.";
 
-/// Owned snapshot of the active profile, refreshed after every successful
-/// save or reload.
+/// Owned snapshot of the active profile, refreshed after every successful save or reload.
 #[derive(Debug, Clone)]
 pub struct ConfigView {
-    /// The full config, kept so the GUI can build an engine from the same
-    /// values the TUI would use.
     config: Config,
     pub profile: Option<String>,
     pub no_profile: bool,
@@ -40,7 +29,6 @@ pub struct ConfigView {
     pub notice: Option<String>,
 }
 
-/// Connection fields as they appear in the Settings form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectionDraft {
     pub portal: String,
@@ -52,9 +40,6 @@ pub(crate) struct ConnectionDraft {
     pub options: OptionsDraft,
 }
 
-/// Per-profile gpclient options as typed in the Settings form. Numbers and the
-/// extra arguments stay text until validation so invalid input is kept and
-/// highlighted instead of silently dropped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct OptionsDraft {
     pub hip: bool,
@@ -93,8 +78,7 @@ impl OptionsDraft {
         }
     }
 
-    /// Parse the draft onto `base`, keeping fields the form does not edit
-    /// (the remembered gateway list).
+    /// Parse the draft onto `base`, keeping fields the form does not edit (the remembered gateway list).
     pub fn to_options(&self, base: &ConnectionOptions) -> Result<ConnectionOptions, OptionError> {
         let options = ConnectionOptions {
             hip: self.hip,
@@ -126,8 +110,6 @@ impl OptionsDraft {
     }
 }
 
-/// The field a connection validation error belongs to, so the Settings view can
-/// focus and highlight it instead of only printing a footer message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnectionField {
     Portal,
@@ -144,7 +126,6 @@ impl From<OptionError> for ConnectionValidationError {
     }
 }
 
-/// A rejected connection draft with the field that caused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectionValidationError {
     pub field: ConnectionField,
@@ -152,8 +133,7 @@ pub(crate) struct ConnectionValidationError {
 }
 
 impl ConnectionDraft {
-    /// Validate the same rules [`ConfigStore::save_connection`] applies, before
-    /// touching the file or the in-memory snapshot.
+    /// Validate the same rules [`ConfigStore::save_connection`] applies, before touching the file or the in-memory snapshot.
     pub fn validate(&self) -> Result<(), ConnectionValidationError> {
         let portal = normalize_server(&self.portal);
         let gateway = normalize_server(&self.gateway);
@@ -176,9 +156,7 @@ impl ConnectionDraft {
         }
     }
 
-    /// [`Self::validate`] plus checks that configured certificate, key and HIP
-    /// script files exist. Settings runs this before saving; Home edits only
-    /// touch the address and skip the filesystem.
+    /// [`Self::validate`] plus checks that configured certificate, key and HIP script files exist.
     pub fn validate_with_files(&self) -> Result<(), ConnectionValidationError> {
         self.validate()?;
         self.options
@@ -232,8 +210,7 @@ impl ConfigView {
         self.config.options().known_gateways
     }
 
-    /// Load warning from the last read, if any. Kept on successful saves so a
-    /// migration notice stays visible until the next reload.
+    /// Load warning from the last read, if any.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
@@ -243,8 +220,6 @@ impl ConfigView {
     }
 }
 
-/// Persistence seam so the store can be tested without touching the real
-/// `config.toml`.
 trait ConfigBackend: Send + Sync {
     fn load(&self) -> (Config, Option<String>);
     fn save(&self, config: &Config) -> Result<(), String>;
@@ -265,14 +240,9 @@ impl ConfigBackend for DiskConfig {
 }
 
 /// The single config owner shared by Home and Settings.
-///
-/// It holds the loaded [`Config`], its load notice and a monotonic revision.
-/// The revision changes only when the snapshot changes (after a successful save
-/// or a reload), so observers can skip notifications that did not touch config.
 pub struct ConfigStore {
     view: ConfigView,
     revision: u64,
-    /// Bumped when Settings clears credentials; Home forwards it to the engine.
     credential_clears: u64,
     backend: Arc<dyn ConfigBackend>,
 }
@@ -307,7 +277,7 @@ impl ConfigStore {
         self.revision
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn view(&self) -> &ConfigView {
         &self.view
     }
@@ -334,24 +304,18 @@ impl ConfigStore {
         self.view.known_gateways()
     }
 
-    /// Connection fields of the current connection, ready for the Settings
-    /// form.
+    /// Connection fields of the current connection, ready for the Settings form.
     pub fn connection(&self) -> ConnectionDraft {
         self.view.connection()
     }
 
-    /// True when `draft` differs from the saved connection fields. Settings uses
-    /// this to guard Back and Reload against silently discarding typed values.
-    #[allow(dead_code)]
+    /// True when `draft` differs from the saved connection fields.
+    #[cfg(test)]
     pub fn connection_is_dirty(&self, draft: &ConnectionDraft) -> bool {
         self.connection() != *draft
     }
 
     /// Apply `draft` to a copy of the active profile and write it to disk.
-    ///
-    /// The in-memory snapshot and revision only change after a successful save,
-    /// so a validation or I/O failure leaves both the form state and the file
-    /// untouched. The load notice is preserved so a warning stays visible.
     pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         let mut next = self.view.config().clone();
         apply_connection(&mut next, draft)?;
@@ -359,10 +323,6 @@ impl ConfigStore {
     }
 
     /// Save direct Home edits without modifying any saved profile.
-    ///
-    /// If a saved profile is currently active, detach first by copying its
-    /// connection settings into `manual` and switching to no-profile mode, then
-    /// apply the draft to `manual`. The saved profile stays exactly as it was.
     pub fn save_home_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         draft.validate().map_err(|error| error.message)?;
         let mut next = self.view.config().clone();
@@ -372,10 +332,6 @@ impl ConfigStore {
     }
 
     /// Change the direct Home connection mode without validating the address.
-    ///
-    /// This lets a fresh No profile switch between Portal and Gateway before a
-    /// host is entered. Editing a saved profile detaches to No profile first,
-    /// leaving the saved profile untouched.
     pub fn set_home_mode(&mut self, mode: ConnectMode) -> Result<(), String> {
         if self.view.config().mode() == mode {
             return Ok(());
@@ -387,10 +343,6 @@ impl ConfigStore {
     }
 
     /// Explicitly switch to no-profile mode, keeping saved profiles intact.
-    ///
-    /// Seeds `manual` from the active saved profile only when it is absent;
-    /// existing custom manual values are preserved. Already being in
-    /// no-profile mode is a no-op with no write or revision bump.
     pub fn select_no_profile(&mut self) -> Result<(), String> {
         if self.view.config().is_no_profile() {
             return Ok(());
@@ -407,11 +359,6 @@ impl ConfigStore {
     }
 
     /// Make an already saved profile the active one and persist the choice.
-    ///
-    /// The name must match a saved profile exactly; an unknown name is rejected
-    /// before anything is written. Like [`Self::save_connection`], the snapshot
-    /// and revision change only after `Config::save` succeeds, so a failed write
-    /// leaves both the file and the in-memory view untouched.
     pub fn select_profile(&mut self, name: &str) -> Result<(), String> {
         if name.trim().is_empty() {
             return Err("Server name cannot be empty.".to_string());
@@ -425,11 +372,6 @@ impl ConfigStore {
     }
 
     /// Add a profile through the core `Config::add_profile` rules.
-    ///
-    /// The name is trimmed and must be non-empty and unique; the portal is
-    /// optional and normalized like the TUI does. The new profile becomes
-    /// active, matching the TUI's Servers page. Nothing is written and the
-    /// revision stays unchanged when validation or the save fails.
     pub fn add_profile(&mut self, name: &str, portal: &str) -> Result<(), String> {
         let mut next = self.view.config().clone();
         next.add_profile(name.trim().to_string(), normalize_server(portal))
@@ -438,10 +380,6 @@ impl ConfigStore {
     }
 
     /// Rename a saved profile through the core `Config::rename_profile` rules.
-    ///
-    /// The new name is trimmed, must be non-empty and unique, and renaming the
-    /// active profile updates the active name as well. Nothing is written and
-    /// the revision stays unchanged when validation or the save fails.
     pub fn rename_profile(&mut self, old: &str, new: &str) -> Result<(), String> {
         let mut next = self.view.config().clone();
         next.rename_profile(old, new).map_err(profile_error)?;
@@ -449,10 +387,6 @@ impl ConfigStore {
     }
 
     /// Delete a saved profile, refusing the last remaining one.
-    ///
-    /// The core `Config::delete_profile` selects the first remaining profile
-    /// when the deleted one was active. The in-memory snapshot and revision only
-    /// change after a successful write.
     pub fn delete_profile(&mut self, name: &str) -> Result<(), String> {
         if self.view.config().profiles.len() <= 1 {
             return Err(LAST_PROFILE_ERROR.to_string());
@@ -465,8 +399,7 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Turn the ad-hoc "No profile" connection into a saved profile and make
-    /// it active. Nothing changes when the name is invalid or the save fails.
+    /// Turn the ad-hoc "No profile" connection into a saved profile and make it active.
     pub fn save_manual_as_profile(&mut self, name: &str) -> Result<(), String> {
         if !self.view.config().is_no_profile() {
             return Err("Only the No profile connection can be saved as a new server.".to_string());
@@ -477,7 +410,6 @@ impl ConfigStore {
     }
 
     /// Remember gateways the backend reported for the current connection.
-    /// Writes (and bumps the revision) only when a new gateway was seen.
     pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> Result<bool, String> {
         if gateways.is_empty() {
             return Ok(false);
@@ -490,8 +422,7 @@ impl ConfigStore {
         Ok(true)
     }
 
-    /// Persist the global session recovery preferences (`[session]`). An
-    /// unchanged value is a no-op with no write or revision bump.
+    /// Persist the global session recovery preferences (`[session]`).
     pub fn save_session(&mut self, settings: SessionSettings) -> Result<(), String> {
         if self.view.config().session == settings {
             return Ok(());
@@ -508,11 +439,6 @@ impl ConfigStore {
         self.revision += 1;
     }
 
-    /// Persist a fully validated config and only then replace the snapshot.
-    ///
-    /// Every mutating wrapper goes through here so the revision, load notice and
-    /// in-memory view follow the same rule: only a successful write is visible
-    /// to observers.
     fn commit(&mut self, next: Config) -> Result<(), String> {
         self.backend.save(&next)?;
 
@@ -523,19 +449,12 @@ impl ConfigStore {
     }
 }
 
-/// Validate and write one connection draft into `config`.
-///
-/// This mirrors the TUI's edit rules: portal and gateway are normalized with
-/// `Config::normalize_server`, the username is trimmed, and an empty portal is
-/// rejected because `Config::connect_target` cannot use it.
 fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
     draft.validate().map_err(|error| error.message)?;
     write_connection(config, draft);
     Ok(())
 }
 
-/// Copy the currently active saved profile into the No profile slot before a
-/// Home edit, so the saved profile itself stays unchanged.
 fn detach_to_no_profile(config: &mut Config) {
     if let Some(profile) = config.active_profile().cloned() {
         config.manual = Some(ManualConnection::from(&profile));
@@ -557,11 +476,6 @@ fn write_connection(config: &mut Config, draft: &ConnectionDraft) {
     }
 }
 
-/// Present a core profile validation error as a sentence in the GUI.
-///
-/// The core keeps its messages lowercase because the TUI composes them into
-/// notices; the desktop form shows them standalone, so capitalize the first
-/// character and add a final period without changing the meaning.
 fn profile_error(error: String) -> String {
     let trimmed = error.trim();
     if trimmed.is_empty() {
@@ -779,7 +693,6 @@ mod tests {
 
         draft("vpn.example.com").validate().unwrap();
 
-        // Gateway-only No profile is valid when the gateway address is set.
         let mut gateway_only = draft("");
         gateway_only.mode = ConnectMode::Gateway;
         gateway_only.gateway = "gw.example.com".to_string();
@@ -815,7 +728,6 @@ mod tests {
         assert_eq!(store.connection().username, "alice");
         assert_eq!(store.connection().gateway, "gw.example.com");
         assert_eq!(store.connection().backend, BackendPreference::Gpclient);
-        // The load warning stays visible until the next reload.
         assert_eq!(store.notice(), Some("migrated legacy settings"));
 
         let saved = backend.config();
@@ -864,7 +776,6 @@ mod tests {
         assert_eq!(saved.selected_gateway, "gw1.example.com");
         assert_eq!(saved.known_gateways, vec![gateway]);
 
-        // The reloaded draft is normalized, so the form is clean after a save.
         let reloaded = store.connection();
         assert_eq!(reloaded.options.extra_args, "--disable-ipv6 -v");
         assert_eq!(reloaded.options.mtu, "1400");
@@ -913,7 +824,6 @@ mod tests {
         assert_eq!(backend.saves(), 0);
         assert_eq!(store.revision(), 0);
 
-        // File checks only run for the Settings save path.
         let mut next = draft("vpn.example.com");
         next.options.certificate = "/nonexistent/gp-tui/cert.pem".to_string();
         assert!(next.validate().is_ok());
@@ -1663,7 +1573,6 @@ mod tests {
         assert_profile_eq(&saved.profiles[0], &profile_before);
         assert_eq!(saved.manual.unwrap().mode, ConnectMode::Gateway);
 
-        // Selecting the already-current mode is a no-op and does not detach.
         let (mut store, backend) = store_with_notice(profile_config(), None);
         store.set_home_mode(ConnectMode::Portal).unwrap();
         assert_eq!(store.revision(), 0);

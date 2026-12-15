@@ -1,8 +1,5 @@
 //! Desktop-only preferences (theme, tray, notifications, launch behaviour).
 //!
-//! These belong to the GUI shell rather than to a VPN profile, so they live in
-//! their own `gui.toml` next to the shared `config.toml` and never touch the
-//! file the engine reads. A missing or unreadable file yields the defaults.
 
 use std::fs;
 use std::io::Write;
@@ -18,8 +15,7 @@ pub struct DesktopPrefs {
     pub theme: ThemeMode,
     /// Native desktop notifications for connection changes.
     pub notifications: bool,
-    /// Closing Home hides it to the tray. `None` means "not chosen yet": on
-    /// when the tray registered, off otherwise.
+    /// Closing Home hides it to the tray.
     pub keep_in_tray: Option<bool>,
     /// Launch without opening Home (only honoured when the tray is visible).
     pub start_minimized: bool,

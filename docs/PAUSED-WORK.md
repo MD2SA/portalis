@@ -2,7 +2,7 @@
 
 Work that was started, then paused on purpose to save budget. Profiles and Session are already merged into `main`.
 
-Suggested order to resume: session UI, packaging, logs, desktop.
+Suggested order to resume: packaging, logs (if not merged yet), desktop.
 
 Work that was started, then paused on purpose. Each entry says where the code lives and what is left, so it can be picked up later instead of redone.
 
@@ -44,15 +44,14 @@ git rebase main
 cargo check -p gp-gui
 ```
 
-## Session lifecycle: remaining UI (engine part is merged)
+## Session lifecycle: leftovers (engine and UI are merged)
 
-The engine, `src/session.rs` and the recovery actions are in `main` (`78841d5`). What is still missing is UI:
+Done in `main` (`78841d5`, `367efb2`). Still open:
 
-1. Settings page for `[session] auto_reconnect` and the network/resume option, plus a "Clear credentials" button (`ConfigStore::save_session` already exists).
-2. Retry button in the error toast (today only in Connection Details).
-3. "Switch gateway" UI: `HomeCommand::SwitchGateway` / `switch_gateway()` exist but are `allow(dead_code)`; hook the gateway picker to them.
-4. Test network/resume reconnect against a real suspend.
-5. Hook the Desktop notifications to `EngineEvent::SessionExpiring` when that work resumes.
+1. Test network/resume reconnect against a real suspend.
+2. The "Switch gateway" buttons live in Connection Details (Recovery); the gateway selector in Settings does not call `switch_gateway()` because Settings has no engine access.
+3. Settings "Clear credentials" does not drop the cookie held in memory by the engine; the Home "Clear credentials & retry" does.
+4. Hook the Desktop notifications to `EngineEvent::SessionExpiring` when that work resumes.
 
 ## Packaging
 

@@ -17,10 +17,10 @@ const KEY: &str = "color-scheme";
 /// Spawn the watcher. It sends the initial value (if any) and every change.
 pub fn spawn(tx: Sender<PortalScheme>) {
     let _ = thread::Builder::new()
-        .name("gp-gui-portal".to_string())
+        .name("portalis-portal".to_string())
         .spawn(move || {
             if let Err(error) = watch(&tx) {
-                eprintln!("gp-gui: color-scheme portal unavailable: {error}");
+                eprintln!("portalis: color-scheme portal unavailable: {error}");
             }
         });
 }

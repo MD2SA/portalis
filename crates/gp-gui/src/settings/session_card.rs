@@ -1,10 +1,10 @@
 //! Settings > General "Session" card: opt-in reconnect preferences
 //! (`[session]` in the config) and a confirmed "Clear credentials" action.
 
-use gp_tui::backend::BackendSet;
-use gp_tui::session::SessionSettings;
 use gpui::prelude::*;
 use gpui::{div, px, Context, Div, Stateful};
+use portalis_vpn::backend::BackendSet;
+use portalis_vpn::session::SessionSettings;
 
 use super::{Feedback, SettingsView};
 use crate::theme;

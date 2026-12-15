@@ -1,6 +1,6 @@
 # Packaging
 
-Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Debian stable container so glibc is the lowest of the tested set), and Arch `PKGBUILD` / `PKGBUILD-git`. All install the GUI binary `gp-gui`, the desktop entry, icons and licenses. Nothing in `src/` or `crates/gp-gui/src` is touched by packaging.
+Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Debian stable container so glibc is the lowest of the tested set), and Arch `PKGBUILD` / `PKGBUILD-git`. All install the GUI binary `portalis`, the desktop entry, icons and licenses. Nothing in `src/` or `crates/gp-gui/src` is touched by packaging.
 
 ## Build
 
@@ -16,7 +16,7 @@ packaging/build.sh arch            # makepkg PKGBUILD in an archlinux container,
 ## Arch
 
 - `packaging/arch/PKGBUILD`: builds from the GitHub tag tarball `v$pkgver`. After tagging, run `updpkgsums` (the checksum is `SKIP` until then).
-- `packaging/arch/PKGBUILD-git`: AUR `gp-tui-git`, builds from `main`. Copy it as `PKGBUILD` into the AUR repo and run `makepkg --printsrcinfo > .SRCINFO`.
+- `packaging/arch/PKGBUILD-git`: AUR `portalis-git`, builds from `main`. Copy it as `PKGBUILD` into the AUR repo and run `makepkg --printsrcinfo > .SRCINFO`.
 
 ## Release
 

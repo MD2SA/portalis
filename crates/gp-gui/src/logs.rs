@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use gp_tui::engine::EngineSnapshot;
-use gp_tui::logtail::{LogTailer, TailNotice};
 use gpui::prelude::*;
 use gpui::{
     div, px, uniform_list, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla,
     KeyDownEvent, Render, ScrollStrategy, Stateful, Subscription, Task, UniformListScrollHandle,
     Window,
 };
+use portalis_vpn::engine::EngineSnapshot;
+use portalis_vpn::logtail::{LogTailer, TailNotice};
 
 use crate::theme;
 use crate::ui;
@@ -210,12 +210,12 @@ impl LogBuffer {
 
     /// Append an engine line with the current local receipt time and a level guessed from its text.
     pub fn push_now(&mut self, text: impl Into<String>) {
-        self.push_at(gp_tui::clock::timestamp(), text);
+        self.push_at(portalis_vpn::clock::timestamp(), text);
     }
 
     /// Append an engine line with an explicit level.
     pub fn push_engine_now(&mut self, level: LogLevel, text: impl Into<String>) {
-        let at = gp_tui::clock::timestamp();
+        let at = portalis_vpn::clock::timestamp();
         self.push_lines(&at, LogSource::Engine, Some(level), text.into().lines());
     }
 
@@ -397,7 +397,7 @@ pub fn format_export<'a>(
 ) -> String {
     let lines: Vec<String> = entries.into_iter().map(LogEntry::export_line).collect();
     let mut out = String::new();
-    out.push_str(&format!("gp-tui v{} log export\n", gp_tui::VERSION));
+    out.push_str(&format!("portalis v{} log export\n", portalis_vpn::VERSION));
     out.push_str(&format!(
         "Platform: {}/{}\n",
         std::env::consts::OS,
@@ -415,7 +415,7 @@ pub fn format_export<'a>(
         out.push_str(line);
         out.push('\n');
     }
-    gp_tui::redact::redact(&out)
+    portalis_vpn::redact::redact(&out)
 }
 
 /// Status of one followed backend file, shown in the footer.
@@ -443,10 +443,10 @@ enum TailMessage {
 fn spawn_tail_thread(files: Vec<PathBuf>) -> Receiver<TailMessage> {
     let (tx, rx) = mpsc::channel();
     let spawned = thread::Builder::new()
-        .name("gp-gui-log-tail".to_string())
+        .name("portalis-log-tail".to_string())
         .spawn(move || run_tail_thread(files, tx));
     if let Err(error) = spawned {
-        eprintln!("gp-gui: could not start the log tail thread: {error}");
+        eprintln!("portalis: could not start the log tail thread: {error}");
     }
     rx
 }
@@ -508,7 +508,7 @@ impl LogStore {
         if self.tail_task.is_some() {
             return;
         }
-        let files = gp_tui::client::log_files();
+        let files = portalis_vpn::client::log_files();
         self.sources = files
             .iter()
             .map(|file| TailSource {
@@ -542,7 +542,7 @@ impl LogStore {
     }
 
     fn apply_tail(&mut self, messages: Vec<TailMessage>, cx: &mut Context<Self>) {
-        let at = gp_tui::clock::timestamp();
+        let at = portalis_vpn::clock::timestamp();
         for message in messages {
             match message {
                 TailMessage::Lines { index, lines } => {
@@ -917,7 +917,7 @@ impl LogsView {
         let text = format_export(
             context.as_deref(),
             &self.filter,
-            &gp_tui::clock::datetime(),
+            &portalis_vpn::clock::datetime(),
             entries.iter(),
         );
         (text, entries.len())
@@ -943,7 +943,7 @@ impl LogsView {
         let Some(entry) = entries.iter().find(|entry| entry.seq == seq) else {
             return;
         };
-        let text = gp_tui::redact::redact(&entry.export_line());
+        let text = portalis_vpn::redact::redact(&entry.export_line());
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.feedback = Some(Feedback::success("Copied the selected line (redacted)"));
         cx.notify();
@@ -954,8 +954,8 @@ impl LogsView {
             return;
         }
         let (text, count) = self.export_text(cx);
-        let file_name = format!("gp-tui-logs-{}.log", gp_tui::clock::file_stamp());
-        let fallback_dir = gp_tui::client::download_dir();
+        let file_name = format!("portalis-logs-{}.log", portalis_vpn::clock::file_stamp());
+        let fallback_dir = portalis_vpn::client::download_dir();
         let start_dir = fallback_dir
             .clone()
             .filter(|dir| dir.is_dir())
@@ -1949,7 +1949,7 @@ mod tests {
             buffer.merged(),
         );
 
-        assert!(text.starts_with(&format!("gp-tui v{} log export\n", gp_tui::VERSION)));
+        assert!(text.starts_with(&format!("portalis v{} log export\n", portalis_vpn::VERSION)));
         assert!(text.contains("Exported: 2026-12-15 10:00:02"));
         assert!(text.contains("Filter: All sources · All levels"));
         assert!(text.contains("State: Connected\nProfile: Work\n"));
@@ -1970,7 +1970,7 @@ mod tests {
 
     #[test]
     fn export_file_is_private_and_parent_is_created() {
-        let dir = std::env::temp_dir().join(format!("gp-gui-export-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("portalis-export-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("nested/out.log");
         write_export(&path, "hello\n").unwrap();

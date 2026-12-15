@@ -156,16 +156,16 @@ impl ToolId {
     /// Environment variable that overrides resolution for this tool.
     pub fn env_var(self) -> &'static str {
         match self {
-            Self::Gpclient => "GP_TUI_TOOL_GPCLIENT",
-            Self::Gpauth => "GP_TUI_TOOL_GPAUTH",
-            Self::Globalprotect => "GP_TUI_TOOL_GLOBALPROTECT",
-            Self::Sudo => "GP_TUI_TOOL_SUDO",
-            Self::Doas => "GP_TUI_TOOL_DOAS",
-            Self::Systemctl => "GP_TUI_TOOL_SYSTEMCTL",
-            Self::RcService => "GP_TUI_TOOL_RC_SERVICE",
-            Self::Sv => "GP_TUI_TOOL_SV",
-            Self::Ip => "GP_TUI_TOOL_IP",
-            Self::Pgrep => "GP_TUI_TOOL_PGREP",
+            Self::Gpclient => "PORTALIS_TOOL_GPCLIENT",
+            Self::Gpauth => "PORTALIS_TOOL_GPAUTH",
+            Self::Globalprotect => "PORTALIS_TOOL_GLOBALPROTECT",
+            Self::Sudo => "PORTALIS_TOOL_SUDO",
+            Self::Doas => "PORTALIS_TOOL_DOAS",
+            Self::Systemctl => "PORTALIS_TOOL_SYSTEMCTL",
+            Self::RcService => "PORTALIS_TOOL_RC_SERVICE",
+            Self::Sv => "PORTALIS_TOOL_SV",
+            Self::Ip => "PORTALIS_TOOL_IP",
+            Self::Pgrep => "PORTALIS_TOOL_PGREP",
         }
     }
 

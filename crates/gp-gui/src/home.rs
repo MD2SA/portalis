@@ -3,14 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use gp_tui::config::{normalize_server, ConnectMode, KnownGateway};
-use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
-use gp_tui::model::VpnState;
 use gpui::prelude::*;
 use gpui::{
     div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
     Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, TextRun, Window,
 };
+use portalis_vpn::config::{normalize_server, ConnectMode, KnownGateway};
+use portalis_vpn::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
+use portalis_vpn::model::VpnState;
 
 use crate::config::{ConfigStore, ConnectionDraft};
 use crate::logs::{LogBuffer, LogLevel, LogStore};
@@ -562,8 +562,8 @@ fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
 
     let mut report = String::new();
     report.push_str(&format!(
-        "gp-tui v{} connection error report\n",
-        gp_tui::VERSION
+        "portalis v{} connection error report\n",
+        portalis_vpn::VERSION
     ));
     report.push_str(&format!(
         "Platform: {}/{}\n\n",
@@ -639,7 +639,7 @@ pub(crate) fn format_report_context(snapshot: &EngineSnapshot) -> String {
 fn session_expiry_text(snapshot: &EngineSnapshot) -> String {
     match snapshot.session_expires_at {
         Some(at) => match at.duration_since(std::time::SystemTime::now()) {
-            Ok(left) => format!("{} left", gp_tui::session::format_remaining(left)),
+            Ok(left) => format!("{} left", portalis_vpn::session::format_remaining(left)),
             Err(_) => "Expired".to_string(),
         },
         None if snapshot.state == VpnState::Connected => "Lifetime not reported".to_string(),
@@ -1292,7 +1292,7 @@ impl HomeView {
             return;
         }
         let logs = self.logs.read(cx).text();
-        let report = gp_tui::redact::redact(&format_error_report(&self.snapshot, &logs));
+        let report = portalis_vpn::redact::redact(&format_error_report(&self.snapshot, &logs));
         cx.write_to_clipboard(ClipboardItem::new_string(report));
         self.details_feedback = Some("Error report copied to clipboard".to_string());
         if self.notification.is_some() && !self.details_open {
@@ -1470,7 +1470,9 @@ impl HomeView {
         if logs.is_empty() {
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(gp_tui::redact::redact(&logs)));
+        cx.write_to_clipboard(ClipboardItem::new_string(portalis_vpn::redact::redact(
+            &logs,
+        )));
         self.details_feedback = Some("Logs copied to clipboard".to_string());
         cx.notify();
     }
@@ -2210,7 +2212,7 @@ impl HomeView {
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme::text())
-                    .child("gp-tui"),
+                    .child("portalis"),
             )
             .child(
                 div()
@@ -3006,7 +3008,7 @@ impl HomeView {
                     .child(
                         div()
                             .text_color(theme::muted())
-                            .child(format!("v{}", gp_tui::VERSION)),
+                            .child(format!("v{}", portalis_vpn::VERSION)),
                     ),
             )
     }
@@ -3126,7 +3128,7 @@ impl HomeView {
                 })),
             )
             .child(
-                Self::menu_row("menu-about", "icons/info.svg", "About gp-tui", None, true)
+                Self::menu_row("menu-about", "icons/info.svg", "About portalis", None, true)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.close_overlays();
                         this.help_open = true;
@@ -3191,13 +3193,13 @@ impl HomeView {
                                 div()
                                     .text_size(px(12.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("gp-tui"),
+                                    .child("portalis"),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(theme::muted())
-                                    .child(format!("v{} · GPUI shell", gp_tui::VERSION)),
+                                    .child(format!("v{} · GPUI shell", portalis_vpn::VERSION)),
                             ),
                     )
                     .child(
@@ -3223,7 +3225,7 @@ impl HomeView {
                     .line_height(px(16.5))
                     .text_color(theme::muted())
                     .child(
-                        "Native GPUI shell. It loads your real gp-tui config and drives the same gpauth/gpclient backend as the TUI, including the sudo prompt.",
+                        "Native GPUI shell. It loads your real portalis config and drives the same gpauth/gpclient backend as the TUI, including the sudo prompt.",
                     ),
             )
             .when_some(self.store.read(cx).notice().map(str::to_string), |this, notice| {
@@ -3998,8 +4000,8 @@ fn compact_backend_label_for(installed: bool, backend_label: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use gp_tui::client::{BackendPreference, Details};
-    use gp_tui::config::ClientOs;
+    use portalis_vpn::client::{BackendPreference, Details};
+    use portalis_vpn::config::ClientOs;
 
     use super::*;
 
@@ -4401,8 +4403,8 @@ mod tests {
         let report = format_error_report(&snapshot, logs);
 
         assert!(report.starts_with(&format!(
-            "gp-tui v{} connection error report\n",
-            gp_tui::VERSION
+            "portalis v{} connection error report\n",
+            portalis_vpn::VERSION
         )));
         assert!(report.contains("Error: gateway refused the session"));
         assert!(report.contains("State: Error"));

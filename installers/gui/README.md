@@ -5,7 +5,7 @@ This installs the binary, a desktop entry and an icon. It does not install the
 GlobalProtect backend, a Rust toolchain or GPU drivers, and there is no
 distribution package or prebuilt desktop binary yet.
 
-The desktop app stores its configuration in `~/.config/gp-tui/config.toml`.
+The desktop app stores its configuration in `~/.config/portalis/config.toml`.
 Installing or removing it does not touch that file.
 
 ## Files
@@ -13,8 +13,8 @@ Installing or removing it does not touch that file.
 | File | Purpose |
 |---|---|
 | `install-gui.sh` | Build and install or uninstall the desktop app. |
-| `gp-tui.desktop` | Desktop entry (`Exec=gp-gui`, `StartupWMClass=gp-tui`). |
-| `gp-tui.svg` | Original shield + terminal icon; no GP Connect artwork. |
+| `portalis.desktop` | Desktop entry (`Exec=portalis`, `StartupWMClass=portalis`). |
+| `portalis.svg` | Original shield + terminal icon; no GP Connect artwork. |
 
 ## Dependencies
 
@@ -30,7 +30,7 @@ development libraries. Package names vary:
 | openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel libvulkan1` |
 | Alpine (musl; builds, not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
 
-Building `gp-gui` needs rustc 1.95 or newer. The distribution `rustc` packages
+Building `portalis` needs rustc 1.95 or newer. The distribution `rustc` packages
 are recent enough on Fedora, openSUSE, Arch and Alpine (1.99 to 1.100 in
 December 2026), but not on Debian stable (1.85) or Ubuntu LTS (24.04 ships
 1.75, 26.04 ships 1.93); use `rustup` there. The core library alone builds with Debian stable's 1.85 but not
@@ -52,7 +52,7 @@ browser for SSO/MFA, and one supported backend:
 
 The app runs as your user. Only the free backend's `gpclient` commands need
 elevation. The desktop app asks for a sudo password itself, or uses `doas -n`
-with a passwordless rule when `GP_TUI_PRIVILEGE=doas` is set.
+with a passwordless rule when `PORTALIS_PRIVILEGE=doas` is set.
 
 The installer never installs packages. It stops if `cargo` is missing and only
 warns when `pkg-config`, a C compiler or `vulkaninfo` is missing from `PATH`;
@@ -71,9 +71,9 @@ it uses the repository's `target/`). The final copy uses `sudo`, or `doas` when
 sudo is not installed, only for:
 
 ```text
-/usr/local/bin/gp-gui
-/usr/local/share/applications/gp-tui.desktop
-/usr/local/share/icons/hicolor/scalable/apps/gp-tui.svg
+/usr/local/bin/portalis
+/usr/local/share/applications/portalis.desktop
+/usr/local/share/icons/hicolor/scalable/apps/portalis.svg
 ```
 
 Select a helper explicitly with `SUDO` or `DOAS`:
@@ -96,14 +96,14 @@ For a per-user install under `~/.local`:
 This writes:
 
 ```text
-~/.local/bin/gp-gui
-~/.local/share/applications/gp-tui.desktop
-~/.local/share/icons/hicolor/scalable/apps/gp-tui.svg
+~/.local/bin/portalis
+~/.local/share/applications/portalis.desktop
+~/.local/share/icons/hicolor/scalable/apps/portalis.svg
 ```
 
 `--user` refuses to run as root and needs no privilege helper. If
 `~/.local/bin` is not in your PATH, add it before launching the app or the
-desktop entry's `Exec=gp-gui` may not resolve.
+desktop entry's `Exec=portalis` may not resolve.
 
 To use a shared target directory:
 
@@ -113,7 +113,7 @@ CARGO_TARGET_DIR=/path/to/gp-arch/target ./installers/gui/install-gui.sh
 
 The copies are atomic: each file is staged as a temporary file in its
 destination directory and renamed into place, so an interrupted install cannot
-leave a truncated `gp-gui`.
+leave a truncated `portalis`.
 
 ## Uninstall
 
@@ -125,12 +125,12 @@ Use the same mode that was installed:
 ```
 
 Uninstall removes only the binary, desktop entry and icon. It leaves
-`~/.config/gp-tui/config.toml`, logs and the backend untouched. System-mode
+`~/.config/portalis/config.toml`, logs and the backend untouched. System-mode
 uninstall uses the same `sudo`/`doas` selection as install.
 
 ## Limitations
 
-- **Source build only.** There is no prebuilt `gp-gui` release, distribution
+- **Source build only.** There is no prebuilt `portalis` release, distribution
   package or automatic updater yet. Rebuild and reinstall after pulling
   changes. GPUI is pinned to 0.3.0 and newer versions are not supported by this
   code.
@@ -147,7 +147,7 @@ uninstall uses the same `sudo`/`doas` selection as install.
 - **No desktop integration beyond the entry.** The installer does not register
   a MIME handler, autostart entry, systemd user unit or package-manager
   integration.
-- **Icon.** `gp-tui.svg` is an original geometric mark created for this
+- **Icon.** `portalis.svg` is an original geometric mark created for this
   repository under the project's MIT licence. No GP Connect or Palo Alto
   Networks artwork is copied, so no third-party icon attribution is needed.
 

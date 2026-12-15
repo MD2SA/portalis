@@ -5,8 +5,8 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
-use gp_tui::engine::EngineEvent;
-use gp_tui::model::VpnState;
+use portalis_vpn::engine::EngineEvent;
+use portalis_vpn::model::VpnState;
 
 /// Something worth telling the user while the window may be hidden.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl Notice {
                 reason: Some(reason),
             } => reason.clone(),
             Notice::Dropped { reason: None } => {
-                "The tunnel closed unexpectedly. Reconnect from gp-tui.".to_string()
+                "The tunnel closed unexpectedly. Reconnect from portalis.".to_string()
             }
             Notice::Failed { message } => message.clone(),
             Notice::SessionExpiring { minutes } => {
@@ -136,13 +136,13 @@ impl Notifier {
     pub fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<Notice>();
         let _ = thread::Builder::new()
-            .name("gp-gui-notify".to_string())
+            .name("portalis-notify".to_string())
             .spawn(move || {
                 let mut replaces: Option<u32> = None;
                 for notice in rx {
                     let mut notification = notify_rust::Notification::new();
                     notification
-                        .appname("gp-tui")
+                        .appname("portalis")
                         .summary(&notice.summary())
                         .body(&notice.body())
                         .icon(if notice.is_problem() {
@@ -150,7 +150,7 @@ impl Notifier {
                         } else {
                             "network-vpn"
                         })
-                        .hint(notify_rust::Hint::DesktopEntry("gp-tui".to_string()))
+                        .hint(notify_rust::Hint::DesktopEntry("portalis".to_string()))
                         .hint(notify_rust::Hint::Category(if notice.is_problem() {
                             "network.disconnected".to_string()
                         } else {
@@ -161,7 +161,7 @@ impl Notifier {
                     }
                     match notification.show() {
                         Ok(handle) => replaces = Some(handle.id()),
-                        Err(error) => eprintln!("gp-gui: notification failed: {error}"),
+                        Err(error) => eprintln!("portalis: notification failed: {error}"),
                     }
                 }
             });

@@ -1,4 +1,4 @@
-# gp-tui desktop app (GPUI)
+# Portalis desktop app (GPUI)
 
 User guide for the native desktop app in `crates/gp-gui`. It uses the shared
 core library for backends and configuration and is not a separate VPN
@@ -41,7 +41,7 @@ distribution package is older) plus the GPUI build and runtime libraries:
 | openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel libvulkan1` |
 | Alpine (musl; builds, not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
 
-Building `gp-gui` needs rustc 1.95 or newer. The distribution `rustc` packages
+Building `portalis` needs rustc 1.95 or newer. The distribution `rustc` packages
 are recent enough on Fedora, openSUSE, Arch and Alpine (1.99 to 1.100 in
 December 2026), but not on Debian stable (1.85) or Ubuntu LTS (24.04 ships
 1.75, 26.04 ships 1.93); use `rustup` there. The core library alone builds with Debian stable's 1.85 but not
@@ -62,20 +62,20 @@ available, or the upstream project.
 From the repository root:
 
 ```bash
-cargo run -p gp-gui
+cargo run -p portalis
 ```
 
 To open Settings at startup (Home remains available underneath):
 
 ```bash
-cargo run -p gp-gui -- --settings
+cargo run -p portalis -- --settings
 ```
 
 For a release build:
 
 ```bash
-cargo build --release -p gp-gui
-./target/release/gp-gui
+cargo build --release -p portalis
+./target/release/portalis
 ```
 
 To install the binary, desktop entry and icon:
@@ -107,11 +107,11 @@ at runtime instead of detecting a distribution or package manager.
 - Process inspection reads `/proc`, network probing uses `getifaddrs` and native
   `libc` signals replace external `kill`; commands run with Rust-enforced
   deadlines and process-group cleanup.
-- Lock candidates are `GP_TUI_GPCLIENT_LOCK` (when set),
+- Lock candidates are `PORTALIS_GPCLIENT_LOCK` (when set),
   `/run/gpclient.lock`, then `/var/run/gpclient.lock`, deduplicated. On systems
   where `/var/run` is a symlink to `/run`, only one path is effectively used.
-- Paths follow XDG: `$XDG_CONFIG_HOME/gp-tui` or `~/.config/gp-tui` for config,
-  and `$XDG_CACHE_HOME/gp-tui` or `~/.cache/gp-tui` for the client log and
+- Paths follow XDG: `$XDG_CONFIG_HOME/portalis` or `~/.config/portalis` for config,
+  and `$XDG_CACHE_HOME/portalis` or `~/.cache/portalis` for the client log and
   `diagnostics.txt`.
 - Procfs inspection, `getifaddrs`, `libc` signals and command deadlines are
   native. The backend programs, `sudo`/`doas` and service-manager commands are
@@ -127,16 +127,16 @@ unavailable rather than silently falling back.
 
 | Tool | Override | Tool | Override |
 |---|---|---|---|
-| `gpclient` | `GP_TUI_TOOL_GPCLIENT` | `gpauth` | `GP_TUI_TOOL_GPAUTH` |
-| `globalprotect` | `GP_TUI_TOOL_GLOBALPROTECT` | `sudo` | `GP_TUI_TOOL_SUDO` |
-| `doas` | `GP_TUI_TOOL_DOAS` | `systemctl` | `GP_TUI_TOOL_SYSTEMCTL` |
-| `rc-service` | `GP_TUI_TOOL_RC_SERVICE` | `sv` | `GP_TUI_TOOL_SV` |
-| `ip` | `GP_TUI_TOOL_IP` | `pgrep` | `GP_TUI_TOOL_PGREP` |
+| `gpclient` | `PORTALIS_TOOL_GPCLIENT` | `gpauth` | `PORTALIS_TOOL_GPAUTH` |
+| `globalprotect` | `PORTALIS_TOOL_GLOBALPROTECT` | `sudo` | `PORTALIS_TOOL_SUDO` |
+| `doas` | `PORTALIS_TOOL_DOAS` | `systemctl` | `PORTALIS_TOOL_SYSTEMCTL` |
+| `rc-service` | `PORTALIS_TOOL_RC_SERVICE` | `sv` | `PORTALIS_TOOL_SV` |
+| `ip` | `PORTALIS_TOOL_IP` | `pgrep` | `PORTALIS_TOOL_PGREP` |
 
 Use these when a backend is installed outside `PATH` or when a test needs a
 specific executable. They must be absolute paths to executable files.
 
-Privilege selection uses `GP_TUI_PRIVILEGE=sudo|doas|none`; without it, a
+Privilege selection uses `PORTALIS_PRIVILEGE=sudo|doas|none`; without it, a
 resolved `sudo` is preferred and `doas` is the fallback. `none` disables
 elevation. `sudo` validates a password with `sudo -S -p "" -v` and then runs
 commands noninteractively with `sudo -n` against the resolved absolute target
@@ -144,7 +144,7 @@ path, so narrow sudoers rules work even when sudo's secure `PATH` differs.
 `doas` only runs `doas -n`; it has no in-app password validation, so configure a
 passwordless rule or use `sudo`.
 
-Service selection uses `GP_TUI_SERVICE_MANAGER=systemd|openrc|runit|none`.
+Service selection uses `PORTALIS_SERVICE_MANAGER=systemd|openrc|runit|none`.
 Systemd uses `systemctl --user` for `gpa.service` and the system manager for
 `gpd.service`; it must be able to reach the user bus. OpenRC and runit are
 best-effort adapters for the system `gpd` service only. An unsupported service
@@ -200,7 +200,7 @@ Home is a fixed 360×500 window and is the normal entry point.
     the button.
 - The footer shows the detected backend and preference, and the app version.
 - The overflow menu (`...`, top left) has **Refresh status**, **Connection
-  details**, **Logs**, **Servers**, **Settings**, **About gp-tui** and
+  details**, **Logs**, **Servers**, **Settings**, **About Portalis** and
   **Quit**.
 - Connection Details opens a scrollable sheet with the full error, live tunnel
   fields and the buffered engine logs. **Copy error** sits in the sheet header
@@ -239,7 +239,7 @@ backend without a tracked child it runs the normal disconnect path.
 With the official CLI the flow is the same except that it does not need sudo
 and does not use the free backend's `gpauth`/`gpclient` pair.
 
-With `GP_TUI_PRIVILEGE=doas`, the free backend runs `doas -n` for `gpclient` and
+With `PORTALIS_PRIVILEGE=doas`, the free backend runs `doas -n` for `gpclient` and
 never opens a password prompt. Configure a passwordless doas rule for the
 resolved `gpclient` executable, or switch to sudo.
 
@@ -311,7 +311,7 @@ log buffer that Home fills from the engine and local notices.
 - **Pause/Follow** controls auto-scroll; **Clear** empties the shared buffer;
   **Copy all** copies the visible timestamped text.
 - **Load gpclient tail** appends the last 40 lines of
-  `~/.cache/gp-tui/gpclient.log` as a one-shot load. There is no live file tail,
+  `~/.cache/portalis/gpclient.log` as a one-shot load. There is no live file tail,
   search or persistence yet.
 - Connection Details reads the same buffer and keeps the full error; its
   **Copy error** action copies a contextual report including the recent log
@@ -322,11 +322,11 @@ log buffer that Home fills from the engine and local notices.
 The desktop app loads its configuration from:
 
 ```
-~/.config/gp-tui/config.toml
+~/.config/portalis/config.toml
 ```
 
 `XDG_CONFIG_HOME` is respected through the platform config directory, with
-`~/.config/gp-tui` as the fallback. Existing configs with saved profiles remain
+`~/.config/portalis` as the fallback. Existing configs with saved profiles remain
 compatible:
 
 ```toml
@@ -429,7 +429,7 @@ command -v gpclient gpauth globalprotect
 
 The footer shows which backend and preference are active. If a tool is installed
 outside `PATH` (for example the vendor CLI under
-`/opt/paloaltonetworks/globalprotect`), set its `GP_TUI_TOOL_*` override from
+`/opt/paloaltonetworks/globalprotect`), set its `PORTALIS_TOOL_*` override from
 [Tool and adapter overrides](#tool-and-adapter-overrides), then restart the app.
 
 ### The sudo prompt rejects the password
@@ -449,9 +449,9 @@ To avoid the prompt, allow the user to run only that path without a password
 ```bash
 GPCLIENT="$(command -v gpclient)"
 echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT disconnect" |
-    sudo tee /etc/sudoers.d/gp-tui
-sudo chmod 440 /etc/sudoers.d/gp-tui
-sudo visudo -cf /etc/sudoers.d/gp-tui
+    sudo tee /etc/sudoers.d/portalis
+sudo chmod 440 /etc/sudoers.d/portalis
+sudo visudo -cf /etc/sudoers.d/portalis
 ```
 
 This is optional. Without it, the app prompts for your password once per sudo
@@ -470,14 +470,14 @@ echo "permit nopass youruser as root cmd $GPCLIENT" | sudo tee -a /etc/doas.conf
 
 This grants the app's user permission to run every `gpclient` subcommand; make
 the rule narrower for your environment. Reload or restart the session if your
-`doas` setup requires it. Use `GP_TUI_PRIVILEGE=doas` to select doas
-explicitly, or `GP_TUI_PRIVILEGE=sudo` to force sudo.
+`doas` setup requires it. Use `PORTALIS_PRIVILEGE=doas` to select doas
+explicitly, or `PORTALIS_PRIVILEGE=sudo` to force sudo.
 
 ### Settings shows "Config loaded with a warning"
 
 The file could not be read, parsed or migrated cleanly. The app is using
 defaults or a normalized config. For a parse or migration problem it also kept
-a backup. Check `~/.config/gp-tui/config.toml` and `config.toml.bak`, fix the
+a backup. Check `~/.config/portalis/config.toml` and `config.toml.bak`, fix the
 file, then press **Reload**. Prefer editing through Settings to hand-editing
 TOML when possible.
 
@@ -488,12 +488,12 @@ pause/follow and copy, or **Load gpclient tail** for the last 40 lines of the
 free backend's client log:
 
 ```
-~/.cache/gp-tui/gpclient.log
+~/.cache/portalis/gpclient.log
 ```
 
 `XDG_CACHE_HOME` is respected, so the log can instead live under
-`$XDG_CACHE_HOME/gp-tui/gpclient.log`. The platform layer resolves a capability
-report and a diagnostics path at `~/.cache/gp-tui/diagnostics.txt`; the report
+`$XDG_CACHE_HOME/portalis/gpclient.log`. The platform layer resolves a capability
+report and a diagnostics path at `~/.cache/portalis/diagnostics.txt`; the report
 is not yet written by the GUI. Connection Details shows the full error plus the
 same buffered logs. Search and live file tailing are not implemented yet.
 

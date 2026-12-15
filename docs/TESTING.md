@@ -41,13 +41,13 @@ Run the GPUI desktop app checks from the repository root:
 ```bash
 export CARGO_TARGET_DIR=/path/to/gp-arch/target   # optional shared target
 cargo fmt --all -- --check
-cargo clippy -p gp-gui --all-targets -- -D warnings
-cargo test -p gp-gui
-cargo build -p gp-gui
+cargo clippy -p portalis --all-targets -- -D warnings
+cargo test -p portalis
+cargo build -p portalis
 ```
 
 `cargo test` uses `default-members = ["."]`, so it does not build GPUI
-automatically. Run the `-p gp-gui` commands explicitly.
+automatically. Run the `-p portalis` commands explicitly.
 
 Run the installer checks from the repository root:
 
@@ -71,7 +71,7 @@ To check a real vendor tarball without changing the system on Arch Linux:
 CI currently runs formatting, Clippy, shared-library tests, a release build of
 the shared library and the Arch installer regression suite. GPUI is not built in
 CI because its system libraries and Vulkan stack are not installed there, so run
-the `-p gp-gui` checks locally. The generic GUI installer syntax check is also
+the `-p portalis` checks locally. The generic GUI installer syntax check is also
 local unless CI is extended.
 
 ## Manual validation
@@ -112,12 +112,12 @@ helper in the result.
 
 - [ ] `command -v gpclient gpauth globalprotect` shows the expected backend
       paths.
-- [ ] If a tool is outside `PATH`, set the matching `GP_TUI_TOOL_*` override and
+- [ ] If a tool is outside `PATH`, set the matching `PORTALIS_TOOL_*` override and
       confirm detection and connection still work.
 - [ ] With `sudo`, connect and disconnect, including a cold sudo timestamp.
 - [ ] With `doas`, configure a passwordless `gpclient` rule, set
-      `GP_TUI_PRIVILEGE=doas`, and connect/disconnect without a password prompt.
-- [ ] Check `GP_TUI_GPCLIENT_LOCK` and the default `/run/gpclient.lock` /
+      `PORTALIS_PRIVILEGE=doas`, and connect/disconnect without a password prompt.
+- [ ] Check `PORTALIS_GPCLIENT_LOCK` and the default `/run/gpclient.lock` /
       `/var/run/gpclient.lock` candidates against the installed free backend.
 - [ ] When testing service integration, verify the detected manager
       (`systemd`, `openrc`, `runit` or none) and confirm unsupported service

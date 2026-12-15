@@ -1,18 +1,18 @@
 [package]
-name = "gp-gui"
+name = "portalis"
 version = "0.1.0"
 edition = "2021"
 # Required by the GPUI dependency tree (oo7 needs 1.95); keep in sync with
 # MIN_RUSTC in installers/gui/install-gui.sh.
 rust-version = "1.95"
-description = "Native GPUI frontend for gp-tui"
+description = "Native GPUI frontend for Portalis"
 license = "MIT"
 homepage = "https://github.com/MD2SA/gp-arch"
 publish = false
 
 [dependencies]
 anyhow = "1"
-gp-tui = { path = "../.." }
+portalis-vpn = { path = "../.." }
 # GPUI is pre-1.0. Keep the versions that were prototyped and locked.
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
@@ -31,9 +31,9 @@ toml = "0.8"
 # packaging/build.sh, which passes the release version from the root
 # Cargo.toml; see docs/PACKAGING.md. Asset paths are relative to this crate.
 [package.metadata.deb]
-name = "gp-tui"
+name = "portalis"
 maintainer = "MD2SA <https://github.com/MD2SA>"
-copyright = "gp-tui contributors"
+copyright = "Portalis contributors"
 license-file = ["../../LICENSE", "0"]
 extended-description = """\
 Unofficial GlobalProtect VPN desktop client for Linux, written in Rust with \
@@ -48,23 +48,23 @@ depends = "$auto, libvulkan1, libwayland-client0"
 recommends = "mesa-vulkan-drivers | vulkan-icd, fontconfig, sudo | doas"
 suggests = "globalprotect-openconnect, libegl1"
 assets = [
-    ["target/release/gp-gui", "usr/bin/", "755"],
-    ["../../installers/gui/gp-tui.desktop", "usr/share/applications/", "644"],
-    ["../../installers/gui/gp-tui.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
-    ["../../packaging/icons/hicolor/32x32/apps/gp-tui.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
-    ["../../packaging/icons/hicolor/48x48/apps/gp-tui.png", "usr/share/icons/hicolor/48x48/apps/", "644"],
-    ["../../packaging/icons/hicolor/64x64/apps/gp-tui.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
-    ["../../packaging/icons/hicolor/128x128/apps/gp-tui.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
-    ["../../packaging/icons/hicolor/256x256/apps/gp-tui.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
-    ["../../packaging/icons/hicolor/512x512/apps/gp-tui.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
-    ["../../README.md", "usr/share/doc/gp-tui/", "644"],
-    ["../../docs/gpui.md", "usr/share/doc/gp-tui/", "644"],
-    ["assets/fonts/LICENSE-Inter.txt", "usr/share/doc/gp-tui/", "644"],
-    ["assets/icons/LICENSE-Lucide.txt", "usr/share/doc/gp-tui/", "644"],
+    ["target/release/portalis", "usr/bin/", "755"],
+    ["../../installers/gui/portalis.desktop", "usr/share/applications/", "644"],
+    ["../../installers/gui/portalis.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/icons/hicolor/32x32/apps/portalis.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+    ["../../packaging/icons/hicolor/48x48/apps/portalis.png", "usr/share/icons/hicolor/48x48/apps/", "644"],
+    ["../../packaging/icons/hicolor/64x64/apps/portalis.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["../../packaging/icons/hicolor/128x128/apps/portalis.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../../packaging/icons/hicolor/256x256/apps/portalis.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../packaging/icons/hicolor/512x512/apps/portalis.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+    ["../../README.md", "usr/share/doc/portalis/", "644"],
+    ["../../docs/gpui.md", "usr/share/doc/portalis/", "644"],
+    ["assets/fonts/LICENSE-Inter.txt", "usr/share/doc/portalis/", "644"],
+    ["assets/icons/LICENSE-Lucide.txt", "usr/share/doc/portalis/", "644"],
 ]
 
 [package.metadata.generate-rpm]
-name = "gp-tui"
+name = "portalis"
 summary = "Unofficial GlobalProtect VPN desktop client"
 license = "MIT AND OFL-1.1 AND ISC"
 url = "https://github.com/MD2SA/gp-arch"
@@ -74,20 +74,20 @@ url = "https://github.com/MD2SA/gp-arch"
 # libwayland-client0).
 auto-req = "builtin"
 assets = [
-    { source = "target/release/gp-gui", dest = "/usr/bin/gp-gui", mode = "755" },
-    { source = "../../installers/gui/gp-tui.desktop", dest = "/usr/share/applications/gp-tui.desktop", mode = "644" },
-    { source = "../../installers/gui/gp-tui.svg", dest = "/usr/share/icons/hicolor/scalable/apps/gp-tui.svg", mode = "644" },
-    { source = "../../packaging/icons/hicolor/32x32/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/32x32/apps/gp-tui.png", mode = "644" },
-    { source = "../../packaging/icons/hicolor/48x48/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/48x48/apps/gp-tui.png", mode = "644" },
-    { source = "../../packaging/icons/hicolor/64x64/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/64x64/apps/gp-tui.png", mode = "644" },
-    { source = "../../packaging/icons/hicolor/128x128/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/128x128/apps/gp-tui.png", mode = "644" },
-    { source = "../../packaging/icons/hicolor/256x256/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/256x256/apps/gp-tui.png", mode = "644" },
-    { source = "../../packaging/icons/hicolor/512x512/apps/gp-tui.png", dest = "/usr/share/icons/hicolor/512x512/apps/gp-tui.png", mode = "644" },
-    { source = "../../LICENSE", dest = "/usr/share/licenses/gp-tui/LICENSE", mode = "644", doc = true },
-    { source = "assets/fonts/LICENSE-Inter.txt", dest = "/usr/share/licenses/gp-tui/LICENSE-Inter.txt", mode = "644", doc = true },
-    { source = "assets/icons/LICENSE-Lucide.txt", dest = "/usr/share/licenses/gp-tui/LICENSE-Lucide.txt", mode = "644", doc = true },
-    { source = "../../README.md", dest = "/usr/share/doc/gp-tui/README.md", mode = "644", doc = true },
-    { source = "../../docs/gpui.md", dest = "/usr/share/doc/gp-tui/gpui.md", mode = "644", doc = true },
+    { source = "target/release/portalis", dest = "/usr/bin/portalis", mode = "755" },
+    { source = "../../installers/gui/portalis.desktop", dest = "/usr/share/applications/portalis.desktop", mode = "644" },
+    { source = "../../installers/gui/portalis.svg", dest = "/usr/share/icons/hicolor/scalable/apps/portalis.svg", mode = "644" },
+    { source = "../../packaging/icons/hicolor/32x32/apps/portalis.png", dest = "/usr/share/icons/hicolor/32x32/apps/portalis.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/48x48/apps/portalis.png", dest = "/usr/share/icons/hicolor/48x48/apps/portalis.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/64x64/apps/portalis.png", dest = "/usr/share/icons/hicolor/64x64/apps/portalis.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/128x128/apps/portalis.png", dest = "/usr/share/icons/hicolor/128x128/apps/portalis.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/256x256/apps/portalis.png", dest = "/usr/share/icons/hicolor/256x256/apps/portalis.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/512x512/apps/portalis.png", dest = "/usr/share/icons/hicolor/512x512/apps/portalis.png", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/portalis/LICENSE", mode = "644", doc = true },
+    { source = "assets/fonts/LICENSE-Inter.txt", dest = "/usr/share/licenses/portalis/LICENSE-Inter.txt", mode = "644", doc = true },
+    { source = "assets/icons/LICENSE-Lucide.txt", dest = "/usr/share/licenses/portalis/LICENSE-Lucide.txt", mode = "644", doc = true },
+    { source = "../../README.md", dest = "/usr/share/doc/portalis/README.md", mode = "644", doc = true },
+    { source = "../../docs/gpui.md", dest = "/usr/share/doc/portalis/gpui.md", mode = "644", doc = true },
 ]
 
 [package.metadata.generate-rpm.requires]

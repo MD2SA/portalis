@@ -1552,7 +1552,8 @@ mod tests {
     fn grouped_termination_kills_members_after_the_leader_exits() {
         use std::os::unix::process::CommandExt;
 
-        let path = std::env::temp_dir().join(format!("gp-tui-group-member-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("portalis-group-member-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let script = format!(
             "trap 'exit 0' TERM; sh -c 'trap \"\" TERM; sleep 30' & echo $! > {}; wait",
@@ -1594,7 +1595,8 @@ mod tests {
     fn grouped_reap_kills_members_after_the_leader_exits() {
         use std::os::unix::process::CommandExt;
 
-        let path = std::env::temp_dir().join(format!("gp-tui-reap-member-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("portalis-reap-member-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let script = format!(
             "sh -c 'trap \"\" TERM; sleep 30' & echo $! > {}; exit 0",
@@ -1815,8 +1817,10 @@ mod tests {
     fn grouped_termination_kills_descendant_in_a_new_session() {
         use std::os::unix::process::CommandExt;
 
-        let path =
-            std::env::temp_dir().join(format!("gp-tui-session-descendant-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "portalis-session-descendant-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&path);
         let script = format!(
             "setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
@@ -1871,7 +1875,7 @@ mod tests {
         use std::os::unix::process::CommandExt;
 
         let path =
-            std::env::temp_dir().join(format!("gp-tui-orphan-descendant-{}", std::process::id()));
+            std::env::temp_dir().join(format!("portalis-orphan-descendant-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let script = format!(
             "trap 'exit 0' TERM; setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
@@ -2197,7 +2201,11 @@ mod tests {
         assert!(protected_process(&inspector, 14, "gpservice"));
         assert!(!protected_process(&inspector, 10, "gpclient"));
         assert!(protected_process(&inspector, 1, "init"));
-        assert!(protected_process(&inspector, std::process::id(), "gp-tui"));
+        assert!(protected_process(
+            &inspector,
+            std::process::id(),
+            "portalis"
+        ));
     }
 
     #[test]

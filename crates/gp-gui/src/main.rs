@@ -1,4 +1,4 @@
-//! GPUI desktop shell for gp-tui.
+//! GPUI desktop shell for portalis.
 //!
 
 mod assets;
@@ -37,7 +37,7 @@ const SETTINGS_MIN_WIDTH: f32 = 1000.0;
 const SETTINGS_MIN_HEIGHT: f32 = 700.0;
 const SERVERS_WIDTH: f32 = 520.0;
 const SERVERS_HEIGHT: f32 = 620.0;
-const APP_ID: &str = "gp-tui";
+const APP_ID: &str = "portalis";
 
 fn window_options(
     cx: &App,
@@ -72,7 +72,7 @@ pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
         HOME_HEIGHT,
         HOME_WIDTH,
         HOME_HEIGHT,
-        "gp-tui",
+        "portalis",
         false,
     );
     let task = cx.open_window(options, move |window, cx| {
@@ -91,7 +91,7 @@ pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
         let handle = match task.await {
             Ok(handle) => Some(handle),
             Err(error) => {
-                eprintln!("gp-gui: could not open window: {error:#}");
+                eprintln!("portalis: could not open window: {error:#}");
                 None
             }
         };
@@ -107,7 +107,7 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
         SETTINGS_HEIGHT,
         SETTINGS_MIN_WIDTH,
         SETTINGS_MIN_HEIGHT,
-        "gp-tui Settings",
+        "portalis Settings",
         true,
     );
     cx.open_window(options, move |window, cx| {
@@ -130,7 +130,7 @@ pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entit
         SERVERS_HEIGHT,
         SERVERS_WIDTH,
         SERVERS_HEIGHT,
-        "gp-tui Servers",
+        "portalis Servers",
         false,
     );
     cx.open_window(options, move |_, cx| {

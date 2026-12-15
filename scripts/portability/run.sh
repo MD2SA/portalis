@@ -4,9 +4,9 @@
 #
 # Usage: scripts/portability/run.sh [--gui] [--gui-only] [--no-build] [--list] [DISTRO...]
 #
-#   --gui        also run `cargo check -p gp-gui` (GPUI; adds roughly a minute
+#   --gui        also run `cargo check -p portalis` (GPUI; adds roughly a minute
 #                per distribution once the cargo registry volume is warm)
-#   --gui-only   only the gp-gui check (overwrites that distro's other results)
+#   --gui-only   only the portalis check (overwrites that distro's other results)
 #   --no-build   reuse existing images
 #   --list       print the available DISTRO names
 #

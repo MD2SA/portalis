@@ -563,7 +563,7 @@ impl GpclientBackend {
             .unwrap_or_default()
     }
 
-    // gp-tui never persists cookies or passwords (the cookie lives only in memory and on
+    // portalis never persists cookies or passwords (the cookie lives only in memory and on
     // gpclient's stdin), and neither tool uses the desktop keyring.
     /// User-owned sign-in caches of gpauth/gpclient.
     pub fn credential_locations(&self) -> Vec<CredentialLocation> {
@@ -1937,7 +1937,7 @@ mod tests {
         assert!(invoked.lines().any(|line| line.starts_with("-n ")
             && line.contains(&gpclient_path.display().to_string())
             && line.contains("connect --cookie-on-stdin")));
-        let log_path = dir.join("cache/gp-tui/gpclient.log");
+        let log_path = dir.join("cache/portalis/gpclient.log");
         let mode = std::fs::metadata(&log_path)
             .expect("log metadata")
             .permissions()
@@ -2030,7 +2030,7 @@ mod tests {
     #[test]
     fn early_start_exit_kills_surviving_process_group_members() {
         let pid_file =
-            std::env::temp_dir().join(format!("gp-tui-early-exit-member-{}", std::process::id()));
+            std::env::temp_dir().join(format!("portalis-early-exit-member-{}", std::process::id()));
         let _ = std::fs::remove_file(&pid_file);
         let script = format!(
             "sh -c 'trap \"\" TERM; sleep 30' & echo $! > {}; exit 17",
@@ -2365,7 +2365,7 @@ mod tests {
             Arc::new(FakeServiceManager::new()),
         );
         let backend = GpclientBackend::new(platform);
-        let expected = dir.join("cache/gp-tui/gpclient.log");
+        let expected = dir.join("cache/portalis/gpclient.log");
         assert_eq!(backend.gpclient_log_path(), Some(expected.clone()));
         assert!(backend
             .gpclient_log_tail(2)

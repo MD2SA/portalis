@@ -289,7 +289,7 @@ impl Migration {
 
 impl Config {
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|dir| dir.join("gp-tui").join("config.toml"))
+        dirs::config_dir().map(|dir| dir.join("portalis").join("config.toml"))
     }
 
     pub fn load() -> (Self, Option<String>) {
@@ -955,7 +955,7 @@ mod tests {
     fn unique(label: &str) -> String {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        format!("gp-tui-config-{}-{n}-{label}", std::process::id())
+        format!("portalis-config-{}-{n}-{label}", std::process::id())
     }
 
     fn temp_path() -> PathBuf {

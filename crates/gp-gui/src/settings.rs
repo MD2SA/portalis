@@ -1,13 +1,13 @@
 //! Settings window: visual sidebar plus the real config page.
 //!
 
-use gp_tui::client::BackendPreference;
-use gp_tui::config::{ClientOs, ConnectMode, KnownGateway, OptionField};
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
     MouseButton, Render, Stateful, Subscription, TextRun, Window,
 };
+use portalis_vpn::client::BackendPreference;
+use portalis_vpn::config::{ClientOs, ConnectMode, KnownGateway, OptionField};
 
 use crate::config::{ConfigStore, ConnectionDraft, ConnectionField, OptionsDraft};
 use crate::theme;
@@ -118,7 +118,7 @@ impl SectionAccess {
 
     fn footer_message(self) -> &'static str {
         match self {
-            SectionAccess::Editable => "Profile fields save to the gp-tui config file",
+            SectionAccess::Editable => "Profile fields save to the portalis config file",
             SectionAccess::ReadOnly => "Read-only in this wave",
             SectionAccess::Planned => {
                 "Planned for a later wave · use the TUI until this category is wired"
@@ -650,7 +650,7 @@ impl SettingsView {
                                     .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
-                                    .child("gp-tui"),
+                                    .child("portalis"),
                             )
                             .child(
                                 div()
@@ -773,7 +773,7 @@ impl SettingsView {
                     .px(px(8.0))
                     .text_size(px(9.5))
                     .text_color(theme::muted())
-                    .child(format!("gp-tui {} · MIT", gp_tui::VERSION)),
+                    .child(format!("portalis {} · MIT", portalis_vpn::VERSION)),
             )
     }
 
@@ -1038,7 +1038,7 @@ impl SettingsView {
             let message = if store.is_no_profile() {
                 "No saved profile active; fields save to the ad-hoc connection"
             } else {
-                "Profile fields save to the gp-tui config file"
+                "Profile fields save to the portalis config file"
             };
             return (theme::muted(), message.to_string());
         }
@@ -1244,9 +1244,10 @@ impl SettingsView {
                 self.field_error = None;
                 self.pending = None;
                 let message = if no_profile {
-                    "Saved the ad-hoc connection to the gp-tui config; Home reloaded it".to_string()
+                    "Saved the ad-hoc connection to the portalis config; Home reloaded it"
+                        .to_string()
                 } else {
-                    format!("Saved profile '{profile}' to the gp-tui config; Home reloaded it")
+                    format!("Saved profile '{profile}' to the portalis config; Home reloaded it")
                 };
                 self.feedback = Some(Feedback::success(message));
                 cx.notify();
@@ -1476,7 +1477,7 @@ impl SettingsView {
                         .into_any_element(),
                         ui::setting_row(
                             "Backend",
-                            "Backend preference used by gp-tui. Auto prefers the official CLI.",
+                            "Backend preference used by portalis. Auto prefers the official CLI.",
                             self.selector(
                                 "connection-backend",
                                 &[
@@ -1997,7 +1998,7 @@ impl SettingsView {
         .child(self.note(
             theme::accent(),
             "Encrypted keys are not supported",
-            "gpclient only accepts a key passphrase on its command line, where other local users can read it. gp-tui never stores or passes one: use an unencrypted key or a PKCS#12 bundle without a password, readable only by you (chmod 600).".to_string(),
+            "gpclient only accepts a key passphrase on its command line, where other local users can read it. portalis never stores or passes one: use an unencrypted key or a PKCS#12 bundle without a password, readable only by you (chmod 600).".to_string(),
         ))
     }
 
@@ -2165,7 +2166,7 @@ impl SettingsView {
             &[
                 (
                     "MIT licence",
-                    "gp-tui source is available under the MIT license.",
+                    "portalis source is available under the MIT license.",
                 ),
                 (
                     "Third-party notices",
@@ -2176,7 +2177,7 @@ impl SettingsView {
                     "Unofficial community project; no commercial activation.",
                 ),
             ],
-            "There is no licence key, trial or device activation in gp-tui. The About page carries the legal summary in this wave.",
+            "There is no licence key, trial or device activation in portalis. The About page carries the legal summary in this wave.",
         )
     }
 
@@ -2230,7 +2231,7 @@ impl SettingsView {
                                                 .text_size(px(16.0))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(theme::text())
-                                                .child("gp-tui"),
+                                                .child("portalis"),
                                         )
                                         .child(
                                             div()
@@ -2238,7 +2239,7 @@ impl SettingsView {
                                                 .text_color(theme::muted())
                                                 .child(format!(
                                                     "v{} · GPUI 0.3 desktop shell",
-                                                    gp_tui::VERSION
+                                                    portalis_vpn::VERSION
                                                 )),
                                         )
                                         .child(
@@ -2317,7 +2318,7 @@ impl SettingsView {
                             .into_any_element(),
                             ui::setting_row(
                                 "Star on GitHub",
-                                "If gp-tui is useful, star the repository on GitHub.",
+                                "If portalis is useful, star the repository on GitHub.",
                                 div()
                                     .id("about-star-github")
                                     .h(px(28.0))
@@ -2466,7 +2467,7 @@ mod tests {
         scroll_offset_for_caret, ConnectionField, Field, Section, SectionAccess, TextField,
         CARET_WIDTH,
     };
-    use gp_tui::config::OptionField;
+    use portalis_vpn::config::OptionField;
 
     #[test]
     fn every_option_error_maps_to_a_field_on_its_page() {

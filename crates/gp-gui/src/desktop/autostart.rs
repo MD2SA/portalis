@@ -1,10 +1,10 @@
-//! XDG autostart entry (`$XDG_CONFIG_HOME/autostart/gp-tui.desktop`).
+//! XDG autostart entry (`$XDG_CONFIG_HOME/autostart/portalis.desktop`).
 //!
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const FILE_NAME: &str = "gp-tui.desktop";
+const FILE_NAME: &str = "portalis.desktop";
 
 pub fn path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("autostart").join(FILE_NAME))
@@ -27,7 +27,7 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     let path = path().ok_or("No config directory is available")?;
     if enabled {
         let exe = std::env::current_exe()
-            .map_err(|error| format!("Could not find the gp-gui binary: {error}"))?;
+            .map_err(|error| format!("Could not find the portalis binary: {error}"))?;
         write_entry(&path, &exe)
     } else {
         remove_entry(&path)
@@ -76,12 +76,12 @@ fn desktop_entry(exe: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=gp-tui\n\
+         Name=portalis\n\
          Comment=Unofficial GlobalProtect desktop client\n\
          Exec={}\n\
-         Icon=gp-tui\n\
+         Icon=portalis\n\
          Terminal=false\n\
-         StartupWMClass=gp-tui\n\
+         StartupWMClass=portalis\n\
          X-GNOME-Autostart-enabled=true\n",
         exec_arg(exe)
     )
@@ -93,25 +93,28 @@ mod tests {
 
     #[test]
     fn entry_uses_the_absolute_binary_and_quotes_when_needed() {
-        let plain = desktop_entry(Path::new("/usr/local/bin/gp-gui"));
-        assert!(plain.contains("\nExec=/usr/local/bin/gp-gui\n"));
+        let plain = desktop_entry(Path::new("/usr/local/bin/portalis"));
+        assert!(plain.contains("\nExec=/usr/local/bin/portalis\n"));
         assert!(plain.starts_with("[Desktop Entry]\nType=Application\n"));
 
         assert_eq!(
-            exec_arg(Path::new("/home/a b/bin/gp-gui")),
-            "\"/home/a b/bin/gp-gui\""
+            exec_arg(Path::new("/home/a b/bin/portalis")),
+            "\"/home/a b/bin/portalis\""
         );
-        assert_eq!(exec_arg(Path::new("/opt/100%/gp-gui")), "/opt/100%%/gp-gui");
+        assert_eq!(
+            exec_arg(Path::new("/opt/100%/portalis")),
+            "/opt/100%%/portalis"
+        );
     }
 
     #[test]
     fn write_detect_and_remove_the_entry() {
-        let dir = std::env::temp_dir().join(format!("gp-gui-autostart-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("portalis-autostart-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("autostart").join(FILE_NAME);
         assert!(!is_enabled_at(&path));
 
-        write_entry(&path, Path::new("/usr/bin/gp-gui")).unwrap();
+        write_entry(&path, Path::new("/usr/bin/portalis")).unwrap();
         assert!(is_enabled_at(&path));
 
         fs::write(&path, "[Desktop Entry]\nHidden=true\n").unwrap();

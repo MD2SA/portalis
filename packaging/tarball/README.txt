@@ -1,11 +1,11 @@
-gp-tui - unofficial GlobalProtect VPN desktop client (prebuilt, x86_64, glibc)
+portalis - unofficial GlobalProtect VPN desktop client (prebuilt, x86_64, glibc)
 ==========================================================================
 
 Not affiliated with Palo Alto Networks.
 
 Contents
-  bin/gp-gui                 the desktop app
-  share/applications/        desktop entry (gp-tui.desktop)
+  bin/portalis                 the desktop app
+  share/applications/        desktop entry (portalis.desktop)
   share/icons/hicolor/       icons (SVG and PNG)
   install.sh                 copies the files above into place
   LICENSE*                   MIT (app), OFL-1.1 (Inter font), ISC (Lucide icons)

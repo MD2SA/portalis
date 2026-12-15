@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::platform::EnvSnapshot;
 
-const APP_DIR: &str = "gp-tui";
+const APP_DIR: &str = "portalis";
 const CONFIG_FILE: &str = "config.toml";
 const GPCLIENT_LOG_FILE: &str = "gpclient.log";
 const DIAGNOSTICS_FILE: &str = "diagnostics.txt";
@@ -85,27 +85,27 @@ impl PlatformPaths {
             .map(|home| home.join("gpclient").join("cookie.json"))
     }
 
-    /// `$XDG_CONFIG_HOME/gp-tui` or `~/.config/gp-tui`.
+    /// `$XDG_CONFIG_HOME/portalis` or `~/.config/portalis`.
     pub fn config_dir(&self) -> Option<PathBuf> {
         self.config_home().map(|home| home.join(APP_DIR))
     }
 
-    /// `.../gp-tui/config.toml`.
+    /// `.../portalis/config.toml`.
     pub fn config_file(&self) -> Option<PathBuf> {
         self.config_dir().map(|dir| dir.join(CONFIG_FILE))
     }
 
-    /// `$XDG_CACHE_HOME/gp-tui` or `~/.cache/gp-tui`.
+    /// `$XDG_CACHE_HOME/portalis` or `~/.cache/portalis`.
     pub fn cache_dir(&self) -> Option<PathBuf> {
         self.cache_home().map(|home| home.join(APP_DIR))
     }
 
-    /// `.../gp-tui/gpclient.log`.
+    /// `.../portalis/gpclient.log`.
     pub fn gpclient_log_file(&self) -> Option<PathBuf> {
         self.cache_dir().map(|dir| dir.join(GPCLIENT_LOG_FILE))
     }
 
-    /// `.../gp-tui/diagnostics.txt`.
+    /// `.../portalis/diagnostics.txt`.
     pub fn diagnostics_file(&self) -> Option<PathBuf> {
         self.cache_dir().map(|dir| dir.join(DIAGNOSTICS_FILE))
     }
@@ -147,10 +147,10 @@ impl PlatformPaths {
         Some(home.join("Downloads"))
     }
 
-    /// Explicit lock file override from `GP_TUI_GPCLIENT_LOCK`, if set and non-empty.
+    /// Explicit lock file override from `PORTALIS_GPCLIENT_LOCK`, if set and non-empty.
     pub fn gpclient_lock_override(&self) -> Option<PathBuf> {
         self.env
-            .get_nonempty("GP_TUI_GPCLIENT_LOCK")
+            .get_nonempty("PORTALIS_GPCLIENT_LOCK")
             .map(PathBuf::from)
     }
 
@@ -239,23 +239,23 @@ mod tests {
         let paths = PlatformPaths::new(env);
         assert_eq!(
             paths.config_dir(),
-            Some(PathBuf::from("/tmp/xdg-config/gp-tui"))
+            Some(PathBuf::from("/tmp/xdg-config/portalis"))
         );
         assert_eq!(
             paths.config_file(),
-            Some(PathBuf::from("/tmp/xdg-config/gp-tui/config.toml"))
+            Some(PathBuf::from("/tmp/xdg-config/portalis/config.toml"))
         );
         assert_eq!(
             paths.cache_dir(),
-            Some(PathBuf::from("/tmp/xdg-cache/gp-tui"))
+            Some(PathBuf::from("/tmp/xdg-cache/portalis"))
         );
         assert_eq!(
             paths.gpclient_log_file(),
-            Some(PathBuf::from("/tmp/xdg-cache/gp-tui/gpclient.log"))
+            Some(PathBuf::from("/tmp/xdg-cache/portalis/gpclient.log"))
         );
         assert_eq!(
             paths.diagnostics_file(),
-            Some(PathBuf::from("/tmp/xdg-cache/gp-tui/diagnostics.txt"))
+            Some(PathBuf::from("/tmp/xdg-cache/portalis/diagnostics.txt"))
         );
     }
 
@@ -264,11 +264,11 @@ mod tests {
         let paths = PlatformPaths::new(EnvSnapshot::new().with("HOME", "/home/alice"));
         assert_eq!(
             paths.config_file(),
-            Some(PathBuf::from("/home/alice/.config/gp-tui/config.toml"))
+            Some(PathBuf::from("/home/alice/.config/portalis/config.toml"))
         );
         assert_eq!(
             paths.gpclient_log_file(),
-            Some(PathBuf::from("/home/alice/.cache/gp-tui/gpclient.log"))
+            Some(PathBuf::from("/home/alice/.cache/portalis/gpclient.log"))
         );
     }
 
@@ -281,11 +281,11 @@ mod tests {
         let paths = PlatformPaths::new(env);
         assert_eq!(
             paths.config_dir(),
-            Some(PathBuf::from("/home/alice/.config/gp-tui"))
+            Some(PathBuf::from("/home/alice/.config/portalis"))
         );
         assert_eq!(
             paths.cache_dir(),
-            Some(PathBuf::from("/home/alice/.cache/gp-tui"))
+            Some(PathBuf::from("/home/alice/.cache/portalis"))
         );
     }
 
@@ -311,8 +311,9 @@ mod tests {
         );
         assert_eq!(default_paths.gpclient_lock_override(), None);
 
-        let custom =
-            PlatformPaths::new(EnvSnapshot::new().with("GP_TUI_GPCLIENT_LOCK", "/tmp/custom.lock"));
+        let custom = PlatformPaths::new(
+            EnvSnapshot::new().with("PORTALIS_GPCLIENT_LOCK", "/tmp/custom.lock"),
+        );
         assert_eq!(
             custom.gpclient_lock_candidates(),
             vec![
@@ -327,7 +328,7 @@ mod tests {
         );
 
         let deduped = PlatformPaths::new(
-            EnvSnapshot::new().with("GP_TUI_GPCLIENT_LOCK", "/run/gpclient.lock"),
+            EnvSnapshot::new().with("PORTALIS_GPCLIENT_LOCK", "/run/gpclient.lock"),
         );
         assert_eq!(
             deduped.gpclient_lock_candidates(),
@@ -337,7 +338,7 @@ mod tests {
             ]
         );
 
-        let empty = PlatformPaths::new(EnvSnapshot::new().with("GP_TUI_GPCLIENT_LOCK", ""));
+        let empty = PlatformPaths::new(EnvSnapshot::new().with("PORTALIS_GPCLIENT_LOCK", ""));
         assert_eq!(empty.gpclient_lock_override(), None);
         assert_eq!(empty.gpclient_lock_candidates().len(), 2);
     }

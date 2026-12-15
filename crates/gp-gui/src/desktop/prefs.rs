@@ -48,7 +48,7 @@ impl DesktopPrefs {
     }
 
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|dir| dir.join("gp-tui").join("gui.toml"))
+        dirs::config_dir().map(|dir| dir.join("portalis").join("gui.toml"))
     }
 
     pub fn load() -> Self {
@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("gp-gui-prefs-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("portalis-prefs-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

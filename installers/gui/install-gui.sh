@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install-gui.sh - build and install the gp-tui GPUI desktop app from source.
+# install-gui.sh - build and install the portalis GPUI desktop app from source.
 #
 # The desktop app is optional, unofficial and not affiliated with Palo Alto
 # Networks. This script installs a binary built from this checkout plus a
@@ -10,8 +10,8 @@
 set -euo pipefail
 
 readonly PROG="${0##*/}"
-readonly APP_NAME="gp-tui"
-readonly BIN_NAME="gp-gui"
+readonly APP_NAME="portalis"
+readonly BIN_NAME="portalis"
 # Oldest rustc the GPUI dependency tree builds with (see crates/gp-gui/Cargo.toml).
 readonly MIN_RUSTC="1.95"
 
@@ -35,7 +35,7 @@ PRIV_NAME=""
 
 usage() {
     cat <<EOF
-$PROG - build and install the gp-tui GPUI desktop app
+$PROG - build and install the portalis GPUI desktop app
 
 Usage:
   $PROG [--system|--user]
@@ -312,15 +312,15 @@ install_all() {
     log "installed $ICON_DIR/$APP_NAME.svg"
 
     if [ "$MODE" = system ]; then
-        log "run 'gp-gui' or launch gp-tui from the application menu"
+        log "run 'portalis' or launch portalis from the application menu"
     else
         case ":${PATH:-}:" in
         *":$BIN_DIR:"*) ;;
         *)
-            warn "$BIN_DIR is not in PATH; add it to launch 'gp-gui' from a terminal"
+            warn "$BIN_DIR is not in PATH; add it to launch 'portalis' from a terminal"
             ;;
         esac
-        log "run '$BIN_DIR/gp-gui' or launch gp-tui from the application menu"
+        log "run '$BIN_DIR/portalis' or launch portalis from the application menu"
         log "if the menu entry does not launch, make sure $BIN_DIR is in your session PATH"
     fi
 }
@@ -349,7 +349,7 @@ uninstall_all() {
     fi
 
     refresh_desktop_database
-    log "configuration in ~/.config/gp-tui was left untouched"
+    log "configuration in ~/.config/portalis was left untouched"
 }
 
 trap cleanup EXIT

@@ -133,6 +133,6 @@ pub fn load_fonts(cx: &App) {
         Cow::Borrowed(FONT_BOLD),
     ];
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("gp-gui: failed to load Inter: {error:#}");
+        eprintln!("portalis: failed to load Inter: {error:#}");
     }
 }

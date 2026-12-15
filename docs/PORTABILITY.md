@@ -15,7 +15,7 @@ every check in the group passed; the one `FAIL` is explained below.
 | Distro `rustc` (version) | 1.85.1 | 1.93.1 | 1.75.0 | 1.100.0 | 1.99.0 | 1.100.1 | 1.100.1 |
 | `cargo test` core lib, distro Rust | PASS | PASS | FAIL | PASS | PASS | PASS | PASS |
 | `cargo test` core lib, rustup stable (1.100.1) | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| `cargo check -p gp-gui`, rustup stable | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| `cargo check -p portalis`, rustup stable | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 | `install-gui.sh`: `bash -n`, `--help`, bad args | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 | `install-gui.sh`: `--user` install/uninstall round trip (fake cargo) | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 | `install-gui.sh`: `--user` refuses root, old-rustc warning | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
@@ -33,31 +33,31 @@ README now says to use rustup on Ubuntu 24.04.
 
 Not covered by the table:
 
-- `cargo check -p gp-gui` was run with the distro toolchain only on Debian
+- `cargo check -p portalis` was run with the distro toolchain only on Debian
   stable, where it fails: GPUI's dependency tree needs rustc 1.95 (`oo7`).
   Debian stable (1.85) and Ubuntu 26.04 (1.93) therefore need rustup for the
   GUI; the others were not run with distro Rust.
-- Alpine: `cargo test` and `cargo check -p gp-gui` pass on musl. A release
+- Alpine: `cargo test` and `cargo check -p portalis` pass on musl. A release
   link, runtime behaviour (Vulkan, Wayland/X11) and real OpenRC were not
   tested. The installer needs `bash`, which the base image lacks.
-- Not run in containers: a full `cargo build --release` of `gp-gui`, real
+- Not run in containers: a full `cargo build --release` of `portalis`, real
   `sudo`/`doas` elevation, a real systemd/OpenRC/runit service manager, real
   `gpclient`/`globalprotect` backends. The installer is exercised with a fake
   `cargo` and stub `sudo`/`doas`; the service managers with stub executables.
 - Fedora's base image ships real `sudo`; its capability scenarios force
-  absence with `GP_TUI_TOOL_SUDO=/nonexistent/sudo`.
+  absence with `PORTALIS_TOOL_SUDO=/nonexistent/sudo`.
 
 ## What each step checks
 
 - Core tests: `cargo test --locked` for the root crate (library, example and
   doc tests) with the distribution `rustc`/`cargo` and again with rustup stable.
-- GUI: `cargo check --locked -p gp-gui` (type-check only; no GPU needed).
+- GUI: `cargo check --locked -p portalis` (type-check only; no GPU needed).
 - Installer: `bash -n`, `--help`, option errors, `--user` and `--system`
   install and uninstall as an unprivileged user with a fake `cargo`, helper
   selection (`sudo` before `doas`, `SUDO`/`DOAS` overrides), and the rustc
   version warning.
 - Capability report: `cargo run --example capability_report` under `env -i`
-  with controlled `PATH`/`GP_TUI_*` variables. Each scenario asserts exit
+  with controlled `PATH`/`PORTALIS_*` variables. Each scenario asserts exit
   status 0, no `panicked`, and the expected `privilege:`/`service:`/tool lines,
   that is, a typed `unavailable` entry or `kind=none`/`backend=none` rather
   than a crash.
@@ -92,5 +92,5 @@ together. Without a container runtime, `run.sh` exits with a clear message.
   helpers. `LinuxCommandRunner` now retries briefly (`command.rs`), with a
   regression test.
 - Ubuntu 24.04 and Debian stable ship a `rustc` too old for the lock file or
-  for GPUI. `gp-gui` now declares `rust-version = "1.95"`, `install-gui.sh`
+  for GPUI. `portalis` now declares `rust-version = "1.95"`, `install-gui.sh`
   warns when `rustc` is older, and the README says to use rustup there.

@@ -272,7 +272,7 @@ mod tests {
     fn temp_dir() -> PathBuf {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "gp-tui-logtail-{}-{}",
+            "portalis-logtail-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));

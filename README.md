@@ -1,4 +1,4 @@
-# gp-tui
+# Portalis
 
 An unofficial GlobalProtect desktop app for Linux, built with GPUI. It manages
 an installed client; it is not a VPN implementation.
@@ -46,7 +46,7 @@ is older) and the GPUI build/runtime libraries. Package names vary:
 | openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel libvulkan1` |
 | Alpine (musl; builds, not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
 
-Building `gp-gui` needs rustc 1.95 or newer. The distribution `rustc` packages
+Building `portalis` needs rustc 1.95 or newer. The distribution `rustc` packages
 are recent enough on Fedora, openSUSE, Arch and Alpine (1.99 to 1.100 in
 December 2026), but not on Debian stable (1.85) or Ubuntu LTS (24.04 ships
 1.75, 26.04 ships 1.93); use `rustup` there. The core library alone builds with Debian stable's 1.85 but not
@@ -86,7 +86,7 @@ From this checkout:
 
 ```bash
 ./installers/gui/install-gui.sh --user
-~/.local/bin/gp-gui
+~/.local/bin/portalis
 ```
 
 Use `./installers/gui/install-gui.sh` without `--user` for a system-wide
@@ -104,7 +104,7 @@ and a one-shot `gpclient.log` tail.
 To run a debug build from the repository root instead of installing:
 
 ```bash
-cargo run -p gp-gui
+cargo run -p portalis
 ```
 
 ## Optional: official GlobalProtect CLI
@@ -117,7 +117,7 @@ installs the CLI and systemd units from the tarball:
 ```bash
 sudo ./installers/arch/gp_install_arch.sh ~/Downloads/PanGPLinux-*.tgz
 ./installers/gui/install-gui.sh --user
-~/.local/bin/gp-gui
+~/.local/bin/portalis
 ```
 
 On Arch, NetworkManager is optional. When installed, that Arch helper can
@@ -136,7 +136,7 @@ The shared core includes a Linux platform foundation under `src/platform/**`:
   `gpd.service` support and best-effort `gpd` support on OpenRC/runit;
 - tool discovery with absolute-path overrides and common directory fallbacks;
 - gpclient lock candidates `/run/gpclient.lock` and `/var/run/gpclient.lock`,
-  plus `GP_TUI_GPCLIENT_LOCK`;
+  plus `PORTALIS_GPCLIENT_LOCK`;
 - a cached capability report used by diagnostics and error reports.
 
 Backend/client/connection now use the platform layer (`src/backend/**` adapter
@@ -175,7 +175,7 @@ are not available yet.
 
 Settings › Connection writes the current connection (the active saved profile
 or the ad-hoc No profile settings) to the shared config file at
-`~/.config/gp-tui/config.toml`, and Settings › Reload re-reads it from disk.
+`~/.config/portalis/config.toml`, and Settings › Reload re-reads it from disk.
 Fresh configs start in No profile, so no saved profile is needed to connect.
 Passwords and session cookies are never stored there.
 
@@ -204,9 +204,9 @@ validation.
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo clippy -p gp-gui --all-targets -- -D warnings
-cargo test -p gp-gui
-cargo build -p gp-gui
+cargo clippy -p portalis --all-targets -- -D warnings
+cargo test -p portalis
+cargo build -p portalis
 bash -n installers/gui/install-gui.sh
 bash installers/arch/tests/test_installer.sh
 ```

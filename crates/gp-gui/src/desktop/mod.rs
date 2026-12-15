@@ -61,7 +61,7 @@ pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, se
     let (tray, tray_pending) = match tray_rx.recv_timeout(tray::STARTUP_WAIT) {
         Ok(Ok(link)) => (Some(link), None),
         Ok(Err(error)) => {
-            eprintln!("gp-gui: tray unavailable, closing the window quits: {error}");
+            eprintln!("portalis: tray unavailable, closing the window quits: {error}");
             (None, None)
         }
         Err(mpsc::RecvTimeoutError::Timeout) => (None, Some(tray_rx)),
@@ -127,7 +127,7 @@ fn pump(cx: &mut App) {
                     tray_arrived = true;
                 }
                 Ok(Err(error)) => {
-                    eprintln!("gp-gui: tray unavailable, closing the window quits: {error}");
+                    eprintln!("portalis: tray unavailable, closing the window quits: {error}");
                     desktop.tray_pending = None;
                 }
                 Err(TryRecvError::Disconnected) => desktop.tray_pending = None,

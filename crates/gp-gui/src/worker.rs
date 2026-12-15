@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use gp_tui::config::Config;
-use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
-use gp_tui::model::VpnState;
-use gp_tui::platform::{LinuxSystemEvents, SystemEvent, SystemEventSource, SystemEventWatch};
+use portalis_vpn::config::Config;
+use portalis_vpn::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
+use portalis_vpn::model::VpnState;
+use portalis_vpn::platform::{LinuxSystemEvents, SystemEvent, SystemEventSource, SystemEventWatch};
 
 /// Fast enough to follow a sign-in or tunnel transition.
 pub const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -92,14 +92,14 @@ impl WorkerHandle {
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let events_tx = command_tx.clone();
         let join = thread::Builder::new()
-            .name("gp-gui-engine".to_string())
+            .name("portalis-engine".to_string())
             .spawn(move || {
                 run_worker(engine, command_rx, events_tx, message_tx);
                 // Only reached when the loop ends; a detached thread that is
                 // still in a backend call never sends this.
                 let _ = stopped_tx.send(());
             })
-            .expect("spawn gp-gui engine worker");
+            .expect("spawn portalis engine worker");
 
         Self {
             commands: command_tx,

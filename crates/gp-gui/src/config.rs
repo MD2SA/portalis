@@ -3,15 +3,15 @@
 
 use std::sync::Arc;
 
-use gp_tui::client::BackendPreference;
-use gp_tui::config::{
+use portalis_vpn::client::BackendPreference;
+use portalis_vpn::config::{
     normalize_server, ClientOs, Config, ConnectMode, ConnectionOptions, KnownGateway,
     ManualConnection, OptionError, OptionField,
 };
-use gp_tui::options::{
+use portalis_vpn::options::{
     parse_optional_number, split_extra_args, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE,
 };
-use gp_tui::session::SessionSettings;
+use portalis_vpn::session::SessionSettings;
 
 pub(crate) const LAST_PROFILE_ERROR: &str =
     "At least one server is required; add another server before deleting this one.";
@@ -831,7 +831,7 @@ mod tests {
         assert_eq!(store.revision(), 0);
 
         let mut next = draft("vpn.example.com");
-        next.options.certificate = "/nonexistent/gp-tui/cert.pem".to_string();
+        next.options.certificate = "/nonexistent/portalis/cert.pem".to_string();
         assert!(next.validate().is_ok());
         assert_eq!(
             next.validate_with_files().unwrap_err().field,
@@ -1154,7 +1154,10 @@ mod tests {
         );
     }
 
-    fn assert_profile_eq(actual: &gp_tui::config::Profile, expected: &gp_tui::config::Profile) {
+    fn assert_profile_eq(
+        actual: &portalis_vpn::config::Profile,
+        expected: &portalis_vpn::config::Profile,
+    ) {
         assert_eq!(actual.name, expected.name);
         assert_eq!(actual.portal, expected.portal);
         assert_eq!(actual.gateway, expected.gateway);

@@ -56,7 +56,7 @@ pub struct EngineSnapshot {
     pub known_gateways: Vec<GatewayInfo>,
     /// Whether the active backend can connect to a chosen gateway.
     pub can_switch_gateway: bool,
-    /// Whether the active backend owns sign-in caches gp-tui can clear.
+    /// Whether the active backend owns sign-in caches portalis can clear.
     pub can_clear_credentials: bool,
 }
 
@@ -2330,7 +2330,7 @@ mod tests {
     fn cancelling_owned_connecting_kills_a_new_session_descendant() {
         let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
         let pid_file = std::env::temp_dir().join(format!(
-            "gp-gui-engine-session-descendant-{}",
+            "portalis-engine-session-descendant-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_file(&pid_file);

@@ -398,37 +398,37 @@ impl ServiceManager for NoServiceManager {
     }
 }
 
-/// Select a service manager based on `GP_TUI_SERVICE_MANAGER` and runtime probes.
+/// Select a service manager based on `PORTALIS_SERVICE_MANAGER` and runtime probes.
 pub fn detect_service_manager(
     env: &EnvSnapshot,
     locator: &dyn ToolLocator,
     runner: Arc<dyn CommandRunner>,
 ) -> Arc<dyn ServiceManager> {
     let requested = env
-        .get_lossy("GP_TUI_SERVICE_MANAGER")
+        .get_lossy("PORTALIS_SERVICE_MANAGER")
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
 
     match requested.as_deref() {
         Some("none") => Arc::new(NoServiceManager::new(
-            "service management is disabled (GP_TUI_SERVICE_MANAGER=none)",
+            "service management is disabled (PORTALIS_SERVICE_MANAGER=none)",
         )),
         Some("systemd") => match select_systemd(locator, runner) {
             Ok(manager) => manager,
             Err(error) => Arc::new(NoServiceManager::new(format!(
-                "systemd was requested via GP_TUI_SERVICE_MANAGER=systemd but is unavailable: {error}"
+                "systemd was requested via PORTALIS_SERVICE_MANAGER=systemd but is unavailable: {error}"
             ))),
         },
         Some("openrc") => match select_openrc(locator, runner) {
             Ok(manager) => manager,
             Err(error) => Arc::new(NoServiceManager::new(format!(
-                "OpenRC was requested via GP_TUI_SERVICE_MANAGER=openrc but is unavailable: {error}"
+                "OpenRC was requested via PORTALIS_SERVICE_MANAGER=openrc but is unavailable: {error}"
             ))),
         },
         Some("runit") => match select_runit(locator, runner) {
             Ok(manager) => manager,
             Err(error) => Arc::new(NoServiceManager::new(format!(
-                "runit was requested via GP_TUI_SERVICE_MANAGER=runit but is unavailable: {error}"
+                "runit was requested via PORTALIS_SERVICE_MANAGER=runit but is unavailable: {error}"
             ))),
         },
         _ => {
@@ -964,27 +964,27 @@ mod tests {
             Err(ServiceError::Unsupported { .. })
         ));
 
-        let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "none");
+        let env = EnvSnapshot::new().with("PORTALIS_SERVICE_MANAGER", "none");
         let runner: Arc<dyn CommandRunner> = probe_runner(true);
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::None);
 
-        let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "openrc");
+        let env = EnvSnapshot::new().with("PORTALIS_SERVICE_MANAGER", "openrc");
         let runner: Arc<dyn CommandRunner> = probe_runner(true);
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::OpenRc);
 
-        let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "runit");
+        let env = EnvSnapshot::new().with("PORTALIS_SERVICE_MANAGER", "runit");
         let runner: Arc<dyn CommandRunner> = probe_runner(false);
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::Runit);
 
-        let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "systemd");
+        let env = EnvSnapshot::new().with("PORTALIS_SERVICE_MANAGER", "systemd");
         let runner: Arc<dyn CommandRunner> = probe_runner(false);
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::None);
 
-        let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "bogus");
+        let env = EnvSnapshot::new().with("PORTALIS_SERVICE_MANAGER", "bogus");
         let runner: Arc<dyn CommandRunner> = probe_runner(true);
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::Systemd);

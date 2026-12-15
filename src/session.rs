@@ -128,7 +128,7 @@ pub fn reconnect_delay(attempt: u32) -> Option<Duration> {
     RECONNECT_DELAYS.get(attempt as usize - 1).copied()
 }
 
-/// A gateway gp-tui has seen for the current portal.
+/// A gateway portalis has seen for the current portal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayInfo {
     /// Display name (the host when the server gave none).
@@ -261,7 +261,7 @@ pub struct CredentialClearReport {
     pub removed: Vec<PathBuf>,
     /// Paths that could not be removed, with the reason.
     pub failed: Vec<(PathBuf, String)>,
-    /// Extra notes for the user (for example data gp-tui cannot remove).
+    /// Extra notes for the user (for example data portalis cannot remove).
     pub notes: Vec<String>,
 }
 
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn clearing_removes_dirs_files_and_symlinks_without_following() {
         let base = std::env::temp_dir().join(format!(
-            "gp-tui-clear-{}-{}",
+            "portalis-clear-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

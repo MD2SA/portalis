@@ -6,9 +6,9 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
-use gp_tui::model::VpnState;
 use ksni::blocking::TrayMethods;
 use ksni::menu::{MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
+use portalis_vpn::model::VpnState;
 
 /// What the user picked in the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,11 +103,11 @@ impl GpTray {
 
 impl ksni::Tray for GpTray {
     fn id(&self) -> String {
-        "gp-tui".to_string()
+        "portalis".to_string()
     }
 
     fn title(&self) -> String {
-        "gp-tui".to_string()
+        "portalis".to_string()
     }
 
     fn category(&self) -> ksni::Category {
@@ -136,7 +136,7 @@ impl ksni::Tray for GpTray {
             format!("{} · {}", self.model.state.label(), self.model.target)
         };
         ksni::ToolTip {
-            title: "gp-tui".to_string(),
+            title: "portalis".to_string(),
             description,
             ..Default::default()
         }
@@ -239,7 +239,7 @@ pub type TraySpawn = Result<TrayLink, String>;
 pub fn spawn() -> Receiver<TraySpawn> {
     let (result_tx, result_rx) = mpsc::channel();
     let _ = thread::Builder::new()
-        .name("gp-gui-tray".to_string())
+        .name("portalis-tray".to_string())
         .spawn(move || {
             let (command_tx, command_rx) = mpsc::channel();
             let tray = GpTray {

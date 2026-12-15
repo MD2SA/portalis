@@ -1,8 +1,8 @@
 #!/bin/sh
 #
-# install.sh - install the prebuilt gp-tui desktop app from this tarball.
+# install.sh - install the prebuilt portalis desktop app from this tarball.
 #
-# Copies bin/gp-gui, the desktop entry and the icons. It never installs
+# Copies bin/portalis, the desktop entry and the icons. It never installs
 # packages; the runtime libraries and a GlobalProtect backend must already be
 # present (see README.txt).
 #
@@ -72,9 +72,9 @@ prefix)
 esac
 
 SIZES="32 48 64 128 256 512"
-FILES="$BIN_DIR/gp-gui $DATA_DIR/applications/gp-tui.desktop $DATA_DIR/icons/hicolor/scalable/apps/gp-tui.svg"
+FILES="$BIN_DIR/portalis $DATA_DIR/applications/portalis.desktop $DATA_DIR/icons/hicolor/scalable/apps/portalis.svg"
 for size in $SIZES; do
-    FILES="$FILES $DATA_DIR/icons/hicolor/${size}x${size}/apps/gp-tui.png"
+    FILES="$FILES $DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png"
 done
 
 refresh_caches() {
@@ -94,11 +94,11 @@ if [ "$UNINSTALL" -eq 1 ]; then
         fi
     done
     refresh_caches
-    echo "configuration in ~/.config/gp-tui was left untouched"
+    echo "configuration in ~/.config/portalis was left untouched"
     exit 0
 fi
 
-[ -x "$HERE/bin/gp-gui" ] || die "bin/gp-gui not found next to install.sh"
+[ -x "$HERE/bin/portalis" ] || die "bin/portalis not found next to install.sh"
 if [ "$MODE" = system ] && [ "$(id -u)" -ne 0 ]; then
     die "a system install needs root (sudo ./install.sh), or use --user"
 fi
@@ -114,22 +114,22 @@ put() {
     echo "installed $dest"
 }
 
-put "$HERE/bin/gp-gui" "$BIN_DIR/gp-gui" 755
-put "$HERE/share/applications/gp-tui.desktop" "$DATA_DIR/applications/gp-tui.desktop" 644
-put "$HERE/share/icons/hicolor/scalable/apps/gp-tui.svg" \
-    "$DATA_DIR/icons/hicolor/scalable/apps/gp-tui.svg" 644
+put "$HERE/bin/portalis" "$BIN_DIR/portalis" 755
+put "$HERE/share/applications/portalis.desktop" "$DATA_DIR/applications/portalis.desktop" 644
+put "$HERE/share/icons/hicolor/scalable/apps/portalis.svg" \
+    "$DATA_DIR/icons/hicolor/scalable/apps/portalis.svg" 644
 for size in $SIZES; do
-    put "$HERE/share/icons/hicolor/${size}x${size}/apps/gp-tui.png" \
-        "$DATA_DIR/icons/hicolor/${size}x${size}/apps/gp-tui.png" 644
+    put "$HERE/share/icons/hicolor/${size}x${size}/apps/portalis.png" \
+        "$DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png" 644
 done
 refresh_caches
 
-if command -v ldd >/dev/null 2>&1 && ldd "$BIN_DIR/gp-gui" 2>&1 | grep -q 'not found'; then
-    echo "warning: gp-gui is missing shared libraries:" >&2
-    ldd "$BIN_DIR/gp-gui" 2>&1 | grep 'not found' >&2
+if command -v ldd >/dev/null 2>&1 && ldd "$BIN_DIR/portalis" 2>&1 | grep -q 'not found'; then
+    echo "warning: portalis is missing shared libraries:" >&2
+    ldd "$BIN_DIR/portalis" 2>&1 | grep 'not found' >&2
 fi
 case ":${PATH:-}:" in
 *":$BIN_DIR:"*) ;;
-*) echo "note: $BIN_DIR is not in PATH; the menu entry runs 'gp-gui' from PATH" ;;
+*) echo "note: $BIN_DIR is not in PATH; the menu entry runs 'portalis' from PATH" ;;
 esac
-echo "done: run 'gp-gui' or launch gp-tui from the application menu"
+echo "done: run 'portalis' or launch portalis from the application menu"

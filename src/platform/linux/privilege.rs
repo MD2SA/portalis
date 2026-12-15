@@ -341,32 +341,32 @@ impl PrivilegeBroker for NoPrivilegeBroker {
     }
 }
 
-/// Select the privilege broker based on `GP_TUI_PRIVILEGE`, resolved `sudo`, resolved `doas`, then [`NoPrivilegeBroker`].
+/// Select the privilege broker based on `PORTALIS_PRIVILEGE`, resolved `sudo`, resolved `doas`, then [`NoPrivilegeBroker`].
 pub fn detect_privilege_broker(
     env: &EnvSnapshot,
     locator: &dyn ToolLocator,
     runner: Arc<dyn CommandRunner>,
 ) -> Arc<dyn PrivilegeBroker> {
     let requested = env
-        .get_lossy("GP_TUI_PRIVILEGE")
+        .get_lossy("PORTALIS_PRIVILEGE")
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
 
     match requested.as_deref() {
         Some("none") => Arc::new(NoPrivilegeBroker::new(
-            "privilege elevation is disabled (GP_TUI_PRIVILEGE=none); set GP_TUI_PRIVILEGE=sudo \
+            "privilege elevation is disabled (PORTALIS_PRIVILEGE=none); set PORTALIS_PRIVILEGE=sudo \
              or doas, or install sudo/doas",
         )),
         Some("sudo") => match resolve_tool(locator, ToolId::Sudo) {
             Ok(path) => Arc::new(SudoPrivilegeBroker::new(runner, path)),
             Err(error) => Arc::new(NoPrivilegeBroker::new(format!(
-                "sudo was requested via GP_TUI_PRIVILEGE=sudo but is unavailable: {error}"
+                "sudo was requested via PORTALIS_PRIVILEGE=sudo but is unavailable: {error}"
             ))),
         },
         Some("doas") => match resolve_tool(locator, ToolId::Doas) {
             Ok(path) => Arc::new(DoasPrivilegeBroker::new(runner, path)),
             Err(error) => Arc::new(NoPrivilegeBroker::new(format!(
-                "doas was requested via GP_TUI_PRIVILEGE=doas but is unavailable: {error}"
+                "doas was requested via PORTALIS_PRIVILEGE=doas but is unavailable: {error}"
             ))),
         },
         _ => {
@@ -382,7 +382,7 @@ pub fn detect_privilege_broker(
             let doas_error = doas.err().map(|error| error.to_string());
             Arc::new(NoPrivilegeBroker::new(format!(
                 "no privilege elevation helper is available (sudo: {}; doas: {}); install sudo \
-                 or doas, or set GP_TUI_TOOL_SUDO / GP_TUI_TOOL_DOAS / GP_TUI_PRIVILEGE",
+                 or doas, or set PORTALIS_TOOL_SUDO / PORTALIS_TOOL_DOAS / PORTALIS_PRIVILEGE",
                 sudo_error.unwrap_or_else(|| "unavailable".to_string()),
                 doas_error.unwrap_or_else(|| "unavailable".to_string())
             )))
@@ -585,23 +585,23 @@ mod tests {
         assert_eq!(broker.executable(), Some(sudo_path.as_path()));
         assert!(broker.supports_password_auth());
 
-        let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "doas");
+        let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "doas");
         let broker = detect_privilege_broker(&env, &locator(bin.path()), runner.clone());
         assert_eq!(broker.kind(), PrivilegeKind::Doas);
 
-        let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "none");
+        let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "none");
         let broker = detect_privilege_broker(&env, &locator(bin.path()), runner.clone());
         assert_eq!(broker.kind(), PrivilegeKind::None);
         assert_eq!(broker.executable(), None);
         assert!(!broker.supports_password_auth());
 
-        let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "bogus");
+        let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "bogus");
         let broker = detect_privilege_broker(&env, &locator(bin.path()), runner.clone());
         assert_eq!(broker.kind(), PrivilegeKind::Sudo);
 
         let empty = TempDir::new("privilege-select-empty");
         write_fake_executable(empty.path(), "doas");
-        let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "sudo");
+        let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo");
         let broker = detect_privilege_broker(&env, &locator(empty.path()), runner.clone());
         assert_eq!(broker.kind(), PrivilegeKind::None);
         let error = broker

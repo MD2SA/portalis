@@ -1,7 +1,7 @@
 //! Shared core library for the GPUI desktop app.
 //!
 
-/// Version of the `gp-tui` package, shared with the GPUI shell.
+/// Version of the `portalis` package, shared with the GPUI shell.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod backend;

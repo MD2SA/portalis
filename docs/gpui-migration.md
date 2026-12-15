@@ -115,12 +115,12 @@ crates/gp-gui/             # GPUI desktop binary
 ```
 
 Later, extract a `gp-core` crate and finish the module/platform refactors. The
-package keeps the historical `gp-tui` name until then so `gp_tui::...` imports
-in `gp-gui` remain unchanged.
+library package keeps the name `portalis-vpn` until then, so `portalis_vpn::...` imports
+in `portalis` remain unchanged.
 
 `default-members = ["."]` keeps `cargo test`/CI from building the GPUI app
 unless explicitly requested. The GUI must be checked with
-`cargo check -p gp-gui`.
+`cargo check -p portalis`.
 
 ## Shared target directory
 
@@ -129,7 +129,7 @@ one target directory so the dependencies are compiled once:
 
 ```bash
 export CARGO_TARGET_DIR=/path/to/gp-arch/target
-cargo check -p gp-gui
+cargo check -p portalis
 ```
 
 Without this, every worktree gets its own full `target/` and a clean GPUI build
@@ -142,13 +142,13 @@ From the repository root:
 
 ```bash
 export CARGO_TARGET_DIR=/path/to/gp-arch/target
-cargo check -p gp-gui
-cargo clippy -p gp-gui --all-targets -- -D warnings
-cargo test -p gp-gui
-cargo run -p gp-gui
+cargo check -p portalis
+cargo clippy -p portalis --all-targets -- -D warnings
+cargo test -p portalis
+cargo run -p portalis
 ```
 
-`cargo run -p gp-gui -- --settings` opens Home with the Settings window on top,
+`cargo run -p portalis -- --settings` opens Home with the Settings window on top,
 so `Back to Home` always has a window to return to. Shared core checks:
 
 ```bash
@@ -231,8 +231,8 @@ engine state machines.
   explicit environment overrides, `PATH` and common directories for tools; a
   real systemd user-bus probe before selecting systemd; OpenRC/runit only for
   the system `gpd` service.
-- `GP_TUI_TOOL_*` overrides select absolute executables; `GP_TUI_PRIVILEGE` and
-  `GP_TUI_SERVICE_MANAGER` select the adapter families; `GP_TUI_GPCLIENT_LOCK`
+- `PORTALIS_TOOL_*` overrides select absolute executables; `PORTALIS_PRIVILEGE` and
+  `PORTALIS_SERVICE_MANAGER` select the adapter families; `PORTALIS_GPCLIENT_LOCK`
   overrides the lock path.
 - `CapabilityReport` is cached by `Platform` and renders every tool resolution,
   privilege/service adapter, native adapter, lock path, config and cache path
@@ -247,8 +247,8 @@ end-to-end) and cross-distro validation.
 
 ### Engine thread
 
-`gp-gui` renders on the main thread and owns `Engine` on a dedicated
-`gp-gui-engine` thread. Views send commands over a channel and receive
+`portalis` renders on the main thread and owns `Engine` on a dedicated
+`portalis-engine` thread. Views send commands over a channel and receive
 snapshots and events. The worker polls every 2 seconds while active and every
 5 seconds while idle, and pumps queued events every 250 ms while a connection
 operation is busy so a sudo failure is visible promptly.

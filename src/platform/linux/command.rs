@@ -629,7 +629,7 @@ mod tests {
     fn run_reports_missing_program() {
         let runner = LinuxCommandRunner::new();
         let error = runner
-            .run(&CommandSpec::new("/definitely/missing/gp-tui-binary"))
+            .run(&CommandSpec::new("/definitely/missing/portalis-binary"))
             .unwrap_err();
         assert!(error.is_not_found());
         assert!(error.to_string().contains("not found"));
@@ -842,7 +842,7 @@ mod tests {
     fn spawn_reports_missing_program() {
         let runner = LinuxCommandRunner::new();
         let error = runner
-            .spawn(&SpawnSpec::new("/definitely/missing/gp-tui-binary"))
+            .spawn(&SpawnSpec::new("/definitely/missing/portalis-binary"))
             .err()
             .expect("missing program should fail");
         assert!(error.is_not_found());

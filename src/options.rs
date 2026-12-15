@@ -307,7 +307,7 @@ impl ConnectionOptions {
                 return Err(OptionError::new(
                     OptionField::ExtraArgs,
                     format!(
-                        "'{}' is managed by gp-tui and cannot be passed as an extra argument.",
+                        "'{}' is managed by Portalis and cannot be passed as an extra argument.",
                         flag_name(arg)
                     ),
                 ));
@@ -545,7 +545,7 @@ mod tests {
     #[test]
     fn file_checks_report_missing_and_non_executable_files() {
         let dir = std::env::temp_dir().join(format!(
-            "gp-tui-options-{}-{}",
+            "portalis-options-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

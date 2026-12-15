@@ -141,7 +141,7 @@ step_arch() {
     # Same layout and file name as the GitHub tag archive the PKGBUILD downloads;
     # makepkg uses an existing source file instead of fetching it.
     git -C "$ROOT" archive --format=tar.gz --prefix="gp-arch-$version/" \
-        -o "$work/gp-tui-$version.tar.gz" HEAD
+        -o "$work/portalis-$version.tar.gz" HEAD
     # shellcheck disable=SC2016 # the script is expanded by the container shell
     "$RT" run --rm \
         -v "$work:/build" \
@@ -155,14 +155,14 @@ step_arch() {
             su builder -c "cd /build && CARGO_HOME=/cargo-home makepkg --noconfirm --nodeps -f"
             makepkg --printsrcinfo -p /build/PKGBUILD >/dev/null 2>&1 || true
             echo "--- namcap PKGBUILD"; namcap /build/PKGBUILD || true
-            echo "--- namcap package";  namcap /build/gp-tui-*.pkg.tar.zst || true
-            pacman -U --noconfirm /build/gp-tui-*.pkg.tar.zst >/dev/null
-            pacman -Ql gp-tui | grep -E "bin/gp-gui|applications|scalable|licenses"
-            if ldd /usr/bin/gp-gui | grep "not found"; then echo "FAIL ldd"; exit 1; fi
+            echo "--- namcap package";  namcap /build/portalis-*.pkg.tar.zst || true
+            pacman -U --noconfirm /build/portalis-*.pkg.tar.zst >/dev/null
+            pacman -Ql portalis | grep -E "bin/portalis|applications|scalable|licenses"
+            if ldd /usr/bin/portalis | grep "not found"; then echo "FAIL ldd"; exit 1; fi
             echo "PASS arch: makepkg, pacman -U, ldd clean"
         '
     mkdir -p "$OUT"
-    cp "$work"/gp-tui-*.pkg.tar.zst "$OUT/"
+    cp "$work"/portalis-*.pkg.tar.zst "$OUT/"
 }
 
 for step in "${STEPS[@]}"; do

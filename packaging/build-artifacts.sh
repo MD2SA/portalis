@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# build-artifacts.sh - build the gp-gui release binary once and wrap it as a
+# build-artifacts.sh - build the portalis release binary once and wrap it as a
 # portable tarball, a .deb and an .rpm, plus SHA256SUMS.
 #
 # Runs inside the builder image (packaging/containers/Containerfile.builder) or
@@ -29,7 +29,7 @@ die() {
 }
 want() { case " $FORMATS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
-# The release version is the root crate's (the tag is v$VERSION); gp-gui's own
+# The release version is the root crate's (the tag is v$VERSION); portalis's own
 # crate version is internal.
 VERSION="$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' "$ROOT/Cargo.toml" | head -n1)"
 [ -n "$VERSION" ] || die "cannot read the version from $ROOT/Cargo.toml"
@@ -37,30 +37,30 @@ ARCH="$(uname -m)"
 [ "$ARCH" = x86_64 ] || die "only x86_64 is packaged (this host is $ARCH)"
 
 mkdir -p "$OUT"
-rm -f "$OUT"/gp-tui[-_]* "$OUT/SHA256SUMS"
+rm -f "$OUT"/portalis[-_]* "$OUT/SHA256SUMS"
 
-log "building gp-gui $VERSION (release, stripped) in $TARGET_DIR"
+log "building portalis $VERSION (release, stripped) in $TARGET_DIR"
 (
     cd -- "$ROOT"
-    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p gp-gui
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p portalis
 )
-BIN="$TARGET_DIR/release/gp-gui"
+BIN="$TARGET_DIR/release/portalis"
 [ -x "$BIN" ] || die "build finished but $BIN is missing"
 
 GLIBC_MAX="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)"
 log "highest glibc symbol version: ${GLIBC_MAX:-unknown}"
 
 if want tarball; then
-    name="gp-tui-$VERSION-$ARCH-linux-gnu"
+    name="portalis-$VERSION-$ARCH-linux-gnu"
     stage="$TARGET_DIR/packaging/$name"
     log "assembling $name.tar.gz"
     rm -rf "$stage"
-    install -Dm755 "$BIN" "$stage/bin/gp-gui"
-    install -Dm644 "$ROOT/installers/gui/gp-tui.desktop" "$stage/share/applications/gp-tui.desktop"
-    install -Dm644 "$ROOT/installers/gui/gp-tui.svg" "$stage/share/icons/hicolor/scalable/apps/gp-tui.svg"
+    install -Dm755 "$BIN" "$stage/bin/portalis"
+    install -Dm644 "$ROOT/installers/gui/portalis.desktop" "$stage/share/applications/portalis.desktop"
+    install -Dm644 "$ROOT/installers/gui/portalis.svg" "$stage/share/icons/hicolor/scalable/apps/portalis.svg"
     for size in 32 48 64 128 256 512; do
-        install -Dm644 "$ROOT/packaging/icons/hicolor/${size}x${size}/apps/gp-tui.png" \
-            "$stage/share/icons/hicolor/${size}x${size}/apps/gp-tui.png"
+        install -Dm644 "$ROOT/packaging/icons/hicolor/${size}x${size}/apps/portalis.png" \
+            "$stage/share/icons/hicolor/${size}x${size}/apps/portalis.png"
     done
     install -Dm755 "$ROOT/packaging/tarball/install.sh" "$stage/install.sh"
     install -Dm644 "$ROOT/packaging/tarball/README.txt" "$stage/README.txt"
@@ -77,8 +77,8 @@ if want deb; then
     log "building .deb with cargo-deb"
     (
         cd -- "$ROOT"
-        cargo deb -p gp-gui --no-build --no-strip --deb-version "$VERSION-1" \
-            --output "$OUT/gp-tui_${VERSION}-1_amd64.deb"
+        cargo deb -p portalis --no-build --no-strip --deb-version "$VERSION-1" \
+            --output "$OUT/portalis_${VERSION}-1_amd64.deb"
     )
 fi
 
@@ -89,13 +89,13 @@ if want rpm; then
         cargo generate-rpm -p crates/gp-gui \
             --set-metadata "version = \"$VERSION\"" \
             --set-metadata 'release = "1"' \
-            --output "$OUT/gp-tui-$VERSION-1.$ARCH.rpm"
+            --output "$OUT/portalis-$VERSION-1.$ARCH.rpm"
     )
 fi
 
 (
     cd -- "$OUT"
-    sha256sum gp-tui[-_]* >SHA256SUMS
+    sha256sum portalis[-_]* >SHA256SUMS
 )
 log "artifacts in $OUT:"
 cat "$OUT/SHA256SUMS"

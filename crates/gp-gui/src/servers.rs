@@ -3,12 +3,12 @@
 
 // Edits are refused while connected (only Home's established-tunnel flag is observable);
 // activation applies to the next connection.
-use gp_tui::config::{Config, ConnectMode};
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
     KeyDownEvent, MouseButton, Render, Stateful, Subscription, TextRun, Window,
 };
+use portalis_vpn::config::{Config, ConnectMode};
 
 use crate::config::{ConfigStore, LAST_PROFILE_ERROR};
 use crate::home::HomeView;
@@ -89,7 +89,7 @@ fn footer_message(connected: bool) -> &'static str {
         "Tunnel connected · the new active server is used on the next connection; \
          disconnect to edit servers"
     } else {
-        "Activation saves to the gp-tui config and updates Home · use Add, Rename or \
+        "Activation saves to the Portalis config and updates Home · use Add, Rename or \
          Delete to edit servers"
     }
 }
@@ -275,7 +275,7 @@ impl FormMode {
 
     fn subtitle(self) -> &'static str {
         match self {
-            FormMode::Add => "The new profile becomes active and saves to the gp-tui config.",
+            FormMode::Add => "The new profile becomes active and saves to the Portalis config.",
             FormMode::Rename => "Only the profile name changes; its settings stay as they are.",
         }
     }
@@ -1319,7 +1319,7 @@ impl ServersView {
                                 .text_size(px(10.5))
                                 .line_height(px(15.0))
                                 .text_color(theme::muted())
-                                .child("The profile is removed from the gp-tui config."),
+                                .child("The profile is removed from the Portalis config."),
                         ),
                 ),
         );
@@ -1678,7 +1678,7 @@ impl Render for ServersView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gp_tui::config::Profile;
+    use portalis_vpn::config::Profile;
 
     fn config_with_profiles() -> Config {
         let mut config = Config::default();

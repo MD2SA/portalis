@@ -66,7 +66,7 @@ fn on_off(
 
 fn set(cx: &mut gpui::App, change: impl FnOnce(&mut prefs::DesktopPrefs)) {
     if let Err(error) = update_prefs(cx, change) {
-        eprintln!("gp-gui: {error}");
+        eprintln!("portalis: {error}");
     }
 }
 
@@ -162,7 +162,7 @@ pub fn card(cx: &mut Context<SettingsView>) -> Div {
                     autostart_on,
                     |_, on| {
                         if let Err(error) = autostart::set_enabled(on) {
-                            eprintln!("gp-gui: {error}");
+                            eprintln!("portalis: {error}");
                         }
                     },
                     cx,

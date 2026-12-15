@@ -23,7 +23,7 @@ impl TempDir {
     pub fn new(label: &str) -> Self {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "gp-tui-platform-{}-{seq}-{label}",
+            "portalis-platform-{}-{seq}-{label}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);

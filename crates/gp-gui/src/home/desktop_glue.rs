@@ -1,9 +1,9 @@
 //! Home's side of the desktop integration: tray model, tray commands, launch
 //! behaviour and notification hand-off. Kept out of `home.rs` on purpose.
 
-use gp_tui::engine::EngineEvent;
-use gp_tui::model::VpnState;
 use gpui::Context;
+use portalis_vpn::engine::EngineEvent;
+use portalis_vpn::model::VpnState;
 
 use super::{displayed_address, HomeView, PrimaryCommand};
 use crate::desktop::tray::TrayModel;

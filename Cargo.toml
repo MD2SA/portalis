@@ -4,10 +4,10 @@ default-members = ["."]
 resolver = "2"
 
 [package]
-name = "gp-tui"
+name = "portalis-vpn"
 version = "0.12.2"
 edition = "2021"
-description = "Shared core library for the gp-tui GPUI desktop app (GlobalProtect on Linux)"
+description = "Shared core library for the Portalis GPUI desktop app (GlobalProtect on Linux)"
 license = "MIT"
 
 [dependencies]

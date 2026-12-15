@@ -51,7 +51,7 @@ fi
 REPORT_BIN=/target/stable/debug/examples/capability_report
 
 if [ "$WITH_GUI" = 1 ] || [ "$GUI_ONLY" = 1 ]; then
-    step gui-check-rustup-stable stable_cargo cargo check --locked -p gp-gui
+    step gui-check-rustup-stable stable_cargo cargo check --locked -p portalis
 else
     skip gui-check-rustup-stable "not requested (run.sh --gui)"
 fi
@@ -83,8 +83,8 @@ mkdir -p "$FAKE/home" "$FAKE/target"
 cat >"$FAKE/cargo" <<'CARGO'
 #!/bin/sh
 mkdir -p "$CARGO_TARGET_DIR/release" || exit 1
-printf '#!/bin/sh\nexit 0\n' >"$CARGO_TARGET_DIR/release/gp-gui"
-chmod +x "$CARGO_TARGET_DIR/release/gp-gui"
+printf '#!/bin/sh\nexit 0\n' >"$CARGO_TARGET_DIR/release/portalis"
+chmod +x "$CARGO_TARGET_DIR/release/portalis"
 CARGO
 chmod +x "$FAKE/cargo"
 make_farm() { # make_farm NAME [stub-helper-name]
@@ -145,11 +145,11 @@ as_nobody() { # as_nobody FARM [ENV=VAL...] -- args...
 
 installer_user_roundtrip() {
     as_nobody farm-none -- --user || return 1
-    for f in bin/gp-gui share/applications/gp-tui.desktop share/icons/hicolor/scalable/apps/gp-tui.svg; do
+    for f in bin/portalis share/applications/portalis.desktop share/icons/hicolor/scalable/apps/portalis.svg; do
         [ -e "$FAKE/home/.local/$f" ] || { echo "missing $f"; return 1; }
     done
     as_nobody farm-none -- --uninstall --user || return 1
-    [ ! -e "$FAKE/home/.local/bin/gp-gui" ] || { echo "binary left behind"; return 1; }
+    [ ! -e "$FAKE/home/.local/bin/portalis" ] || { echo "binary left behind"; return 1; }
 }
 step installer-user-roundtrip installer_user_roundtrip
 
@@ -181,9 +181,9 @@ installer_system_via() { # installer_system_via FARM NAME [ENV=VAL...]
     shift 2
     out="$(as_nobody "$farm" "$@" -- --system 2>&1)" || { echo "$out"; return 1; }
     case "$out" in *"using $name for"*) ;; *) echo "helper not selected: $out"; return 1 ;; esac
-    [ -x /usr/local/bin/gp-gui ] || { echo "no /usr/local/bin/gp-gui"; return 1; }
+    [ -x /usr/local/bin/portalis ] || { echo "no /usr/local/bin/portalis"; return 1; }
     as_nobody "$farm" "$@" -- --uninstall --system || return 1
-    [ ! -e /usr/local/bin/gp-gui ] || return 1
+    [ ! -e /usr/local/bin/portalis ] || return 1
 }
 step installer-system-sudo-autodetect installer_system_via farm-sudo sudo
 step installer-system-doas-autodetect installer_system_via farm-doas doas
@@ -235,8 +235,8 @@ else
     BASE="HOME=/root PATH=/usr/bin:/bin"
 
     # Forced absence keeps these scenarios valid on images that ship sudo/doas.
-    NO_SUDO="GP_TUI_TOOL_SUDO=/nonexistent/sudo"
-    NO_DOAS="GP_TUI_TOOL_DOAS=/nonexistent/doas"
+    NO_SUDO="PORTALIS_TOOL_SUDO=/nonexistent/sudo"
+    NO_DOAS="PORTALIS_TOOL_DOAS=/nonexistent/doas"
     scenario no-privilege-helper "$BASE $NO_SUDO $NO_DOAS" "privilege: kind=none" "sudo: unavailable" "doas: unavailable"
     scenario doas-only "HOME=/root PATH=$STUBS/doas:/usr/bin:/bin $NO_SUDO" \
         "privilege: kind=doas executable=$STUBS/doas/doas" "sudo: unavailable" "doas: $STUBS/doas/doas (path)"
@@ -244,25 +244,25 @@ else
         "privilege: kind=sudo executable=$STUBS/sudo/sudo"
     scenario sudo-preferred-over-doas "HOME=/root PATH=$STUBS/both:/usr/bin:/bin" \
         "privilege: kind=sudo executable=$STUBS/both/sudo"
-    scenario requested-doas-missing "$BASE GP_TUI_PRIVILEGE=doas GP_TUI_TOOL_DOAS=/nonexistent/doas" \
+    scenario requested-doas-missing "$BASE PORTALIS_PRIVILEGE=doas PORTALIS_TOOL_DOAS=/nonexistent/doas" \
         "privilege: kind=none" "doas: unavailable"
-    scenario relative-tool-override "$BASE GP_TUI_TOOL_SUDO=sudo" "sudo: unavailable" "override"
-    scenario doas-via-override "HOME=/root PATH=/usr/bin:/bin GP_TUI_PRIVILEGE=doas GP_TUI_TOOL_DOAS=$STUBS/doas/doas" \
+    scenario relative-tool-override "$BASE PORTALIS_TOOL_SUDO=sudo" "sudo: unavailable" "override"
+    scenario doas-via-override "HOME=/root PATH=/usr/bin:/bin PORTALIS_PRIVILEGE=doas PORTALIS_TOOL_DOAS=$STUBS/doas/doas" \
         "privilege: kind=doas executable=$STUBS/doas/doas" "doas: $STUBS/doas/doas (override)"
 
     # No systemd: containers are not booted with it. Whether or not systemctl
     # exists in the image, the user bus is unreachable, so the manager must be
     # a typed "none"/unusable, never a panic.
     scenario no-systemd "$BASE" "service: backend=none usable=false"
-    scenario systemd-requested-no-bus "$BASE GP_TUI_SERVICE_MANAGER=systemd" "service: backend=none usable=false"
-    scenario systemctl-missing "$BASE GP_TUI_TOOL_SYSTEMCTL=/nonexistent/systemctl" \
+    scenario systemd-requested-no-bus "$BASE PORTALIS_SERVICE_MANAGER=systemd" "service: backend=none usable=false"
+    scenario systemctl-missing "$BASE PORTALIS_TOOL_SYSTEMCTL=/nonexistent/systemctl" \
         "systemctl: unavailable" "service: backend=none usable=false"
     scenario openrc-stub "HOME=/root PATH=$STUBS/openrc:/usr/bin:/bin" "service: backend=openrc usable=true"
     scenario runit-stub "HOME=/root PATH=$STUBS/runit:/usr/bin:/bin" "service: backend=runit usable=true"
 
     scenario empty-env "" "os: linux" "config_dir: none" "lock_candidates: /run/gpclient.lock /var/run/gpclient.lock"
     scenario relative-path-entries "HOME=/root PATH=.:bin:/usr/bin" "os: linux"
-    scenario custom-lock "$BASE GP_TUI_GPCLIENT_LOCK=/tmp/x.lock" \
+    scenario custom-lock "$BASE PORTALIS_GPCLIENT_LOCK=/tmp/x.lock" \
         "lock_candidates: /tmp/x.lock /run/gpclient.lock /var/run/gpclient.lock"
 fi
 exit 0

@@ -357,7 +357,7 @@ mod tests {
         let override_dir = TempDir::new("tools-override-dir");
         path_dir.write_script("gpclient", "exit 0");
         let override_bin = override_dir.write_script("custom-gpclient", "exit 0");
-        let env = EnvSnapshot::new().with("GP_TUI_TOOL_GPCLIENT", override_bin.as_os_str());
+        let env = EnvSnapshot::new().with("PORTALIS_TOOL_GPCLIENT", override_bin.as_os_str());
         let locator = locator_with(path_dir.path(), env);
         let resolved = locator.resolve(ToolId::Gpclient).unwrap();
         assert_eq!(resolved.path, override_bin);
@@ -371,9 +371,9 @@ mod tests {
         let subdir = path_dir.mkdir("gpclient-dir");
 
         let cases = [
-            ("GP_TUI_TOOL_GPCLIENT", ""),
-            ("GP_TUI_TOOL_GPCLIENT", "relative/gpclient"),
-            ("GP_TUI_TOOL_GPCLIENT", "/definitely/not/here/gpclient"),
+            ("PORTALIS_TOOL_GPCLIENT", ""),
+            ("PORTALIS_TOOL_GPCLIENT", "relative/gpclient"),
+            ("PORTALIS_TOOL_GPCLIENT", "/definitely/not/here/gpclient"),
         ];
         for (key, value) in cases {
             let locator = locator_with(path_dir.path(), EnvSnapshot::new().with(key, value));
@@ -386,7 +386,7 @@ mod tests {
 
         let nonexec_locator = locator_with(
             path_dir.path(),
-            EnvSnapshot::new().with("GP_TUI_TOOL_GPCLIENT", nonexec.as_os_str()),
+            EnvSnapshot::new().with("PORTALIS_TOOL_GPCLIENT", nonexec.as_os_str()),
         );
         assert!(matches!(
             nonexec_locator
@@ -398,7 +398,7 @@ mod tests {
 
         let dir_locator = locator_with(
             path_dir.path(),
-            EnvSnapshot::new().with("GP_TUI_TOOL_GPCLIENT", subdir.as_os_str()),
+            EnvSnapshot::new().with("PORTALIS_TOOL_GPCLIENT", subdir.as_os_str()),
         );
         assert!(matches!(
             dir_locator.resolve(ToolId::Gpclient).unwrap_err().reason,
@@ -469,11 +469,11 @@ mod tests {
 
         let invalid = locator_with(
             dir.path(),
-            EnvSnapshot::new().with("GP_TUI_TOOL_RC_SERVICE", "relative"),
+            EnvSnapshot::new().with("PORTALIS_TOOL_RC_SERVICE", "relative"),
         )
         .resolve(ToolId::RcService)
         .unwrap_err();
-        assert!(invalid.to_string().contains("GP_TUI_TOOL_RC_SERVICE"));
+        assert!(invalid.to_string().contains("PORTALIS_TOOL_RC_SERVICE"));
     }
 
     #[test]

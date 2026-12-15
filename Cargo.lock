@@ -1711,34 +1711,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gp-gui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs 5.0.1",
- "gp-tui",
- "gpui",
- "gpui_platform",
- "ksni",
- "notify-rust",
- "serde",
- "toml 0.8.23",
- "zbus 5.19.0",
-]
-
-[[package]]
-name = "gp-tui"
-version = "0.12.2"
-dependencies = [
- "anyhow",
- "dirs 5.0.1",
- "libc",
- "serde",
- "serde_json",
- "toml 0.8.23",
-]
-
-[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3843,6 +3815,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "portalis"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "gpui",
+ "gpui_platform",
+ "ksni",
+ "notify-rust",
+ "portalis-vpn",
+ "serde",
+ "toml 0.8.23",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "portalis-vpn"
+version = "0.12.2"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

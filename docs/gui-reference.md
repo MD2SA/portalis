@@ -8,7 +8,7 @@ visual clone and contains no code, assets or artwork from the proprietary GUI.
 - Interfaces: Tauri webview and Native Shell. Both share the same pages and
   settings groups; the sidebar order below is the 3.7.1 settings tree and is
   cross-checked against the Native Shell labels.
-- Purpose: define what each screen contains so gp-tui can use the same
+- Purpose: define what each screen contains so Portalis can use the same
   hierarchy, terminology and grouping.
 
 ## 1. Surfaces
@@ -20,7 +20,7 @@ visual clone and contains no code, assets or artwork from the proprietary GUI.
 | Connection Details sheet | Live tunnel details, DNS, routes and counters |
 | Gateway picker | Manual gateway selection and gateway health |
 | Sign-in / MFA / certificate sheets | Authentication follow-up |
-| Trial and License sheets | Commercial licensing; not part of the free gp-tui |
+| Trial and License sheets | Commercial licensing; not part of the free Portalis |
 | Update window | Release notes and update actions |
 | About / third-party notices | Version, links, licences |
 | Tray menu and notifications | Background status and quick actions |
@@ -261,7 +261,7 @@ Related sheets:
 - **Certificate recovery**: shown when the server requires a certificate or the
   configured one cannot be used; links to Authentication settings.
 
-gp-tui uses external-browser SSO, so `Use System Browser` is effectively
+portalis uses external-browser SSO, so `Use System Browser` is effectively
 always on. Certificate fields are per-server and should be added before HIP.
 
 ### 3.6 SSL/TLS
@@ -272,14 +272,14 @@ Purpose: certificate validation policy.
 |---|---|
 | Certificate Validation | `Ignore Certificate Errors` toggle; description that this allows self-signed or invalid TLS certificates |
 
-This is a single-purpose page. In gp-tui it can live under a per-server
+This is a single-purpose page. In Portalis it can live under a per-server
 “Advanced” section or a global security section; the official GUI treats it as
 a global preference.
 
 ### 3.7 License
 
 Purpose: commercial activation and trial management. Not applicable to the
-free `gp-tui`; documented for completeness.
+free `portalis`; documented for completeness.
 
 Contents include:
 
@@ -291,8 +291,8 @@ Contents include:
   trial-expired messages;
 - links to the customer portal.
 
-gp-tui should not offer license activation. Its About view only needs the MIT
-licence of `gp-tui` and the “unofficial” disclaimer.
+Portalis should not offer license activation. Its About view only needs the MIT
+licence of `portalis` and the “unofficial” disclaimer.
 
 ### 3.8 Diagnostics
 
@@ -327,9 +327,9 @@ Purpose: version, updates, links and legal notices.
 | Links | GitHub repository, Support, Terms, Privacy |
 | Legal | © line, third-party software / licences sheet |
 
-The gp-tui About view should contain:
+The Portalis About view should contain:
 
-- `gp-tui` version and build information;
+- `portalis` version and build information;
 - project URL and issue tracker;
 - MIT licence;
 - “unofficial, not affiliated with Palo Alto Networks” disclaimer;
@@ -379,14 +379,14 @@ The tray/menu-bar surface is a compact version of Home:
 Notifications cover unexpected disconnects, session expiry/extension, update
 availability, licence/trial state and background-service problems.
 
-gp-tui equivalent:
+Portalis equivalent:
 
 - no tray icon or desktop notifications are implemented yet;
 - the desktop app itself is the current status and connection surface.
 
-## 6. Mapping to `gp-tui`
+## 6. Mapping to `portalis`
 
-| GP Connect surface | `gp-tui` destination | Status |
+| GP Connect surface | `portalis` destination | Status |
 |---|---|---|
 | Main window / Home | **Home** window | Implemented |
 | Saved servers dropdown | Home **Choose profile** + **Servers** window | Implemented |
@@ -427,10 +427,10 @@ there are real global options.
 - In-app auto-update; Arch packaging handles upgrades.
 - Native Shell vs Tauri interface choice.
 - macOS-specific menu-bar controls, rounded corners and “Move to Applications”.
-- Embedded webview sign-in; `gp-tui` keeps the system browser.
+- Embedded webview sign-in; `portalis` keeps the system browser.
 - Managed enterprise configuration.
 
-## 8. Interaction rules for `gp-tui`
+## 8. Interaction rules for `portalis`
 
 - One primary action per screen; `Connect`/`Disconnect` is always visible on
   Home.

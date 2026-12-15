@@ -5,11 +5,11 @@ use crate::backend::{
     BackendError, Details, Snapshot, VpnBackend,
 };
 use crate::connection::AuthControl;
-use crate::session::CredentialClearReport;
 use crate::platform::{
     CommandError, CommandSpec, Platform, Service, ServiceError, ServiceState, SpawnSpec,
     SpawnStdio, StdioConfig, ToolId,
 };
+use crate::session::CredentialClearReport;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;

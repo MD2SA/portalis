@@ -254,12 +254,17 @@ pub enum EngineEvent {
         attempt: u32,
     },
     /// Auto-reconnect stopped after `attempts` failed attempts.
-    ReconnectGaveUp { attempts: u32 },
+    ReconnectGaveUp {
+        attempts: u32,
+    },
     /// A pending reconnect was dropped because the user disconnected or
     /// cancelled.
     ReconnectCancelled,
     /// Cached sign-in data was cleared (`removed` items, `failed` items).
-    CredentialsCleared { removed: usize, failed: usize },
+    CredentialsCleared {
+        removed: usize,
+        failed: usize,
+    },
 }
 
 /// A reconnect to start once its time comes (or the old tunnel is gone).
@@ -1319,14 +1324,19 @@ impl Engine {
             attempt: self.lifecycle.attempt,
             gateway: self.lifecycle.gateway_override.clone(),
         };
-        self.push_log(format!("{}: reconnecting the dropped session", reason.label()));
+        self.push_log(format!(
+            "{}: reconnecting the dropped session",
+            reason.label()
+        ));
         self.lifecycle.scheduled = Some((Instant::now(), planned));
         self.check_reconnect(Instant::now());
     }
 
     fn request_reconnect(&mut self, reason: ReconnectReason, gateway: Option<String>) {
         if self.backend == Backend::None {
-            self.push_log("no backend installed: install globalprotect or globalprotect-openconnect");
+            self.push_log(
+                "no backend installed: install globalprotect or globalprotect-openconnect",
+            );
             return;
         }
         let state = self.connection.state();
@@ -1433,7 +1443,8 @@ impl Engine {
             return;
         }
         let resumed_recently = self
-            .lifecycle.resumed_at
+            .lifecycle
+            .resumed_at
             .is_some_and(|at| at.elapsed() <= RESUME_RECONNECT_WINDOW);
         if resumed_recently && self.config.session.reconnect_on_network_change {
             self.lifecycle.resumed_at = None;
@@ -1474,9 +1485,7 @@ impl Engine {
                 let attempts = self.lifecycle.attempt;
                 self.lifecycle.attempt = 0;
                 self.lifecycle.established = false;
-                self.push_log(format!(
-                    "Auto-reconnect gave up after {attempts} attempts"
-                ));
+                self.push_log(format!("Auto-reconnect gave up after {attempts} attempts"));
                 self.events
                     .push_back(EngineEvent::ReconnectGaveUp { attempts });
             }
@@ -1588,7 +1597,8 @@ impl Engine {
             max_attempts: MAX_RECONNECT_ATTEMPTS,
             at,
         };
-        self.snapshot.reconnect = match (&self.lifecycle.scheduled, &self.lifecycle.after_teardown) {
+        self.snapshot.reconnect = match (&self.lifecycle.scheduled, &self.lifecycle.after_teardown)
+        {
             (Some((at, planned)), _) => Some(status(planned, Some(*at))),
             (None, Some(planned)) => Some(status(planned, None)),
             (None, None) => None,
@@ -3009,7 +3019,10 @@ mod tests {
 
         engine.retry();
         assert_eq!(engine.snapshot().state, VpnState::Disconnecting);
-        let pending = engine.snapshot().reconnect.expect("reconnect after teardown");
+        let pending = engine
+            .snapshot()
+            .reconnect
+            .expect("reconnect after teardown");
         assert_eq!(pending.reason, ReconnectReason::Retry);
         assert_eq!(pending.at, None);
 
@@ -3129,7 +3142,9 @@ mod tests {
     fn clear_credentials_and_retry_clears_then_reconnects() {
         let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
         gpclient.set_clear_credentials_result(Ok(CredentialClearReport {
-            removed: vec![std::path::PathBuf::from("/home/u/.local/share/com.yuezk.gpauth")],
+            removed: vec![std::path::PathBuf::from(
+                "/home/u/.local/share/com.yuezk.gpauth",
+            )],
             failed: Vec::new(),
             notes: Vec::new(),
         }));

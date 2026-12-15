@@ -68,6 +68,7 @@ pub enum HomeCommand {
     /// Recovery: reconnect now (tears a tracked tunnel down first).
     Retry,
     /// Recovery: reconnect directly to this gateway host.
+    #[allow(dead_code)] // For the gateway picker UI.
     SwitchGateway(String),
     /// Re-authenticate before the session expires (always a reconnect).
     ExtendSession,
@@ -171,6 +172,7 @@ impl WorkerHandle {
         self.send(HomeCommand::Retry);
     }
 
+    #[allow(dead_code)] // For the gateway picker UI.
     pub fn switch_gateway(&self, host: String) {
         self.send(HomeCommand::SwitchGateway(host));
     }

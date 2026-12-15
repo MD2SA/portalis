@@ -469,6 +469,27 @@ impl HomeEvents {
                 logs.push_now(format!("Error: {message}"));
             }
             EngineEvent::Log(line) => logs.push_now(line.clone()),
+            EngineEvent::SessionExpiring { warning, .. } => {
+                logs.push_now(format!("Session expires in about {}", warning.label()));
+            }
+            EngineEvent::ReconnectScheduled { attempt, delay, .. } => {
+                logs.push_now(format!(
+                    "Auto-reconnect attempt {attempt} in {}s",
+                    delay.as_secs()
+                ));
+            }
+            EngineEvent::Reconnecting { reason, .. } => {
+                logs.push_now(format!("Reconnecting ({})", reason.label()));
+            }
+            EngineEvent::ReconnectGaveUp { attempts } => {
+                logs.push_now(format!("Auto-reconnect gave up after {attempts} attempts"));
+            }
+            EngineEvent::ReconnectCancelled => logs.push_now("Pending reconnect cancelled"),
+            EngineEvent::CredentialsCleared { removed, failed } => {
+                logs.push_now(format!(
+                    "Credentials cleared: {removed} removed, {failed} failed"
+                ));
+            }
             EngineEvent::StateChanged(state) => {
                 if *state != VpnState::WaitingSudo {
                     self.prompt = None;
@@ -657,6 +678,18 @@ fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
     report
 }
 
+/// Discreet remaining-session label for Connection Details.
+fn session_expiry_text(snapshot: &EngineSnapshot) -> String {
+    match snapshot.session_expires_at {
+        Some(at) => match at.duration_since(std::time::SystemTime::now()) {
+            Ok(left) => format!("{} left", gp_tui::session::format_remaining(left)),
+            Err(_) => "Expired".to_string(),
+        },
+        None if snapshot.state == VpnState::Connected => "Lifetime not reported".to_string(),
+        None => "—".to_string(),
+    }
+}
+
 fn details_row(label: &'static str, value: String) -> Div {
     div()
         .flex()
@@ -733,6 +766,8 @@ pub struct HomeView {
     /// Whether the current floating notice's Copy error action was used, so
     /// its label can confirm the copy until the notice changes or is dismissed.
     notification_copied: bool,
+    /// "Clear credentials & retry" waits for a second, explicit click.
+    clear_confirm: bool,
     /// Last engine error already accounted for, to avoid reopening a dismissed
     /// notice on every poll of the same persistent error.
     last_engine_error: Option<String>,
@@ -794,6 +829,12 @@ impl HomeView {
                             PromptChange::Closed => prompt_closed = true,
                             PromptChange::None => {}
                         },
+                        WorkerMessage::Notice(text) => {
+                            this.logs.update(cx, |store, cx| {
+                                store.mutate(cx, |logs| logs.push_now(text.clone()))
+                            });
+                            this.details_feedback = Some(text);
+                        }
                         WorkerMessage::CommandFailed(error) => {
                             if let Some(prompt) = this.events.prompt.as_mut() {
                                 prompt.busy = false;
@@ -847,6 +888,7 @@ impl HomeView {
             profile_popover_error: None,
             notification: None,
             notification_copied: false,
+            clear_confirm: false,
             last_engine_error: None,
             quit_prompt: false,
             quit_pending: None,
@@ -1325,6 +1367,133 @@ impl HomeView {
         cx.notify();
     }
 
+    fn action_button(
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        action: fn(&mut HomeView, &mut Context<HomeView>),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(24.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface_raised())
+            .text_size(px(9.5))
+            .text_color(if enabled {
+                theme::text()
+            } else {
+                theme::muted().alpha(0.5)
+            })
+            .when(enabled, |this| {
+                this.cursor_pointer()
+                    .hover(|this| this.border_color(theme::accent_line()))
+                    .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            })
+            .child(label)
+    }
+
+    /// Retry / Extend session / Clear credentials & retry (confirmed) /
+    /// pending reconnect status with Stop.
+    fn recovery_actions(&self, cx: &mut Context<Self>) -> Div {
+        let state = self.state();
+        let idle = !state.is_busy() && self.snapshot.installed;
+        let mut status = "No reconnect pending".to_string();
+        if let Some(reconnect) = self.snapshot.reconnect {
+            status = match reconnect.at {
+                Some(at) => format!(
+                    "{} in {}s (attempt {}/{})",
+                    reconnect.reason.label(),
+                    at.saturating_duration_since(Instant::now()).as_secs(),
+                    reconnect.attempt,
+                    reconnect.max_attempts
+                ),
+                None => format!("{} after disconnect", reconnect.reason.label()),
+            };
+        }
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .child(Self::action_button(
+                "recovery-retry",
+                "Retry",
+                idle,
+                |this, _| this.worker.retry(),
+                cx,
+            ));
+        if state == VpnState::Connected {
+            row = row.child(Self::action_button(
+                "recovery-extend",
+                "Re-authenticate (reconnects)",
+                true,
+                |this, _| this.worker.extend_session(),
+                cx,
+            ));
+        }
+        if self.snapshot.can_clear_credentials {
+            row = if self.clear_confirm {
+                row.child(Self::action_button(
+                    "recovery-clear-confirm",
+                    "Confirm: delete cached sign-in",
+                    idle,
+                    |this, cx| {
+                        this.clear_confirm = false;
+                        this.worker.clear_credentials(true);
+                        cx.notify();
+                    },
+                    cx,
+                ))
+                .child(Self::action_button(
+                    "recovery-clear-cancel",
+                    "Keep",
+                    true,
+                    |this, cx| {
+                        this.clear_confirm = false;
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            } else {
+                row.child(Self::action_button(
+                    "recovery-clear",
+                    "Clear credentials & retry",
+                    idle,
+                    |this, cx| {
+                        this.clear_confirm = true;
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            };
+        }
+        if self.snapshot.reconnect.is_some() {
+            row = row.child(Self::action_button(
+                "recovery-stop",
+                "Stop reconnect",
+                true,
+                |this, _| this.worker.cancel_reconnect(),
+                cx,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(9.5))
+                    .text_color(theme::muted())
+                    .child(status),
+            )
+            .child(row)
+    }
+
     fn copy_logs(&mut self, cx: &mut Context<Self>) {
         let logs = self.logs.read(cx).text();
         if logs.is_empty() {
@@ -1421,6 +1590,7 @@ impl HomeView {
                 "Active for",
                 display_or(&self.snapshot.details.uptime, "—"),
             ))
+            .child(details_row("Session", session_expiry_text(&self.snapshot)))
             .child(details_row(
                 "Tracked tunnel",
                 if self.snapshot.has_child {
@@ -1535,6 +1705,7 @@ impl HomeView {
                                             .unwrap_or_else(|| "No error recorded".to_string()),
                                     ),
                             ))
+                            .child(details_section("Recovery", self.recovery_actions(cx)))
                             .child(details_section("Tunnel", tunnel))
                             .child(details_section(
                                 "Engine log",
@@ -3887,6 +4058,11 @@ mod tests {
             error: Some("gateway refused the session".to_string()),
             has_child: true,
             auth_cancelling: false,
+            session_expires_at: None,
+            reconnect: None,
+            known_gateways: Vec::new(),
+            can_switch_gateway: false,
+            can_clear_credentials: false,
         }
     }
 

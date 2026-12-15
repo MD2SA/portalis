@@ -181,7 +181,10 @@ mod tests {
             home.gpauth_data_dir(),
             Some(PathBuf::from("/home/u/.local/share/com.yuezk.gpauth"))
         );
-        assert_eq!(PlatformPaths::new(EnvSnapshot::new()).gpauth_data_dir(), None);
+        assert_eq!(
+            PlatformPaths::new(EnvSnapshot::new()).gpauth_data_dir(),
+            None
+        );
     }
 
     #[test]

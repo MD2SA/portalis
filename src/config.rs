@@ -1,8 +1,8 @@
 //! Profiles and the on-disk config file.
 
+use crate::session::SessionSettings;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use crate::session::SessionSettings;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::Write;

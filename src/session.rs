@@ -233,8 +233,7 @@ pub fn parse_gpclient_session_info(lines: &[String]) -> Option<SessionInfo> {
 fn log_timestamp(line: &str) -> Option<SystemTime> {
     let stamp = line.strip_prefix('[')?.get(..20)?;
     let bytes = stamp.as_bytes();
-    if bytes.get(4) != Some(&b'-') || bytes.get(10) != Some(&b'T') || bytes.get(19) != Some(&b'Z')
-    {
+    if bytes.get(4) != Some(&b'-') || bytes.get(10) != Some(&b'T') || bytes.get(19) != Some(&b'Z') {
         return None;
     }
     let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
@@ -363,7 +362,10 @@ mod tests {
              [2026-12-15T15:19:31Z INFO  gpclient::connect::gateway] VPN session info: lifetime_secs=2591999 (29days 23h 59m 59s), user_expires=1799939970 (2027-01-14 15:19:30, in 29days 23h 59m 59s), lifetime_warning_prior=1800 (30m), allow_extend_session=false",
         );
         let info = parse_gpclient_session_info(&log).expect("session info");
-        assert_eq!(info.expires_at, UNIX_EPOCH + Duration::from_secs(1_799_939_970));
+        assert_eq!(
+            info.expires_at,
+            UNIX_EPOCH + Duration::from_secs(1_799_939_970)
+        );
         assert_eq!(info.lifetime, Some(Duration::from_secs(2_591_999)));
         assert_eq!(info.warning_prior, Some(Duration::from_secs(1800)));
         assert!(!info.gateway_allows_extension);
@@ -437,8 +439,14 @@ mod tests {
 
     #[test]
     fn formats_remaining_time_compactly() {
-        assert_eq!(format_remaining(Duration::from_secs(2 * 86_400 + 4 * 3_600)), "2d 4h");
-        assert_eq!(format_remaining(Duration::from_secs(3 * 3_600 + 12 * 60)), "3h 12m");
+        assert_eq!(
+            format_remaining(Duration::from_secs(2 * 86_400 + 4 * 3_600)),
+            "2d 4h"
+        );
+        assert_eq!(
+            format_remaining(Duration::from_secs(3 * 3_600 + 12 * 60)),
+            "3h 12m"
+        );
         assert_eq!(format_remaining(Duration::from_secs(9 * 60 + 5)), "9m");
         assert_eq!(format_remaining(Duration::from_secs(42)), "42s");
     }

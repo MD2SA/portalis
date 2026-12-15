@@ -139,7 +139,8 @@ pub struct SignalParser {
 
 impl SignalParser {
     pub fn parse(&mut self, line: &str) -> Option<SystemEvent> {
-        if let Some(arguments) = signal_arguments(line, "org.freedesktop.login1.Manager.PrepareForSleep")
+        if let Some(arguments) =
+            signal_arguments(line, "org.freedesktop.login1.Manager.PrepareForSleep")
         {
             return match arguments.trim_start_matches('(').split(',').next()?.trim() {
                 "true" => Some(SystemEvent::Suspending),
@@ -147,7 +148,8 @@ impl SignalParser {
                 _ => None,
             };
         }
-        if let Some(arguments) = signal_arguments(line, "org.freedesktop.NetworkManager.StateChanged")
+        if let Some(arguments) =
+            signal_arguments(line, "org.freedesktop.NetworkManager.StateChanged")
         {
             let state = arguments
                 .trim_start_matches('(')

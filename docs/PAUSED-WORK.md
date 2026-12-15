@@ -1,8 +1,8 @@
 # Paused work
 
-Work that was started, then paused on purpose to save budget. Active priority at the time: per-profile settings and gateway picker.
+Work that was started, then paused on purpose to save budget. Profiles and Session are already merged into `main`.
 
-Suggested order to resume: session, packaging, logs, desktop.
+Suggested order to resume: session UI, packaging, logs, desktop.
 
 Work that was started, then paused on purpose. Each entry says where the code lives and what is left, so it can be picked up later instead of redone.
 
@@ -44,12 +44,15 @@ git rebase main
 cargo check -p gp-gui
 ```
 
-## Session lifecycle and recovery
+## Session lifecycle: remaining UI (engine part is merged)
 
-- **Branch:** `wip/session` (commit `d4b2ea5`, based on `9770c06`). Paused 2026-12-15, incomplete, not verified.
-- **On the branch (~1600 lines):** new `src/session.rs` and `src/platform/linux/events.rs` (network/suspend events), plus changes to `engine.rs`, `config.rs`, the backends and `gp-gui` worker/config.
-- **Scope:** clear credentials, session expiry time in the engine snapshot and events ~10 and ~2 min before expiry, Extend session, recovery actions (Retry, Switch gateway, Clear credentials and retry), opt-in auto-reconnect with backoff, reconnect on network change or resume.
-- **Left:** get it compiling and green, then rebase. Expect conflicts in `src/config.rs` and `src/backend/gpclient.rs` with the profiles work. Check that auto-reconnect never fires after a user cancel and does not regress the auto-connect fix in `connection.rs`.
+The engine, `src/session.rs` and the recovery actions are in `main` (`78841d5`). What is still missing is UI:
+
+1. Settings page for `[session] auto_reconnect` and the network/resume option, plus a "Clear credentials" button (`ConfigStore::save_session` already exists).
+2. Retry button in the error toast (today only in Connection Details).
+3. "Switch gateway" UI: `HomeCommand::SwitchGateway` / `switch_gateway()` exist but are `allow(dead_code)`; hook the gateway picker to them.
+4. Test network/resume reconnect against a real suspend.
+5. Hook the Desktop notifications to `EngineEvent::SessionExpiring` when that work resumes.
 
 ## Packaging
 

@@ -10,6 +10,7 @@ pub mod autostart;
 pub mod notify;
 pub mod portal;
 pub mod prefs;
+pub mod settings_ui;
 pub mod tray;
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -42,6 +43,8 @@ pub struct Desktop {
     notifier: Notifier,
     home: Entity<HomeView>,
     home_window: Option<WindowHandle<HomeView>>,
+    /// A window is being created; avoids duplicates while the open is pending.
+    home_opening: bool,
     last_model: Option<TrayModel>,
     launch_connect: Option<std::time::Instant>,
 }
@@ -86,6 +89,7 @@ pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, se
         notifier: Notifier::spawn(),
         home,
         home_window: None,
+        home_opening: false,
         last_model: None,
         launch_connect,
     });
@@ -197,6 +201,9 @@ fn home(cx: &App) -> Entity<HomeView> {
 pub fn show_home(cx: &mut App) {
     let (home, window) = {
         let desktop = cx.global::<Desktop>();
+        if desktop.home_opening {
+            return;
+        }
         (desktop.home.clone(), desktop.home_window)
     };
     if let Some(window) = window {
@@ -207,16 +214,22 @@ pub fn show_home(cx: &mut App) {
             return;
         }
     }
-    let handle = crate::open_home(cx, home);
-    cx.global_mut::<Desktop>().home_window = handle;
+    cx.global_mut::<Desktop>().home_opening = true;
+    crate::open_home(cx, home);
     cx.activate(true);
+}
+
+/// Called once the asynchronous window open finished.
+pub fn home_window_opened(cx: &mut App, handle: Option<WindowHandle<HomeView>>) {
+    let desktop = cx.global_mut::<Desktop>();
+    desktop.home_opening = false;
+    desktop.home_window = handle;
 }
 
 /// Whether closing Home should hide it instead of quitting.
 pub fn keep_in_tray(cx: &App) -> bool {
-    cx.try_global::<Desktop>().is_some_and(|desktop| {
-        desktop.prefs.keep_in_tray(desktop.tray.is_some())
-    })
+    cx.try_global::<Desktop>()
+        .is_some_and(|desktop| desktop.prefs.keep_in_tray(desktop.tray.is_some()))
 }
 
 pub fn tray_available(cx: &App) -> bool {
@@ -235,8 +248,8 @@ pub fn update_prefs(cx: &mut App, change: impl FnOnce(&mut DesktopPrefs)) -> Res
     let mut next = prefs(cx);
     change(&mut next);
     next.save()?;
-    if let Some(desktop) = cx.try_global_mut::<Desktop>() {
-        desktop.prefs = next;
+    if cx.has_global::<Desktop>() {
+        cx.global_mut::<Desktop>().prefs = next;
     }
     apply_theme(cx);
     Ok(())
@@ -253,9 +266,10 @@ fn apply_theme(cx: &mut App) {
 
 /// Called by Home after each engine update.
 pub fn publish(model: TrayModel, notices: Vec<Notice>, cx: &mut App) {
-    let Some(desktop) = cx.try_global_mut::<Desktop>() else {
+    if !cx.has_global::<Desktop>() {
         return;
-    };
+    }
+    let desktop = cx.global_mut::<Desktop>();
     if desktop.prefs.notifications {
         for notice in notices {
             desktop.notifier.send(notice);
@@ -270,7 +284,10 @@ pub fn publish(model: TrayModel, notices: Vec<Notice>, cx: &mut App) {
 }
 
 fn publish_from_home(cx: &mut App) {
-    let Some(home) = cx.try_global::<Desktop>().map(|desktop| desktop.home.clone()) else {
+    let Some(home) = cx
+        .try_global::<Desktop>()
+        .map(|desktop| desktop.home.clone())
+    else {
         return;
     };
     let model = home.read(cx).tray_model(cx);

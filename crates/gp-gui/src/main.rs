@@ -9,6 +9,7 @@
 
 mod assets;
 mod config;
+mod desktop;
 mod home;
 mod logs;
 mod servers;
@@ -72,7 +73,7 @@ fn window_options(
     }
 }
 
-fn open_home(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>) {
+pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
     let options = window_options(
         cx,
         HOME_WIDTH,
@@ -82,9 +83,8 @@ fn open_home(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>) {
         "gp-tui",
         false,
     );
-    cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| HomeView::new(store, logs, cx));
-        let close_view = view.downgrade();
+    let task = cx.open_window(options, move |window, cx| {
+        let close_view = home.downgrade();
         // Register once here instead of during render: gpui_platform_linux holds
         // its callback RefCell across frame rendering, so registering a platform
         // callback inside render panics with "RefCell already borrowed".
@@ -93,9 +93,19 @@ fn open_home(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>) {
                 .update(cx, |this, cx| this.allow_close(cx))
                 .unwrap_or(true)
         });
-        view
+        home
+    });
+    cx.spawn(async move |cx| {
+        let handle = match task.await {
+            Ok(handle) => Some(handle),
+            Err(error) => {
+                eprintln!("gp-gui: could not open window: {error:#}");
+                None
+            }
+        };
+        cx.update(|cx| desktop::home_window_opened(cx, handle));
     })
-    .detach_and_log_err(cx);
+    .detach();
 }
 
 pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
@@ -171,7 +181,7 @@ fn main() {
             // instead of leaving a windowless process behind. Home registers
             // its own close guard so an active tunnel is never dropped silently.
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+                if cx.windows().is_empty() && !desktop::keep_in_tray(cx) {
                     cx.quit();
                 }
             })
@@ -184,14 +194,7 @@ fn main() {
             // Follow the backend log files from launch so a failed attempt is
             // still in the history when Logs is opened later.
             logs.update(cx, |logs, cx| logs.start_tailing(cx));
-            // Home is always the entry point. `--settings` opens Settings on top
-            // so its "Back to Home" action is truthful rather than closing the
-            // only window.
-            open_home(cx, store.clone(), logs);
-            if settings_only {
-                open_settings(cx, store);
-            }
-
+            desktop::init(cx, store, logs, settings_only);
             cx.activate(true);
         });
 }

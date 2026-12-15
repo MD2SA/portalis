@@ -26,17 +26,13 @@ pub enum Notice {
     Failed {
         message: String,
     },
-    /// Hook for a session-lifetime warning. The engine does not expose the
-    /// gateway's session lifetime yet; once it does, feed the remaining time
-    /// through [`Notice::session_expiring`].
-    #[allow(dead_code)]
+    /// The gateway session ends soon (`EngineEvent::SessionExpiring`).
     SessionExpiring {
         minutes: u64,
     },
 }
 
 impl Notice {
-    #[allow(dead_code)]
     pub fn session_expiring(remaining: Duration) -> Self {
         Notice::SessionExpiring {
             minutes: remaining.as_secs().div_ceil(60),
@@ -56,7 +52,9 @@ impl Notice {
         match self {
             Notice::Connected { target } if target.is_empty() => "Tunnel is up.".to_string(),
             Notice::Connected { target } => format!("Connected to {target}."),
-            Notice::Dropped { reason: Some(reason) } => reason.clone(),
+            Notice::Dropped {
+                reason: Some(reason),
+            } => reason.clone(),
             Notice::Dropped { reason: None } => {
                 "The tunnel closed unexpectedly. Reconnect from gp-tui.".to_string()
             }
@@ -123,6 +121,15 @@ impl NoticeTracker {
                 target: target.to_string(),
             });
             self.last_failure = None;
+        }
+
+        for event in events {
+            if let EngineEvent::SessionExpiring { expires_at, .. } = event {
+                let remaining = expires_at
+                    .duration_since(std::time::SystemTime::now())
+                    .unwrap_or_default();
+                notices.push(Notice::session_expiring(remaining));
+            }
         }
 
         self.connected = now_connected;
@@ -286,7 +293,10 @@ mod tests {
             .observe(VpnState::Error, &error, false, "vpn")
             .is_empty());
         tracker.reset_failure();
-        assert_eq!(tracker.observe(VpnState::Error, &error, false, "vpn").len(), 1);
+        assert_eq!(
+            tracker.observe(VpnState::Error, &error, false, "vpn").len(),
+            1
+        );
     }
 
     #[test]

@@ -749,7 +749,12 @@ fn details_section(title: &'static str, body: Div) -> Div {
         )
 }
 
+mod desktop_glue;
+
 pub struct HomeView {
+    /// Notification decisions and whether the latest stop was the user's.
+    notices: crate::desktop::notify::NoticeTracker,
+    user_stop: bool,
     /// The same store Settings saves through.
     store: Entity<ConfigStore>,
     /// Bounded history shared with the standalone Logs window.
@@ -886,6 +891,8 @@ impl HomeView {
         });
 
         Self {
+            notices: Default::default(),
+            user_stop: false,
             store,
             logs,
             config_revision,
@@ -1142,6 +1149,7 @@ impl HomeView {
             let address = displayed_address(&self.store.read(cx).connection());
             self.address.sync(address);
         }
+        self.publish_desktop(&events, cx);
         change
     }
 
@@ -1209,14 +1217,18 @@ impl HomeView {
                     window.focus(&self.address.focus, cx);
                     return;
                 }
+                self.user_stop = false;
+                self.notices.reset_failure();
                 self.worker.connect();
                 window.focus(&self.root_focus, cx);
             }
             Some(PrimaryCommand::Disconnect) => {
+                self.user_stop = true;
                 self.worker.disconnect();
                 window.focus(&self.root_focus, cx);
             }
             Some(PrimaryCommand::CancelAuth) => {
+                self.user_stop = true;
                 self.worker.cancel_auth();
                 window.focus(&self.root_focus, cx);
             }
@@ -1260,7 +1272,8 @@ impl HomeView {
     /// Platform close hook: returning `false` keeps Home open with the
     /// confirmation overlay.
     pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.allow_quit {
+        if self.allow_quit || crate::desktop::keep_in_tray(cx) {
+            // Keep-in-tray: closing only hides the window.
             return true;
         }
         if self.quit_prompt {

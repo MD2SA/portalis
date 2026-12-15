@@ -60,6 +60,11 @@ Install the Vulkan driver for your GPU separately (for example Mesa's
 and Fedora, or the appropriate NVIDIA driver). `vulkaninfo` from `vulkan-tools`
 helps verify the runtime.
 
+The tray icon, notifications and theme following use the session D-Bus through
+pure-Rust `zbus`, so they add no system library. They need a StatusNotifier
+host (KDE, waybar, GNOME AppIndicator extension) and a notification daemon at
+runtime; without a tray host, closing the window quits the app.
+
 ### Backend
 
 Install one backend before connecting:

@@ -340,9 +340,8 @@ fn render_icon(kind: TrayIconKind, size: i32) -> ksni::Icon {
                     // reads without color too.
                     let mark = match kind {
                         TrayIconKind::Error => {
-                            let bar = (n * 0.08 - dy.abs() + 0.5).clamp(0.0, 1.0)
-                                * (n * 0.22 - dx.abs() + 0.5).clamp(0.0, 1.0);
-                            bar
+                            (n * 0.08 - dy.abs() + 0.5).clamp(0.0, 1.0)
+                                * (n * 0.22 - dx.abs() + 0.5).clamp(0.0, 1.0)
                         }
                         _ => disc(dot * 0.9),
                     };

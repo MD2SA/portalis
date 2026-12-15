@@ -2,47 +2,22 @@
 
 Work that was started, then paused on purpose to save budget. Profiles and Session are already merged into `main`.
 
-Suggested order to resume: packaging, desktop.
+Suggested order to resume: packaging.
 
 Work that was started, then paused on purpose. Each entry says where the code lives and what is left, so it can be picked up later instead of redone.
 
-## Desktop integration (tray, notifications, theme, autostart)
+## Desktop integration: leftovers (merged; tray, notifications, theme, autostart)
 
-- **Branch:** `wip/desktop-integration` (commit `b89303c`, based on `main` at `9770c06`)
-- **Status:** incomplete, never compiled or tested as a whole. Not merged.
-- **Paused:** 2026-12-15, to reduce the number of parallel workstreams. Lower priority than profiles, session handling and packaging.
+Done: tray (ksni) with state icon and menu, hide-to-tray only when a tray host registered, notifications (connected, drop, error, session expiring; never for user stops), System/Light/Dark theme via the portal, and toggles in Settings > General (`desktop/settings_ui.rs`). No new system dependencies (pure-Rust zbus).
 
-### What is on the branch
+Still open:
 
-All new code is in `crates/gp-gui/src/desktop/`, plus changes to `theme.rs` and `crates/gp-gui/Cargo.toml`:
-
-| File | Content |
-|---|---|
-| `desktop/tray.rs` | StatusNotifierItem tray icon (`ksni`), icon per connection state, menu with Connect/Disconnect/Cancel, profiles, Show window, Quit |
-| `desktop/notify.rs` | Desktop notifications over `org.freedesktop.Notifications` (connected, unexpected drop, error), with the logic that skips user-initiated disconnects |
-| `desktop/portal.rs` | Reads the system light/dark preference from the freedesktop Settings portal (`org.freedesktop.appearance color-scheme`) |
-| `desktop/autostart.rs` | XDG autostart `.desktop` file in `~/.config/autostart` |
-| `desktop/prefs.rs` | Preferences: keep running in tray, start minimized, connect on launch, notifications on/off, theme |
-| `desktop/mod.rs` | Module wiring |
-| `theme.rs` | Light token set next to the dark one, plus `System` mode |
-
-### What is left
-
-1. Wire the desktop module into the Home view and the app entry point. The agent was on this step when it was stopped.
-2. Make the branch compile and pass `cargo clippy --all-targets -- -D warnings` and the tests.
-3. Rebase onto current `main`: profiles, logs and session work landed after `9770c06`. Session handling adds engine events for session expiry that the notifications should listen to.
-4. Fall back cleanly when there is no tray host (no StatusNotifierItem watcher): closing the window must quit instead of hiding.
-5. Test on several desktops: Hyprland with waybar, KDE, GNOME with the AppIndicator extension.
-6. Add any new system dependencies to the README tables and to the packaging metadata.
-7. Check the contrast of the light theme.
-
-### Getting started
-
-```bash
-git switch -c desktop wip/desktop-integration
-git rebase main
-cargo check -p gp-gui
-```
+1. Test on KDE and GNOME (AppIndicator extension); only Hyprland (quickshell as SNI host) was smoke-tested, and no real notification was observed on the bus.
+2. Retry, switch-gateway and clear-credentials teardowns are not marked as user stops, so they may notify "connection lost".
+3. Wrong sudo password errors may also raise an error notification.
+4. Check the contrast of the light theme.
+5. The tray icon is a generated pixmap, not the themed app icon.
+6. Autostart writes the current executable path; it is not updated if the binary moves.
 
 ## Session lifecycle: leftovers (engine and UI are merged)
 
@@ -50,7 +25,6 @@ Done in `main` (`78841d5`, `367efb2`). Still open:
 
 1. Test network/resume reconnect against a real suspend.
 2. The "Switch gateway" buttons live in Connection Details (Recovery); the gateway selector in Settings does not call `switch_gateway()` because Settings has no engine access.
-3. Hook the Desktop notifications to `EngineEvent::SessionExpiring` when that work resumes.
 
 ## Packaging
 
@@ -61,7 +35,7 @@ Leftovers:
 1. Run `packaging/build.sh arch` (full makepkg in an Arch container) and `updpkgsums` once the tag exists.
 2. Install-test on ubuntu 26.04 and openSUSE (targets exist, not run).
 3. First real tag run of the release workflow is untested.
-4. Add new system deps from desktop integration to the packaging metadata when that merges.
+4. Desktop integration added no system deps, so no packaging change was needed.
 
 ## Logs: leftovers (merged in `main`, `49ff987`)
 

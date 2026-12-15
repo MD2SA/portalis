@@ -1401,76 +1401,22 @@ impl SettingsView {
     }
 
     fn general_page(&self) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(22.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(ui::section_heading(
-                        "Desktop preferences",
-                        "The shell is ready; these controls arrive with their backing features.",
-                    ))
-                    .child(ui::card(vec![
-                        ui::setting_row(
-                            "Appearance",
-                            "The GPUI shell currently uses the fixed dark palette.",
-                            ui::read_only_value("Dark", 120.0),
-                            false,
-                        )
-                        .into_any_element(),
-                        ui::setting_row(
-                            "Launch & Resume",
-                            "Start in background, connect on launch and reconnect on wake.",
-                            ui::coming_pill("Next wave"),
-                            false,
-                        )
-                        .into_any_element(),
-                        ui::setting_row(
-                            "Diagnostics",
-                            "Log level, log viewer and export live with the Logs page.",
-                            ui::coming_pill("Next wave"),
-                            true,
-                        )
-                        .into_any_element(),
-                    ])),
-            )
-            .child(
-                div()
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(theme::accent_line())
-                    .bg(theme::accent_soft())
-                    .p(px(14.0))
-                    .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .child(ui::icon("icons/info.svg", 16.0, theme::accent()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme::text())
-                                    .child("Only Connection writes config in this wave"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .line_height(px(16.0))
-                                    .text_color(theme::muted())
-                                    .child(
-                                        "Connection edits the current connection through the TUI's config setters. General preferences avoid mock toggles until the global settings layer exists.",
-                                    ),
-                            ),
-                    ),
-            )
+        div().flex().flex_col().gap(px(22.0)).child(
+            div()
+                .flex()
+                .flex_col()
+                .child(ui::section_heading(
+                    "Desktop preferences",
+                    "Log level, log viewer and export.",
+                ))
+                .child(ui::card(vec![ui::setting_row(
+                    "Diagnostics",
+                    "Log level, log viewer and export live with the Logs page.",
+                    ui::coming_pill("Next wave"),
+                    true,
+                )
+                .into_any_element()])),
+        )
     }
 
     fn connection_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -2512,7 +2458,10 @@ impl SettingsView {
 
     fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match self.section {
-            Section::General => self.general_page().child(self.session_card(cx)),
+            Section::General => self
+                .general_page()
+                .child(crate::desktop::settings_ui::card(cx))
+                .child(self.session_card(cx)),
             Section::Connection => self.connection_page(window, cx),
             Section::Hip => self.hip_page(window, cx),
             Section::Authentication => self.authentication_page(window, cx),

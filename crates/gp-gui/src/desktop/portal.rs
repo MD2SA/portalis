@@ -45,7 +45,8 @@ fn watch(tx: &Sender<PortalScheme>) -> zbus::Result<()> {
     }
 
     for message in changes {
-        let Ok((namespace, key, value)) = message.body().deserialize::<(String, String, OwnedValue)>()
+        let Ok((namespace, key, value)) =
+            message.body().deserialize::<(String, String, OwnedValue)>()
         else {
             continue;
         };

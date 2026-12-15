@@ -31,18 +31,6 @@ pub enum ThemeMode {
     Light,
 }
 
-impl ThemeMode {
-    pub const ALL: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeMode::System => "System",
-            ThemeMode::Dark => "Dark",
-            ThemeMode::Light => "Light",
-        }
-    }
-}
-
 /// `org.freedesktop.appearance color-scheme` as reported by the Settings
 /// portal: 0 = no preference, 1 = prefer dark, 2 = prefer light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +254,12 @@ mod tests {
         assert_eq!(resolve(ThemeMode::System, Some(NoPreference)), Scheme::Dark);
         assert_eq!(resolve(ThemeMode::System, Some(PreferDark)), Scheme::Dark);
         assert_eq!(resolve(ThemeMode::System, Some(PreferLight)), Scheme::Light);
-        for portal in [None, Some(NoPreference), Some(PreferDark), Some(PreferLight)] {
+        for portal in [
+            None,
+            Some(NoPreference),
+            Some(PreferDark),
+            Some(PreferLight),
+        ] {
             assert_eq!(resolve(ThemeMode::Dark, portal), Scheme::Dark);
             assert_eq!(resolve(ThemeMode::Light, portal), Scheme::Light);
         }
@@ -315,7 +308,10 @@ mod tests {
                     ("error", palette.error),
                 ] {
                     let ratio = contrast(fg, background);
-                    assert!(ratio >= 3.0, "{name} {role} on {background:06x}: {ratio:.2}");
+                    assert!(
+                        ratio >= 3.0,
+                        "{name} {role} on {background:06x}: {ratio:.2}"
+                    );
                 }
             }
         }

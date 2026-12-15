@@ -1,5 +1,9 @@
 # Paused work
 
+Work that was started, then paused on purpose to save budget. Active priority at the time: per-profile settings and gateway picker.
+
+Suggested order to resume: session, packaging, logs, desktop.
+
 Work that was started, then paused on purpose. Each entry says where the code lives and what is left, so it can be picked up later instead of redone.
 
 ## Desktop integration (tray, notifications, theme, autostart)
@@ -38,4 +42,32 @@ All new code is in `crates/gp-gui/src/desktop/`, plus changes to `theme.rs` and 
 git switch -c desktop wip/desktop-integration
 git rebase main
 cargo check -p gp-gui
+```
+
+## Session lifecycle and recovery
+
+- **Branch:** `wip/session` (commit `d4b2ea5`, based on `9770c06`). Paused 2026-12-15, incomplete, not verified.
+- **On the branch (~1600 lines):** new `src/session.rs` and `src/platform/linux/events.rs` (network/suspend events), plus changes to `engine.rs`, `config.rs`, the backends and `gp-gui` worker/config.
+- **Scope:** clear credentials, session expiry time in the engine snapshot and events ~10 and ~2 min before expiry, Extend session, recovery actions (Retry, Switch gateway, Clear credentials and retry), opt-in auto-reconnect with backoff, reconnect on network change or resume.
+- **Left:** get it compiling and green, then rebase. Expect conflicts in `src/config.rs` and `src/backend/gpclient.rs` with the profiles work. Check that auto-reconnect never fires after a user cancel and does not regress the auto-connect fix in `connection.rs`.
+
+## Packaging
+
+- **Branch:** `wip/packaging` (commit `3d96489`, based on `9770c06`). Paused 2026-12-15, incomplete, not verified.
+- **On the branch:** `packaging/build.sh`, `packaging/containers/Containerfile.builder`, `packaging/test-install.sh`, portable tarball with its `install.sh`, icons, and cargo-deb/generate-rpm metadata in `crates/gp-gui/Cargo.toml`.
+- **Left:** `PKGBUILD` and AUR `-git` variant, GitHub Actions release workflow, `docs/PACKAGING.md`, and verifying that the `.deb` and `.rpm` build and install in clean containers. The builder image `localhost/gp-packaging-builder` may need rebuilding.
+
+## Logs
+
+- **Branch:** `wip/logs` (commit `dad7bf6`, based on `9770c06`). Paused 2026-12-15, incomplete, not verified.
+- **On the branch (~1600 lines):** new `src/logtail.rs` (incremental tail) and `src/redact.rs` (secret redaction), changes to `logs.rs`, `home.rs`, the backends and `client.rs`.
+- **Scope:** live tail, search and filter, pause, export and copy-all with redaction.
+- **Left:** finish the Logs view, make it compile and pass tests, rebase.
+
+## Resuming any of these
+
+```bash
+git switch -c <name> wip/<name>
+git rebase main
+cargo check --workspace
 ```

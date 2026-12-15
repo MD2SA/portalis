@@ -1,13 +1,14 @@
 # gp-tui desktop app (GPUI)
 
-User guide for the optional native desktop frontend in `crates/gp-gui`. It uses
-the same backends and configuration as the TUI and is not a separate VPN
+User guide for the native desktop app in `crates/gp-gui`. It uses the shared
+core library for backends and configuration and is not a separate VPN
 implementation.
 
 The desktop app is still being ported. Home, Settings › Connection, Servers,
 Connection Details and Logs are usable. Tray integration, a light theme and
-per-profile settings beyond Connection are not implemented yet. The TUI remains
-the complete interface.
+per-profile settings beyond Connection are not implemented yet. The former
+terminal UI has been removed; features that are not exposed in the desktop app
+are not available yet.
 
 ## Requirements
 
@@ -171,7 +172,7 @@ saved profiles unchanged.
 **Save changes** validates and writes the config atomically, then Home reloads
 the new values. An active tunnel keeps running. **Reload** re-reads the file
 from disk; if the form has unsaved edits, Stay / Discard / Save is shown first.
-Use Reload after changing the config in the TUI or in an editor. If Home or
+Use Reload after changing the config in an editor. If Home or
 Servers changes the config while Settings is open, a clean form refreshes
 automatically and a dirty form blocks Save until Reload. **Back to Home** also
 guards unsaved edits and closes the Settings window; Home keeps running if it
@@ -195,7 +196,7 @@ profile** is selected.
   re-checks at submit time.
 - No profile is managed from Home's **Choose profile** modal, not from this
   window. The list is scrollable and has an empty state. Per-profile settings
-  beyond Connection still live in the TUI.
+  beyond Connection are not editable yet.
 
 ## Logs window
 
@@ -214,15 +215,34 @@ log buffer that Home fills from the engine and local notices.
 
 ## Configuration
 
-The desktop app loads the same file as the TUI:
+The desktop app loads its configuration from:
 
 ```
 ~/.config/gp-tui/config.toml
 ```
 
-`XDG_CONFIG_HOME` is respected through the platform config directory. The
-shared format is documented in [`docs/tui.md`](tui.md); existing configs with
-`[[profiles]]` remain compatible.
+`XDG_CONFIG_HOME` is respected through the platform config directory. Existing
+configs with saved profiles remain compatible:
+
+```toml
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+username = "user@example.com"
+backend = "auto"
+# Free backend only:
+mode = "portal"       # "portal" (default) or "gateway"
+gateway = ""          # empty means: use the portal host
+client_os = "linux"   # "linux" (default), "windows" or "mac"
+```
+
+`backend` accepts `auto`, `official` or `gpclient`. `mode`, `gateway` and
+`client_os` only affect the free backend. The username is optional: the
+official backend passes it as `--username`, and the free backend passes it as
+`--user` to `gpclient`. Old single-server configs migrate automatically to a
+server named `default`.
 
 No profile uses an ad-hoc connection stored alongside saved profiles:
 
@@ -247,21 +267,21 @@ client_os = "linux"
   unchanged.
 - The GUI edits the current connection: the active saved profile, or the No
   profile `[manual]` settings. It can add, rename or delete profiles in Servers.
-  Per-profile settings beyond Connection remain in the TUI.
+  Per-profile settings beyond Connection are not editable yet.
 - A missing config file starts with defaults and No profile, so no saved
   profile is required to connect. Saving in No profile mode writes
   `no_profile = true` and `[manual]` without creating a saved profile; adding
   and selecting a saved profile switches back to it.
 - Old single-server configs still migrate to a server named `default`.
-- Writes use the TUI's atomic writer; a new config file is created at mode
-  `0600`, and an existing file keeps its permissions.
+- Writes are atomic; a new config file is created at mode `0600`, and an
+  existing file keeps its permissions.
 - If the file cannot be parsed, the app starts with defaults, saves a backup as
   `config.toml.bak` and shows a warning banner in Settings.
 - Passwords, session cookies and client certificates are never stored in this
   file. The sudo password exists only in memory while sudo validates it.
-- The TUI reads the file at launch. The desktop app reads it at startup and on
-  **Settings › Reload**, so after editing the config externally use Reload (or
-  restart the app) to see the change.
+- The desktop app reads the file at startup and on **Settings › Reload**, so
+  after editing the config externally use Reload (or restart the app) to see
+  the change.
 
 ## Troubleshooting
 
@@ -298,15 +318,25 @@ the app. The footer shows which backend and preference are active.
 
 The prompt validates the password with `sudo`; the account must be allowed to
 run `gpclient connect` and `gpclient disconnect` through sudo. The password is
-not stored, so a wrong entry can simply be retried. To avoid the prompt, add a
-narrow `NOPASSWD` rule as described in [`docs/tui.md`](tui.md).
+not stored, so a wrong entry can simply be retried. To avoid the prompt, allow
+the user to run only `gpclient` without a password (replace `youruser`):
+
+```bash
+echo 'youruser ALL=(root) NOPASSWD: /usr/bin/gpclient connect *, /usr/bin/gpclient disconnect' |
+    sudo tee /etc/sudoers.d/gp-tui
+sudo chmod 440 /etc/sudoers.d/gp-tui
+sudo visudo -cf /etc/sudoers.d/gp-tui
+```
+
+This is optional. Without it, the app prompts for your password once per sudo
+timestamp (typically 15 minutes).
 
 ### Settings shows "Config loaded with a warning"
 
 The file could not be read, parsed or migrated cleanly. The app is using
 defaults or a normalized config. For a parse or migration problem it also kept
 a backup. Check `~/.config/gp-tui/config.toml` and `config.toml.bak`, fix the
-file, then press **Reload**. Prefer editing the TUI or Settings to hand-editing
+file, then press **Reload**. Prefer editing through Settings to hand-editing
 TOML when possible.
 
 ### I need the logs
@@ -325,7 +355,8 @@ live file tailing are not implemented yet.
 ## Related documentation
 
 - [`README.md`](../README.md) — install and quick start.
-- [`docs/tui.md`](tui.md) — terminal interface, config format and backends.
+- [`installers/gui/README.md`](../installers/gui/README.md) — desktop installer
+  and uninstall details.
 - [`docs/gpui-migration.md`](gpui-migration.md) — implementation status and
   remaining work.
 - [`docs/gui-reference.md`](gui-reference.md) — GP Connect information

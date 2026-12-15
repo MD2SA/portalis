@@ -1,13 +1,13 @@
 # GPUI migration
 
-Goal: keep the working TUI and add a native GPUI desktop app that follows the
-GP Connect visual language from `docs/gui-reference.md`.
+Goal: provide a native GPUI desktop app that follows the GP Connect visual
+language from `docs/gui-reference.md`.
 
 ## Decision
 
-- Keep `gp-tui` working; it is the fallback for SSH/headless and for comparing
-  behavior.
-- Add a GPUI frontend in a separate binary/crate.
+- The root package is now the shared core library; the former terminal UI has
+  been removed.
+- The GPUI frontend in `crates/gp-gui` is the only frontend.
 - Reuse the existing config, client, connection and state code instead of
   rewriting VPN behavior.
 - Do not copy proprietary GP Connect assets, icons or text. Recreate the layout
@@ -35,7 +35,7 @@ app yet.
   `EngineSnapshot`; the GUI polls it on a worker thread.
 - [x] **Engine actions** — connect, disconnect, cancel browser sign-in and
   Connecting startup, and the sudo prompt are wired through a frontend-neutral
-  engine built on the TUI's config, client and connection modules.
+  engine built on the shared config, client and connection modules.
   `EngineSnapshot.auth_cancelling` reports a cancellation waiting for the auth
   worker.
 - [x] **Home live** — live state, active duration, connected gateway/server
@@ -53,7 +53,7 @@ app yet.
   without a saved profile.
 - [x] **Settings writes** — Settings › Connection edits the current connection
   (the active saved profile or No profile's ad-hoc settings) and writes it
-  with the TUI's atomic `Config::save`.
+  with the shared atomic `Config::save`.
 - [x] **Shared config reload** — one `ConfigStore` is shared by Home and
   Settings; a successful save or a manual reload bumps its revision and Home
   replaces the engine config without dropping a live tunnel.
@@ -67,7 +67,7 @@ app yet.
 - [x] **Servers** — the Servers window lists saved profiles (no active marker in
   No profile mode), activates one, adds, renames and deletes profiles through
   the shared ConfigStore, with validation and the last-profile guard.
-  Per-profile settings beyond Connection stay in the TUI.
+  Per-profile settings beyond Connection are not exposed yet.
 - [ ] **Remaining Settings categories** — General is mostly read-only, and HIP,
   Authentication, SSL/TLS and License are marked as planned.
 - [ ] **Tray and notifications** — no tray icon or desktop notifications.
@@ -78,13 +78,11 @@ app yet.
 
 ## Workspace layout
 
-Keep the existing root package as the TUI and expose its reusable modules as a
-library:
+The root package provides the shared core library used by the GPUI desktop app:
 
 ```
 Cargo.toml                 # [workspace], default-members = ["."]
 src/lib.rs                 # pub mod client/clock/config/connection/engine/model
-src/main.rs                # existing TUI binary
 crates/gp-gui/             # GPUI desktop binary
   Cargo.toml               # gpui and gpui_platform pinned to 0.3.0
   assets/fonts/            # Inter weights + SIL OFL licence
@@ -101,8 +99,9 @@ crates/gp-gui/             # GPUI desktop binary
   src/ui.rs                # shared small UI helpers
 ```
 
-Later, when the GUI is stable, extract a `gp-core` crate and move the TUI under
-`crates/gp-tui`. Do not do both refactors at once.
+Later, extract a `gp-core` crate and finish the module/platform refactors. The
+package keeps the historical `gp-tui` name until then so `gp_tui::...` imports
+in `gp-gui` remain unchanged.
 
 `default-members = ["."]` keeps `cargo test`/CI from building the GPUI app
 unless explicitly requested. The GUI must be checked with
@@ -135,8 +134,7 @@ cargo run -p gp-gui
 ```
 
 `cargo run -p gp-gui -- --settings` opens Home with the Settings window on top,
-so `Back to Home` always has a window to return to. The TUI checks remain
-unchanged:
+so `Back to Home` always has a window to return to. Shared core checks:
 
 ```bash
 cargo fmt --check
@@ -210,11 +208,11 @@ From the GP Connect screenshots:
 `gp-gui` renders on the main thread and owns `Engine` on a dedicated
 `gp-gui-engine` thread. Views send commands over a channel and receive
 snapshots and events. The worker polls every 2 seconds while active and every
-5 seconds while idle, matching the TUI, and pumps queued events every 250 ms
-while a connection operation is busy so a sudo failure is visible promptly.
+5 seconds while idle, and pumps queued events every 250 ms while a connection
+operation is busy so a sudo failure is visible promptly.
 
-The engine never depends on GPUI types; it reuses the same config, client and
-connection modules as the TUI, so a change to connection behavior belongs in
+The engine never depends on GPUI types; it reuses the shared config, client and
+connection modules, so a change to connection behavior belongs in
 `src/engine.rs` or lower, not in the view.
 
 Cancellation during WaitingBrowser and Connecting runs through the same engine:
@@ -227,12 +225,12 @@ poll-derived Connecting state.
 
 `ConfigStore` is a single GPUI entity created at startup and passed to every
 window. It owns the loaded `Config`, a monotonic revision and the load notice.
-Settings saves through the same `Config::save` used by the TUI; validation
-happens before the write, and the in-memory snapshot only changes after a
-successful save. Home observes the store: a new revision is pushed to the
-worker with `replace_config`, which rebuilds the config-derived snapshot while
-keeping any live tunnel. Settings › Reload re-reads the file from disk, which
-also picks up edits made by the TUI.
+Settings saves through the shared `Config::save`; validation happens before
+the write, and the in-memory snapshot only changes after a successful save.
+Home observes the store: a new revision is pushed to the worker with
+`replace_config`, which rebuilds the config-derived snapshot while keeping any
+live tunnel. Settings › Reload re-reads the file from disk, which also picks up
+external edits.
 
 The GUI edits the current connection: the active saved profile, or the ad-hoc
 No profile settings when No profile is selected. Editing Home while a saved
@@ -286,8 +284,8 @@ config.
 
 - Never store passwords/cookies in the GUI config; keep the existing browser
   SSO/sudo flow.
-- Preserve `--status`/Waybar behavior in `gp-tui`.
-- The GUI must not require root; it drives `gpauth`/`gpclient` like the TUI.
+- The GUI must not require root; it drives `gpauth`/`gpclient` through the
+  shared core.
 - Keep `NO_COLOR` out of the GUI; GPUI always draws its own theme.
 - Do not show a Settings control that has no backing feature. Use the explicit
   `Next wave`/`Planned` markers until it works.

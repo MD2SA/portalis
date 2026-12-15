@@ -1,6 +1,6 @@
 //! Local wall-clock timestamps for log lines.
 //!
-//! Log entries are stamped when the TUI receives them: old `gpclient.log`
+//! Log entries are stamped when the app receives them: old `gpclient.log`
 //! lines have no reliable time of their own, and the arrival time is what the
 //! user sees while watching the connection.
 

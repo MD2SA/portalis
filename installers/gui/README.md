@@ -1,12 +1,12 @@
 # GPUI desktop installer
 
-Source-build packaging for the optional GPUI desktop app in `crates/gp-gui`.
+Source-build packaging for the GPUI desktop app in `crates/gp-gui`.
 This installs the binary, a desktop entry and an icon. It does not install the
 GlobalProtect backend, a Rust toolchain or GPU drivers, and there is no Arch
 package or prebuilt desktop binary yet.
 
-The desktop app shares `~/.config/gp-tui/config.toml` with the TUI. Installing
-or removing it does not touch that file or the TUI installation.
+The desktop app stores its configuration in `~/.config/gp-tui/config.toml`.
+Installing or removing it does not touch that file.
 
 ## Files
 
@@ -93,7 +93,7 @@ Use the same mode that was installed:
 ```
 
 Uninstall removes only the binary, desktop entry and icon. It leaves
-`~/.config/gp-tui/config.toml`, logs, the backend and the TUI untouched.
+`~/.config/gp-tui/config.toml`, logs and the backend untouched.
 
 ## Limitations
 
@@ -106,9 +106,9 @@ Uninstall removes only the binary, desktop entry and icon. It leaves
   Wayland or X11 session. It cannot start from a TTY or an SSH shell. A black
   window usually means a missing or broken Vulkan driver; see
   [`../../docs/gpui.md`](../../docs/gpui.md#troubleshooting).
-- **Incomplete desktop app.** The TUI remains the complete interface. The
-  desktop app has no tray icon, notifications or light theme yet; see
-  [`../../docs/gpui-migration.md`](../../docs/gpui-migration.md).
+- **Incomplete desktop app.** Some features are not exposed yet, including
+  tray integration, notifications, a light theme and per-profile settings
+  beyond Connection; see [`../../docs/gpui-migration.md`](../../docs/gpui-migration.md).
 - **No desktop integration beyond the entry.** The installer does not register
   a MIME handler, autostart entry, systemd user unit or package-manager
   integration.

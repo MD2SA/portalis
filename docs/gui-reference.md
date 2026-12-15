@@ -1,15 +1,15 @@
 # GP Connect GUI reference
 
-Reference for porting the **information architecture** of the official GP
-Connect desktop app to `gp-tui`. It is not a visual clone and contains no code,
-assets or artwork from the proprietary GUI.
+Reference for the **information architecture** of the official GP Connect
+desktop app used while building the GPUI app in `crates/gp-gui`. It is not a
+visual clone and contains no code, assets or artwork from the proprietary GUI.
 
 - Target: GP Connect 3.7.1 desktop for Linux.
 - Interfaces: Tauri webview and Native Shell. Both share the same pages and
   settings groups; the sidebar order below is the 3.7.1 settings tree and is
   cross-checked against the Native Shell labels.
-- Purpose: define what each screen contains so `gp-tui` can use the same
-  hierarchy, terminology and grouping while staying keyboard-first.
+- Purpose: define what each screen contains so gp-tui can use the same
+  hierarchy, terminology and grouping.
 
 ## 1. Surfaces
 
@@ -20,7 +20,7 @@ assets or artwork from the proprietary GUI.
 | Connection Details sheet | Live tunnel details, DNS, routes and counters |
 | Gateway picker | Manual gateway selection and gateway health |
 | Sign-in / MFA / certificate sheets | Authentication follow-up |
-| Trial and License sheets | Commercial licensing; not part of the free TUI |
+| Trial and License sheets | Commercial licensing; not part of the free gp-tui |
 | Update window | Release notes and update actions |
 | About / third-party notices | Version, links, licences |
 | Tray menu and notifications | Background status and quick actions |
@@ -167,7 +167,7 @@ action off-screen.
 
 General, Connection, Host Profile, Authentication and SSL/TLS are operational;
 Diagnostics is support; License and About are app-level. This order is the
-reference for the TUI Settings page.
+reference for the GPUI Settings window.
 
 ### 3.2 General
 
@@ -187,8 +187,8 @@ Notes:
 - `Start in Background` maps to starting minimized, without the main window.
 - `Connect on Launch` connects to the default portal when the app starts.
 - `Reconnect on Wake` resumes the portal connection after sleep/wake.
-- Theme/interface/tray controls are GUI-specific. The TUI equivalent is
-  terminal theme, `NO_COLOR`, `GP_TUI_ASCII` and a Waybar/tray integration.
+- Theme, interface and tray controls are not implemented in the current GPUI
+  shell; it uses a fixed dark palette and has no tray icon yet.
 
 ### 3.3 Connection
 
@@ -214,8 +214,9 @@ Related sheets:
 - **Client Version**: optional custom GlobalProtect version reported to the
   gateway; empty means the built-in default.
 
-The TUI maps most of this to per-server settings (`mode`, `gateway`,
-`client_os`, `client_version`, transport flags) and, later, global defaults.
+The shared config currently covers per-server `mode`, `gateway` and
+`client_os`; transport flags, routing helpers and global defaults are future
+work.
 
 ### 3.4 Host Profile (HIP)
 
@@ -238,8 +239,8 @@ Related sheets:
 - **HIP preview / submitted report**: dry-run the generated report; show the
   last report acknowledged by the gateway.
 
-The TUI starts with a simple HIP toggle and optional custom executable; the XML
-editor and approval workflow arrive later.
+Host Profile (HIP) is marked as planned in the GPUI app; the XML editor and
+approval workflow are future work.
 
 ### 3.5 Authentication
 
@@ -260,7 +261,7 @@ Related sheets:
 - **Certificate recovery**: shown when the server requires a certificate or the
   configured one cannot be used; links to Authentication settings.
 
-The TUI uses external-browser SSO, so `Use System Browser` is effectively
+gp-tui uses external-browser SSO, so `Use System Browser` is effectively
 always on. Certificate fields are per-server and should be added before HIP.
 
 ### 3.6 SSL/TLS
@@ -271,7 +272,7 @@ Purpose: certificate validation policy.
 |---|---|
 | Certificate Validation | `Ignore Certificate Errors` toggle; description that this allows self-signed or invalid TLS certificates |
 
-This is a single-purpose page. In the TUI it can live under a per-server
+This is a single-purpose page. In gp-tui it can live under a per-server
 “Advanced” section or a global security section; the official GUI treats it as
 a global preference.
 
@@ -290,7 +291,7 @@ Contents include:
   trial-expired messages;
 - links to the customer portal.
 
-The TUI should not offer license activation. Its About page only needs the MIT
+gp-tui should not offer license activation. Its About view only needs the MIT
 licence of `gp-tui` and the “unofficial” disclaimer.
 
 ### 3.8 Diagnostics
@@ -310,8 +311,8 @@ Related sheets:
 - **Managed reset** confirmation: removes local settings, portals, credentials
   and licence data, then restarts.
 
-The TUI already has a Logs page and an in-app event log. Add log-level control
-later; keep diagnostics export separate from the log view.
+The GPUI app already has a Logs window and an in-app event log. Add log-level
+control later; keep diagnostics export separate from the log view.
 
 ### 3.9 About
 
@@ -326,7 +327,7 @@ Purpose: version, updates, links and legal notices.
 | Links | GitHub repository, Support, Terms, Privacy |
 | Legal | © line, third-party software / licences sheet |
 
-The TUI About page should contain:
+The gp-tui About view should contain:
 
 - `gp-tui` version and build information;
 - project URL and issue tracker;
@@ -378,32 +379,34 @@ The tray/menu-bar surface is a compact version of Home:
 Notifications cover unexpected disconnects, session expiry/extension, update
 availability, licence/trial state and background-service problems.
 
-TUI equivalent:
+gp-tui equivalent:
 
-- Waybar module via `gp-tui --status --waybar` (already implemented);
-- optional desktop notifications via `notify-send` for connect/disconnect/error;
-- no tray icon inside the TUI.
+- no tray icon or desktop notifications are implemented yet;
+- the desktop app itself is the current status and connection surface.
 
 ## 6. Mapping to `gp-tui`
 
-| GP Connect surface | `gp-tui` destination | Phase |
+| GP Connect surface | `gp-tui` destination | Status |
 |---|---|---|
-| Main window / Home | **Home** page (redesigned Status) | 0 |
-| Saved servers dropdown | **Servers** page + Home selector | 0 |
-| Server type | Home selector and server settings | 0 |
-| Gateway picker | Home modal / Servers detail | 0 |
-| Connection Details | Home “Details” panel or modal | 0 |
-| Settings > General | Global Settings: launch/behaviour; appearance only where meaningful | 2 |
-| Settings > Connection | Per-server settings (transport, gateway, client OS) + global defaults | 1–2 |
-| Settings > Authentication | Per-server certificate fields and sign-in options | 1 |
-| Settings > Host Profile (HIP) | Per-server HIP fields | 1 |
-| Settings > SSL/TLS | Per-server/global advanced option | 2 |
-| Settings > License | Omit; About shows MIT licence | — |
-| Settings > Diagnostics | **Logs** page + diagnostics export | 0 |
-| Settings > About | **About** modal/page | 0 |
-| Tray menu | Waybar + notifications | 2 |
+| Main window / Home | **Home** window | Implemented |
+| Saved servers dropdown | Home **Choose profile** + **Servers** window | Implemented |
+| Server type | Home **Connect as** modal and Settings › Connection | Implemented |
+| Gateway picker | Future Home/Servers detail | Planned |
+| Connection Details | **Connection Details** sheet | Implemented |
+| Settings > General | Global settings | Planned |
+| Settings > Connection | Settings › Connection (portal, user, gateway, mode, client OS, backend) | Partial; transport/routing options planned |
+| Settings > Authentication | External-browser SSO only; certificate fields planned | Planned |
+| Settings > Host Profile (HIP) | Host profile settings | Planned |
+| Settings > SSL/TLS | Certificate/SSL options | Planned |
+| Settings > License | Omitted; About shows MIT licence | — |
+| Settings > Diagnostics | **Logs** window | Partial; log level/export planned |
+| Settings > About | About card and Settings › About | Implemented |
+| Tray menu | Tray icon and notifications | Planned |
 | Update window | Package manager / project releases; no in-app updater | — |
 | Native Shell / Tauri choice | Not applicable | — |
+
+The current GPUI surfaces are the Home, Settings, Servers and Logs windows plus
+the Connection Details sheet and About card.
 
 ### Global vs per-server
 
@@ -414,24 +417,9 @@ Mirror the GUI split:
 - **Per-server settings**: portal, username, server type, gateway, client OS,
   certificates, HIP source, certificate/TLS exceptions, OpenConnect options.
 
-The current `gp-tui` stores most of these per profile. Keep that model and add a
-small global settings layer only when there are real global options.
-
-### Proposed TUI pages
-
-1. **Home** — status, active server, type, gateway, Connect/Disconnect,
-   duration, details, quick links to Servers/Settings/Logs/About.
-2. **Servers** — saved portals; per-server settings grouped as Connection,
-   Authentication, HIP, Advanced.
-3. **Logs** — the existing log page, renamed/positioned as Diagnostics.
-4. **Settings** — global only; categories appear as features land. Do not create
-   empty category screens just to match the GUI.
-5. **About** — version, links, MIT licence, disclaimer.
-6. **Modals** — server type, gateway picker, connection details, certificate,
-   HIP, proxy listeners, OpenConnect, reset confirmations, help.
-
-The GUI’s eight categories are a good checklist, not a requirement to ship all
-eight on day one.
+The shared config stores connection settings per profile (and `[manual]` for
+No profile). Keep that model and add a small global settings layer only when
+there are real global options.
 
 ## 7. Deliberately not ported
 
@@ -441,17 +429,15 @@ eight on day one.
 - macOS-specific menu-bar controls, rounded corners and “Move to Applications”.
 - Embedded webview sign-in; `gp-tui` keeps the system browser.
 - Managed enterprise configuration.
-- Mouse-specific layout. The TUI uses the same hierarchy but keyboard-first,
-  denser layouts and inline editors.
 
-## 8. Interaction rules for the TUI
+## 8. Interaction rules for `gp-tui`
 
 - One primary action per screen; `Connect`/`Disconnect` is always visible on
   Home.
 - Keep the GUI’s labels for shared concepts: `Server address`, `Portal Server`,
   `Gateway Server`, `Auto select`, `Connection Details`, `Switch Gateway`,
   `Sign-In`, `Host Profile (HIP)`, `SSL/TLS`, `Diagnostics`, `About`.
-- Show connection state at the top of Home and in the Waybar output.
+- Show connection state at the top of Home.
 - Block server/profile changes while connected or busy, with the same
   “disconnect first” wording.
 - Global settings and per-server settings must not be mixed in one flat list.
@@ -459,55 +445,19 @@ eight on day one.
   single fields.
 - Do not show a category/feature that does not exist yet. Add sections when the
   backing feature is implemented.
-- Keep the ASCII/`NO_COLOR` fallbacks for every new screen.
+- Keep keyboard navigation and accessible focus states for controls.
 
-## 9. Phase plan
+## 9. Roadmap
 
-### Phase 0 — align the shell
-
-- Redesign Home: shield/state, active server, type, Connect/Disconnect,
-  duration, details, About link.
-- Rename Profiles to Servers in the UI; group per-server settings.
-- Add About (version, MIT, disclaimer, project links).
-- Keep Logs; update docs and render tests.
-
-### Phase 1 — parity for connection identity
-
-- Per-server certificates (PKCS#12/PEM, key, passphrase).
-- Per-server HIP (toggle, custom XML/script later).
-- Client version and reported OS.
-- Surface these as sections in Servers, not as new top-level pages.
-
-### Phase 2 — global settings and desktop behaviour
-
-- Global Settings categories, starting with:
-  - General: auto-connect, notifications, log level.
-  - Connection: default transport, reconnect, MTU, DPD.
-  - Diagnostics: log level, export, open log folder.
-- Waybar/tray behaviour and `notify-send`.
-- Cookie cache / remember session.
-
-### Phase 3 — advanced routing
-
-- Proxy listeners (SOCKS5/HTTP), routing helper selection, split routing.
-- This is the main area where `gpclient` does not provide the GUI’s behaviour;
-  it needs a separate backend/proxy implementation.
-
-### Phase 4 — polish
-
-- Session-expiry handling and reconnect UX.
-- Profile import/export.
-- Better narrow-terminal layouts and accessibility of keyboard flow.
+See [`gpui-migration.md`](gpui-migration.md) for implementation status and
+remaining work, and [`gpui.md`](gpui.md) for the current user guide.
 
 ## 10. Open questions
 
 - Which official interface should be the reference for exact spacing:
   Tauri webview or Native Shell? The information architecture is the same; only
   rendering differs.
-- Should “Servers” be a separate page or only a Home dropdown plus a management
-  modal? A separate page is recommended for keyboard use.
-- Should global settings live in a fourth top-level tab or be opened with `s`?
-  A fourth tab is clearer, but only once there is more than one real global
-  category.
+- Should “Servers” be a separate window or only a Home dropdown plus a management
+  modal? A separate window is already used for saved-profile CRUD.
 - Which certificate password storage policy: session prompt only, or system
   keyring? Never plain text in `config.toml`.

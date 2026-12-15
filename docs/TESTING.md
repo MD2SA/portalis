@@ -12,14 +12,20 @@ Never include cookies, passwords, tokens or private portal data in test output.
 
 ## Automated tests
 
-Run the TUI checks from the repository root:
+Run the shared library checks from the repository root:
 
 ```bash
-cargo fmt --check
+cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-env NO_COLOR=1 GP_TUI_ASCII=1 cargo test
-cargo build --release
+```
+
+Run the GPUI desktop app checks from the repository root:
+
+```bash
+cargo clippy -p gp-gui --all-targets -- -D warnings
+cargo test -p gp-gui
+cargo build -p gp-gui
 ```
 
 Run the installer tests from the repository root:
@@ -39,8 +45,8 @@ To check a real vendor tarball without changing the system:
 ./installers/arch/gp_install_arch.sh --stage /tmp/gp-stage PanGPLinux-*.tgz
 ```
 
-The CI workflow runs formatting, Clippy, TUI tests, a release build and the
-installer regression suite.
+The CI workflow runs formatting, Clippy, shared library tests, a release build
+of the shared library and the installer regression suite.
 
 ## Manual validation
 
@@ -53,19 +59,16 @@ These checks need a real Arch desktop and a real portal. They are not run in CI.
 - [ ] Connect again with **User filled**.
 - [ ] Disconnect successfully.
 - [ ] Confirm `gpclient.log` shows no argument errors.
-- [ ] Confirm the TUI reports `Connected` only after the tunnel exists.
+- [ ] Confirm Home reports `Connected` only after the tunnel exists.
 
 ### Gateway-direct mode
 
 - [ ] On a server that rejects the portal cookie at the gateway (for example
-      ISCTE), press `m` in Settings until `Mode` shows `gateway only`.
-- [ ] Confirm one SAML login opens the browser and the tunnel starts.
+      ISCTE), switch to Gateway mode in Settings › Connection and confirm one
+      SAML login opens the browser and the tunnel starts.
 - [ ] Confirm `gpclient.log` shows `--as-gateway` and no `--auto-gateway`.
-- [ ] Set `client_os = "windows"` (press `o`) if the portal hides SAML from
-      Linux clients, then reconnect.
-- [ ] Launch `gp-tui --gateway` and confirm the TUI marks mode/gateway as a CLI
-      override and does not write them to `config.toml`.
-- [ ] Launch `gp-tui --portal` and confirm the legacy two-login flow returns.
+- [ ] Set **Client OS** to `Windows` if the portal hides SAML from Linux
+      clients, then reconnect.
 
 ### Official backend
 
@@ -76,13 +79,14 @@ These checks need a real Arch desktop and a real portal. They are not run in CI.
 
 ### Lifecycle and system integration
 
-- [ ] Install the TUI and connect/disconnect from a clean shell.
-- [ ] Close the terminal window while connected; confirm the TUI exits cleanly
-  and `gpclient` is disconnected when the sudo timestamp is still valid.
-- [ ] Send `SIGTERM` while connected and confirm the same cleanup happens.
-- [ ] Confirm failed connections keep their error visible while status polls.
+- [ ] Install the desktop app with `installers/gui/install-gui.sh` (or
+      `--user`) and connect/disconnect from a clean session.
+- [ ] Close the window while connected and confirm the confirmation dialog
+      appears and `Disconnect and quit` cleans up `gpclient`.
+- [ ] Confirm failed connections keep their error visible through the floating
+      notice and Connection Details.
 - [ ] Stop `gpd.service` with the VPN idle and connected; confirm it stops
-  without `Result=timeout` or SIGKILL.
+      without `Result=timeout` or SIGKILL.
 - [ ] Run `installers/arch/gp_install_arch.sh --uninstall` and check for leftover services,
   routes, DNS entries, `gpd0` or processes.
 - [ ] Suspend and resume with an active tunnel.

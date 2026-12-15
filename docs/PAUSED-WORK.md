@@ -2,7 +2,7 @@
 
 Work that was started, then paused on purpose to save budget. Profiles and Session are already merged into `main`.
 
-Suggested order to resume: packaging, logs (if not merged yet), desktop.
+Suggested order to resume: packaging, desktop.
 
 Work that was started, then paused on purpose. Each entry says where the code lives and what is left, so it can be picked up later instead of redone.
 
@@ -59,12 +59,12 @@ Done in `main` (`78841d5`, `367efb2`). Still open:
 - **On the branch:** `packaging/build.sh`, `packaging/containers/Containerfile.builder`, `packaging/test-install.sh`, portable tarball with its `install.sh`, icons, and cargo-deb/generate-rpm metadata in `crates/gp-gui/Cargo.toml`.
 - **Left:** `PKGBUILD` and AUR `-git` variant, GitHub Actions release workflow, `docs/PACKAGING.md`, and verifying that the `.deb` and `.rpm` build and install in clean containers. The builder image `localhost/gp-packaging-builder` may need rebuilding.
 
-## Logs
+## Logs: leftovers (merged in `main`, `49ff987`)
 
-- **Branch:** `wip/logs` (commit `dad7bf6`, based on `9770c06`). Paused 2026-12-15, incomplete, not verified.
-- **On the branch (~1600 lines):** new `src/logtail.rs` (incremental tail) and `src/redact.rs` (secret redaction), changes to `logs.rs`, `home.rs`, the backends and `client.rs`.
-- **Scope:** live tail, search and filter, pause, export and copy-all with redaction.
-- **Left:** finish the Logs view, make it compile and pass tests, rebase.
+1. Long lines are cut in the list; the full text is only in the detail strip.
+2. The search box has no cursor movement (type at the end, delete from the end).
+3. The official client's service log is in a root-owned folder and is not followed live (only via `collect-log`).
+4. The export save-dialog fallback was not tested on a machine without a file-picker service.
 
 ## Resuming any of these
 

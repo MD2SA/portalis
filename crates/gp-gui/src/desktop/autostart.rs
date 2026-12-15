@@ -14,6 +14,7 @@ pub fn is_enabled() -> bool {
     path().is_some_and(|path| is_enabled_at(&path))
 }
 
+// `Hidden=true` is how desktops disable autostart without deleting the file.
 fn is_enabled_at(path: &Path) -> bool {
     fs::read_to_string(path).is_ok_and(|text| {
         !text

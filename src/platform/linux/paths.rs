@@ -110,6 +110,7 @@ impl PlatformPaths {
         self.cache_dir().map(|dir| dir.join(DIAGNOSTICS_FILE))
     }
 
+    // The service log is in a root-owned directory and is reached through `collect-log` instead.
     /// User-readable logs of the official GlobalProtect agent (`~/.GlobalProtect/PanGPA.log`).
     pub fn official_log_files(&self) -> Vec<PathBuf> {
         self.home_dir()
@@ -122,6 +123,8 @@ impl PlatformPaths {
             .unwrap_or_default()
     }
 
+    // XDG_DOWNLOAD_DIR normally lives in `user-dirs.dirs`; pass it through `download_dir_with` to
+    // honour that file.
     /// Where exported files go when no save dialog is available:
     pub fn download_dir(&self) -> Option<PathBuf> {
         let user_dirs = self

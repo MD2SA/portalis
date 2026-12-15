@@ -343,6 +343,7 @@ pub(crate) fn raw_signal_group(pgid: u32, signal: Signal) -> Result<(), SignalEr
     map_signal_result(pgid, result, None)
 }
 
+// Used to avoid reaping a group leader before signalling surviving group members.
 pub(crate) fn proc_state_char(pid: u32) -> Option<char> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     parse_stat_state_char(&stat)

@@ -1,6 +1,7 @@
 //! Desktop-only preferences (theme, tray, notifications, launch behaviour).
 //!
 
+// Kept in `gui.toml` so the file the engine reads is never touched.
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};

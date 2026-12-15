@@ -243,6 +243,7 @@ impl ConfigBackend for DiskConfig {
 pub struct ConfigStore {
     view: ConfigView,
     revision: u64,
+    // Home forwards it to the engine.
     credential_clears: u64,
     backend: Arc<dyn ConfigBackend>,
 }
@@ -315,6 +316,8 @@ impl ConfigStore {
         self.connection() != *draft
     }
 
+    // Snapshot and revision change only after a successful save, so a failure leaves form and file
+    // untouched.
     /// Apply `draft` to a copy of the active profile and write it to disk.
     pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         let mut next = self.view.config().clone();
@@ -449,6 +452,7 @@ impl ConfigStore {
     }
 }
 
+// An empty portal is rejected because `Config::connect_target` cannot use it.
 fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
     draft.validate().map_err(|error| error.message)?;
     write_connection(config, draft);
@@ -476,6 +480,8 @@ fn write_connection(config: &mut Config, draft: &ConnectionDraft) {
     }
 }
 
+// Core messages are lowercase because the TUI composes them; capitalize and add a period for the
+// standalone form.
 fn profile_error(error: String) -> String {
     let trimmed = error.trim();
     if trimmed.is_empty() {

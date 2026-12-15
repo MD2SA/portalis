@@ -59,10 +59,12 @@ impl Notice {
 #[derive(Debug, Default)]
 pub struct NoticeTracker {
     connected: bool,
+    // A persistent error repeated by consecutive updates is reported once.
     last_failure: Option<String>,
 }
 
 impl NoticeTracker {
+    // The resulting disconnect/cancel error is expected and must stay silent.
     /// `user_stop` is true while the latest user command was Disconnect or Cancel.
     pub fn observe(
         &mut self,
@@ -123,6 +125,8 @@ impl NoticeTracker {
     }
 }
 
+// Each notice replaces the previous so a flapping connection does not stack popups; a slow daemon
+// never blocks the UI.
 /// Fire-and-forget delivery thread.
 pub struct Notifier {
     tx: Sender<Notice>,

@@ -19,6 +19,7 @@ use crate::ui;
 use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
 
 const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
+// Waits so a tunnel is never dropped; on timeout it returns to the confirmation.
 const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const ADDRESS_CARD_WIDTH: f32 = 320.0;
 const ADDRESS_CARD_HEIGHT: f32 = 44.0;
@@ -48,6 +49,8 @@ pub struct PrimaryAction {
     pub enabled: bool,
 }
 
+// A tracked child outlives a visible Error or stale Disconnected, so Disconnect must still be
+// offered instead of a second Connect.
 /// Pure state -> primary action mapping, kept separate for tests and so the click handler can never act on a stale label.
 pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -> PrimaryAction {
     match state {
@@ -243,6 +246,7 @@ pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
+// Deliberately not `Debug`: a derived formatter would print the password.
 /// The open sudo prompt.
 #[derive(PartialEq, Eq)]
 pub struct SudoPrompt {
@@ -460,6 +464,7 @@ impl HomeEvents {
         }
     }
 
+    // e.g. the GUI starts while the TUI is already waiting; use `sudo_purpose` to open the prompt.
     fn sync_prompt(&mut self, state: VpnState, sudo_purpose: Option<SudoPurpose>) {
         if state != VpnState::WaitingSudo {
             self.prompt = None;
@@ -717,6 +722,7 @@ pub struct HomeView {
     notification: Option<HomeNotification>,
     notification_copied: bool,
     clear_confirm: bool,
+    // Avoids reopening a dismissed notice on every poll of the same persistent error.
     last_engine_error: Option<String>,
     quit_prompt: bool,
     quit_pending: Option<QuitPending>,
@@ -866,10 +872,12 @@ impl HomeView {
         self.address.sync(address);
     }
 
+    // Not while a connection operation is live.
     fn editing_enabled(&self) -> bool {
         !self.state().is_active() && !self.snapshot.has_child
     }
 
+    // A first-run No profile may open the pickers before a host is typed.
     fn commit_address(&mut self, cx: &mut Context<Self>) -> bool {
         let draft = self.store.read(cx).connection();
         if self.address.value == self.address.synced {
@@ -925,6 +933,7 @@ impl HomeView {
         }
     }
 
+    // Even when the address field was never touched.
     fn validate_connect_address(&mut self, cx: &mut Context<Self>) -> bool {
         let draft = self.store.read(cx).connection();
         let portal = normalize_server(&draft.portal);
@@ -1715,6 +1724,7 @@ impl HomeView {
             )
     }
 
+    // Sibling overlay so it wins over the sudo prompt.
     fn quit_modal(&self, cx: &mut Context<Self>) -> Div {
         let pending = self.quit_pending.is_some();
         let state = self.state();
@@ -2700,6 +2710,7 @@ impl HomeView {
         compact_backend_label_for(self.snapshot.installed, self.snapshot.backend_label)
     }
 
+    // Sibling of the base content so it never consumes layout height or moves Connect.
     fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let notification = self.notification.clone()?;
         let tone = notification.tone_color();

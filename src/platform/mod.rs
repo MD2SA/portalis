@@ -291,6 +291,8 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
+// Overrides must be absolute executable files; PATH wins over fallback dirs, and the environment
+// is treated as immutable after construction.
 /// Locates external tools on the host.
 pub trait ToolLocator: Send + Sync {
     fn resolve(&self, tool: ToolId) -> Result<ResolvedTool, Unavailable>;
@@ -309,6 +311,8 @@ pub trait ToolLocator: Send + Sync {
 pub enum StdioConfig {
     #[default]
     Null,
+    // `run` sets LC_ALL=C unless overridden and uses its own process group so a timeout also stops
+    // descendants.
     Piped,
     Inherit,
 }
@@ -419,6 +423,7 @@ pub enum SpawnStdio {
     Null,
     Piped,
     Inherit,
+    // The handle is duplicated, so the caller keeps ownership.
     File(File),
 }
 
@@ -734,6 +739,7 @@ impl fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
+// Dropping terminates and reaps so a tunnel cannot be orphaned.
 /// A spawned child with explicit lifecycle control.
 pub trait ManagedChild: Send {
     fn pid(&self) -> u32;
@@ -824,7 +830,9 @@ pub struct ProcessInfo {
     pub argv: Vec<String>,
 }
 
-/// Process-tree relationships plus a stable start-time identity for one process (Linux.
+// `start_ticks` with `pid` identifies one instance, so a recycled PID never matches an older
+// process.
+/// Process-tree relationships plus a stable start-time identity for one process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessLineage {
     pub pid: u32,
@@ -963,8 +971,10 @@ impl std::error::Error for SignalError {}
 
 /// Native process signalling (no external `kill` command).
 pub trait ProcessControl: Send + Sync {
+    // `pid <= 1` is refused; ESRCH is benign.
     fn signal_pid(&self, pid: u32, signal: Signal) -> Result<(), SignalError>;
 
+    // `pgid <= 1` is refused; ESRCH is benign.
     fn signal_group(&self, pgid: u32, signal: Signal) -> Result<(), SignalError>;
 }
 
@@ -1102,6 +1112,8 @@ impl fmt::Display for PrivilegeError {
 
 impl std::error::Error for PrivilegeError {}
 
+// Programs must be resolved absolute paths so narrow sudoers rules match; only `authenticate`
+// sends a password (on stdin, never logged).
 /// Elevation adapter used by the free backend.
 pub trait PrivilegeBroker: Send + Sync {
     fn kind(&self) -> PrivilegeKind;
@@ -1110,6 +1122,7 @@ pub trait PrivilegeBroker: Send + Sync {
 
     fn supports_password_auth(&self) -> bool;
 
+    // Callers zero the slice afterwards; implementations must not log it or put it in errors.
     fn authenticate(&self, password: &[u8]) -> Result<(), PrivilegeError>;
 
     fn run_privileged(
@@ -1325,6 +1338,7 @@ impl Drop for SystemEventWatch {
     }
 }
 
+// With no reachable event bus callers simply run without network/resume reconnects.
 /// Suspend/resume and network-availability notifications.
 pub trait SystemEventSource: Send + Sync {
     fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable>;

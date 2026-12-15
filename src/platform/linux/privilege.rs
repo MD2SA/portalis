@@ -1,6 +1,8 @@
 //! Privilege elevation adapters (`sudo`, `doas`, and an explicit no-op).
 //!
 
+// Non-interactive calls pass the resolved absolute target path so narrow sudoers rules match even
+// when the helper's secure PATH differs.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -143,6 +145,7 @@ impl PrivilegeBroker for SudoPrivilegeBroker {
     }
 }
 
+// doas has no in-app password cache validation.
 /// `doas -n` adapter.
 pub struct DoasPrivilegeBroker {
     runner: Arc<dyn CommandRunner>,

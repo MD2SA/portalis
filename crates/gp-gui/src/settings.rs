@@ -535,6 +535,7 @@ pub struct SettingsView {
     form: ConnectionForm,
     baseline: ConnectionDraft,
     form_revision: u64,
+    // So its own observer does not mistake the change for an external edit.
     syncing_store: bool,
     _store_subscription: Subscription,
     feedback: Option<Feedback>,
@@ -578,6 +579,7 @@ impl SettingsView {
         self.form_revision = revision;
     }
 
+    // A dirty form keeps the draft but blocks Save until Reload.
     fn on_store_change(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
         if self.syncing_store {
             return;

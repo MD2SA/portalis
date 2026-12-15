@@ -547,6 +547,7 @@ impl GpclientBackend {
         self.platform.paths.gpclient_log_file()
     }
 
+    // gpclient 3.x logs the lifetime once the tunnel is up; older versions do not.
     /// Session lifetime from the `VPN session info:` line gpclient 3.x logs once the tunnel is up.
     pub fn session_info(&self) -> Option<SessionInfo> {
         let path = self.gpclient_log_path()?;
@@ -562,6 +563,8 @@ impl GpclientBackend {
             .unwrap_or_default()
     }
 
+    // gp-tui never persists cookies or passwords (the cookie lives only in memory and on
+    // gpclient's stdin), and neither tool uses the desktop keyring.
     /// User-owned sign-in caches of gpauth/gpclient.
     pub fn credential_locations(&self) -> Vec<CredentialLocation> {
         let paths = &self.platform.paths;
@@ -721,6 +724,7 @@ fn gpclient_status(running: bool, has_ip: bool) -> &'static str {
     }
 }
 
+// gpclient may place global flags before the `connect` subcommand.
 pub(crate) fn is_gpclient_tunnel_cmdline(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -763,11 +767,14 @@ fn lock_pid(text: &str) -> Option<u32> {
     text.trim().split(':').next()?.trim().parse().ok()
 }
 
+// Test/diagnostic fallback; runtime probing uses `getifaddrs` through the platform network port.
 #[cfg(test)]
 pub fn parse_tun_ip(text: &str) -> Option<String> {
     crate::platform::parse_tun_ip(text)
 }
 
+// gpauth 2.6 reports auth failures as JSON on stdout and can still exit 0; that payload must not
+// reach gpclient as a cookie.
 fn gpauth_failure(stdout: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
     value
@@ -792,6 +799,8 @@ pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
     args
 }
 
+// Values use `--flag=value` so a path can never be parsed as a separate argument or the positional
+// server.
 fn push_shared_option_args(args: &mut Vec<String>, options: &ConnectionOptions) {
     let version = options.client_version.trim();
     if !version.is_empty() {
@@ -807,6 +816,7 @@ fn push_shared_option_args(args: &mut Vec<String>, options: &ConnectionOptions) 
     }
 }
 
+// Name of the invoking user, so a custom HIP script is not run as root.
 fn current_username() -> Option<String> {
     // SAFETY: getpwuid returns a pointer into static storage or null; the
     // name is copied before any other passwd call can overwrite it.
@@ -822,6 +832,8 @@ fn current_username() -> Option<String> {
     }
 }
 
+// The top-level `--ignore-tls-errors` flag must precede `connect`; narrow sudoers rules like
+// `gpclient connect *` do not match that command line.
 fn sudo_probe_args(ignore_tls_errors: bool) -> Vec<String> {
     let mut args = Vec::new();
     if ignore_tls_errors {
@@ -952,6 +964,8 @@ fn parse_gateway_mention(text: &str) -> Option<KnownGateway> {
     })
 }
 
+// gpclient logs only the count and each gateway it tries, never the full portal list, so the
+// result can be partial.
 /// Extract the gateway list gpclient (2.x/3.x) logs while it reads the portal config and selects a gateway.
 pub fn parse_gateway_log(text: &str) -> GatewayLog {
     const MARKERS: &[&str] = &[

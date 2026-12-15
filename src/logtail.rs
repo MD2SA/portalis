@@ -1,14 +1,19 @@
 //! Incremental `tail -F` style follower for backend log files.
 //!
 
+// Handles a missing file, in-place truncation (`gpclient_start` recreates with `File::create`),
+// rotation to a new inode, and a half-written last line.
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+// Start this far before the end so the viewer shows recent context without reading a huge file.
 /// On first open, start this many bytes before the end so the viewer shows recent context without reading a huge historic file.
 pub const DEFAULT_INITIAL_BACKLOG: u64 = 64 * 1024;
+// A flooding writer is read across several polls instead of one giant allocation.
 /// Upper bound for one poll.
 pub const DEFAULT_MAX_READ: u64 = 1024 * 1024;
+// Emitted as-is so a binary or runaway writer cannot grow the pending buffer without bound.
 const MAX_PENDING_LINE: usize = 64 * 1024;
 
 /// What changed about the followed file during one poll, besides new lines.

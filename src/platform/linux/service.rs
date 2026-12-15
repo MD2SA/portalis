@@ -512,6 +512,7 @@ fn select_runit(
     }
 }
 
+// Unrecognized output yields `None` so failure text is never mistaken for Active.
 /// Parse `systemctl is-active` output.
 pub fn parse_systemctl_is_active(text: &str) -> Option<ServiceState> {
     let first = text.lines().next()?.trim().to_ascii_lowercase();

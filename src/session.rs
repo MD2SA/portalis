@@ -18,6 +18,7 @@ pub struct SessionSettings {
 }
 
 impl SessionSettings {
+    // Keeps the config file from growing an empty `[session]` table.
     /// True when nothing differs from the defaults, so the config file does not grow an empty `[session]` table.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
@@ -33,6 +34,8 @@ pub struct SessionInfo {
     pub lifetime: Option<Duration>,
     /// How long before expiry the gateway itself would warn, when reported.
     pub warning_prior: Option<Duration>,
+    // No backend can extend in place, so "Extend session" always reconnects; this only keeps UI
+    // copy honest.
     /// Whether the gateway advertises in-place session extension.
     pub gateway_allows_extension: bool,
 }
@@ -160,6 +163,7 @@ pub fn parse_gpclient_gateways(lines: &[String]) -> Vec<GatewayInfo> {
     gateways
 }
 
+// `user_expires` wins; otherwise the line's RFC 3339 stamp plus `lifetime_secs`.
 /// Parse the last `VPN session info:` line written by gpclient 3.x, e.g.
 pub fn parse_gpclient_session_info(lines: &[String]) -> Option<SessionInfo> {
     let line = lines
@@ -276,6 +280,8 @@ impl CredentialClearReport {
     }
 }
 
+// Symlinks are unlinked, not followed, so a link cannot redirect deletion outside the backend's
+// directory.
 /// Remove every existing location.
 pub fn clear_credential_locations(locations: &[CredentialLocation]) -> CredentialClearReport {
     let mut report = CredentialClearReport::default();

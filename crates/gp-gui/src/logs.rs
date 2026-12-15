@@ -1,6 +1,7 @@
 //! Shared bounded log history and the standalone Logs window.
 //!
 
+// Copy all/Export always pass through `redact` so secrets never leave the app.
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -23,6 +24,7 @@ use crate::ui;
 
 /// Engine history cap. Home Details renders this ring as one text block.
 pub const MAX_LOG_LINES: usize = 1000;
+// Separate so a noisy `gpclient` cannot evict the engine timeline.
 /// Backend file tail cap, kept separate so a noisy `gpclient` cannot evict the engine timeline.
 pub const MAX_BACKEND_LINES: usize = 4000;
 const TAIL_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -102,6 +104,7 @@ impl LogSource {
     }
 }
 
+// `at` is receipt time, not parsed, because gpclient lines are not reliably timestamped.
 /// One stamped log line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
@@ -1665,6 +1668,7 @@ impl Render for LogsView {
     }
 }
 
+// Owner-only: exports still contain host and user names after secret redaction.
 fn write_export(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {

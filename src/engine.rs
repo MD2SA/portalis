@@ -19,7 +19,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
+// If a cancelled auth worker never confirms exit, force Disconnected so the UI cannot stay stuck
+// on "Cancelling...".
 const AUTH_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+// A drop noticed this soon after resume counts as caused by the suspend.
 const RESUME_RECONNECT_WINDOW: Duration = Duration::from_secs(120);
 
 /// Everything a frontend needs to render the current state.
@@ -40,6 +43,7 @@ pub struct EngineSnapshot {
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
+    // Offer Disconnect even when the visible state is Error while a child is still tracked.
     /// True while an owned tunnel child is still tracked after the last state change.
     pub has_child: bool,
     /// True after cancellation of an in-flight authentication has been requested and until the worker confirms that the auth process exited or the engine resets/starts a new authentication.
@@ -298,6 +302,8 @@ impl Engine {
         }
     }
 
+    // The poll is reconciled with local actions so a stale poll cannot regress
+    // WaitingBrowser/WaitingSudo/Connecting/Disconnecting.
     /// Process finished workers, reap a dead tunnel and then poll the backend once.
     pub fn refresh(&mut self) {
         self.pump();
@@ -459,6 +465,7 @@ impl Engine {
         self.sync_state();
     }
 
+    // The password is zeroed after `sudo -S -v` finishes; the engine never stores it.
     /// Hand a sudo password to the worker.
     pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
@@ -498,6 +505,8 @@ impl Engine {
         self.events.drain(..).collect()
     }
 
+    // An active connection keeps its state and tracked child so editing settings cannot silently
+    // kill a tunnel.
     /// Swap in a config that was edited elsewhere (for future settings writes).
     pub fn replace_config(&mut self, config: Config) {
         let previous_state = self.snapshot.state;
@@ -1090,12 +1099,14 @@ impl Engine {
         self.request_reconnect(ReconnectReason::SwitchGateway, Some(host));
     }
 
+    // No backend can extend in place, so this re-authenticates (brief downtime).
     /// "Extend session".
     pub fn extend_session(&mut self) {
         let gateway = self.lifecycle.gateway_override.clone();
         self.request_reconnect(ReconnectReason::ExtendSession, gateway);
     }
 
+    // Frontends must confirm with the user first.
     /// Remove the active backend's cached sign-in data and any cookie this engine still holds for a pending sudo step.
     pub fn clear_credentials(&mut self) -> Result<CredentialClearReport, String> {
         if self.connection.sudo_action() == Some(SudoAction::Connect) {
@@ -1393,6 +1404,8 @@ impl Engine {
         });
     }
 
+    // The lifetime is only trusted for a tunnel this engine owns, so a stale log from another run
+    // cannot invent an expiry.
     fn refresh_session_details(&mut self) {
         let state = self.connection.state();
         let backend = match self.backend {

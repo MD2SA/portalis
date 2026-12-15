@@ -1,6 +1,7 @@
 //! Linux command execution with deadlines, process groups, and managed children.
 //!
 
+// No external `timeout`/`kill`: deadlines and group termination use Rust and native libc signals.
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
@@ -19,6 +20,8 @@ use crate::platform::{
     SpawnSpec, StdioConfig,
 };
 
+// A helper that inherited pipes can hold them open forever, so readers are detached after this
+// grace.
 const READER_GRACE: Duration = Duration::from_millis(250);
 const WRITER_GRACE: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -175,6 +178,7 @@ impl CommandRunner for LinuxCommandRunner {
     }
 }
 
+// Dropping terminates and reaps the child (and its group).
 /// A spawned Linux child with optional process-group ownership.
 pub struct LinuxChild {
     child: Option<Child>,
@@ -363,6 +367,8 @@ fn build_command(
     command
 }
 
+// ETXTBSY: a concurrently forked child briefly inherits the write fd of a just-written script, so
+// exec can fail spuriously; it clears within milliseconds.
 fn spawn_retrying_text_busy(command: &mut Command) -> io::Result<Child> {
     const ETXTBSY: i32 = 26;
     const ATTEMPTS: u32 = 20;

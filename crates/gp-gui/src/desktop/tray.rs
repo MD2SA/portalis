@@ -142,6 +142,8 @@ impl ksni::Tray for GpTray {
         }
     }
 
+    // The panel went away (e.g. waybar restarted): bring Home back so a hidden window is never
+    // stranded.
     fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
         self.send(TrayCommand::ShowWindow);
         true
@@ -231,6 +233,8 @@ impl TrayLink {
 /// Outcome of the registration attempt, reported back to the UI thread.
 pub type TraySpawn = Result<TrayLink, String>;
 
+// Registration fails cleanly when no StatusNotifierWatcher/host exists (plain GNOME without
+// AppIndicator, bare compositors).
 /// Register the tray off the UI thread.
 pub fn spawn() -> Receiver<TraySpawn> {
     let (result_tx, result_rx) = mpsc::channel();

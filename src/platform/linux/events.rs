@@ -1,6 +1,8 @@
 //! Suspend/resume and network-availability events over the system D-Bus.
 //!
 
+// Uses `gdbus monitor` (ships with GLib) so no D-Bus crate is needed; a missing
+// logind/NetworkManager simply never reports.
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Arc;

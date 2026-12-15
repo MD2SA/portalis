@@ -1,6 +1,8 @@
 //! Per-profile connection options for the free (gpclient/gpauth) backend.
 //!
 
+// Secrets are deliberately absent: gpclient/gpauth only take a key passphrase as `--key-password`,
+// readable by other users via /proc, so encrypted keys are unsupported.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -9,6 +11,8 @@ pub const MTU_RANGE: (u32, u32) = (576, 9000);
 pub const DPD_RANGE: (u32, u32) = (1, 3600);
 pub const RECONNECT_RANGE: (u32, u32) = (1, 86_400);
 
+// Passing these again via extra arguments would break the cookie handoff, tunnel lifecycle or
+// gateway selection.
 const RESERVED_ARGS: &[&str] = &[
     "--cookie-on-stdin",
     "--passwd-on-stdin",
@@ -94,6 +98,7 @@ pub struct ConnectionOptions {
     /// Disable DTLS and ESP (`--no-dtls`).
     #[serde(skip_serializing_if = "is_false")]
     pub no_dtls: bool,
+    // Passed as argv entries, never through a shell.
     /// Extra `gpclient connect` arguments, passed verbatim as argv entries (never through a shell).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<String>,
@@ -230,6 +235,7 @@ impl ConnectionOptions {
         names
     }
 
+    // Run before every connect so a hand-edited config cannot inject unsafe arguments.
     /// Validate values that do not depend on the filesystem.
     pub fn validate(&self) -> Result<(), OptionError> {
         if let Some(mtu) = self.mtu {
@@ -372,6 +378,7 @@ impl ConnectionOptions {
     }
 }
 
+// Root gpclient would otherwise resolve `~` against root's home.
 /// Expand a leading `~/` so paths typed in the editor work for root gpclient, which would otherwise resolve `~` against root's home.
 pub fn expand_home(path: &str) -> String {
     match path.strip_prefix("~/") {

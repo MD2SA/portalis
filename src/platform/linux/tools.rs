@@ -84,6 +84,7 @@ impl LinuxToolLocator {
         &self.env
     }
 
+    // Relative PATH entries are ignored so resolved paths are absolute.
     /// Ordered `(directory, source)` search list for `tool`, deduplicated (symlinked directories such as `/bin` and `/usr/bin` count once).
     pub fn candidate_dirs(&self, tool: ToolId) -> Vec<(PathBuf, ToolSource)> {
         let mut dirs = Vec::new();

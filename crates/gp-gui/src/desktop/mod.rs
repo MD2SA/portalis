@@ -23,6 +23,7 @@ use self::prefs::DesktopPrefs;
 use self::tray::{TrayCommand, TrayLink, TrayModel, TraySpawn};
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(100);
+// Avoids a dark-to-light flash.
 const PORTAL_STARTUP_WAIT: Duration = Duration::from_millis(300);
 const LAUNCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 

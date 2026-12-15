@@ -15,7 +15,10 @@ use gp_tui::platform::{LinuxSystemEvents, SystemEvent, SystemEventSource, System
 pub const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Slow enough to stay cheap while idle.
 pub const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+// Only pumps queued events; the backend is still polled at the normal cadence.
 const BUSY_EVENT_INTERVAL: Duration = Duration::from_millis(250);
+// A backend poll can block for seconds; after this the thread is detached instead of freezing the
+// UI.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 /// Full backend poll cadence for the current state.
@@ -35,6 +38,7 @@ fn event_interval(state: VpnState) -> Duration {
     }
 }
 
+// Deliberately not `Debug`: the sudo variant carries the password bytes.
 /// Everything the GUI can ask the engine to do.
 #[derive(Clone)]
 pub enum HomeCommand {
@@ -75,6 +79,7 @@ pub enum WorkerMessage {
 pub struct WorkerHandle {
     commands: Sender<HomeCommand>,
     messages: Receiver<WorkerMessage>,
+    // Lets Drop join a prompt shutdown without blocking on a long backend call.
     stopped: Receiver<()>,
     join: Option<JoinHandle<()>>,
 }

@@ -104,6 +104,7 @@ const LIGHT: Palette = Palette {
 const SCHEME_DARK: u8 = 0;
 const SCHEME_LIGHT: u8 = 1;
 
+// Atomic keeps the token functions free of context arguments and safe to call from tests.
 static ACTIVE: AtomicU8 = AtomicU8::new(SCHEME_DARK);
 
 pub fn scheme() -> Scheme {

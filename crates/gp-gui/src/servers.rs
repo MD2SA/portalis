@@ -1,6 +1,8 @@
 //! Servers window: the saved server profiles, activation and profile CRUD.
 //!
 
+// Edits are refused while connected (only Home's established-tunnel flag is observable);
+// activation applies to the next connection.
 use gp_tui::config::{Config, ConnectMode};
 use gpui::prelude::*;
 use gpui::{
@@ -96,6 +98,7 @@ fn edit_block_message(connected: bool) -> Option<&'static str> {
     connected.then_some(CONNECTED_EDIT_NOTICE)
 }
 
+// The connected rule wins so the user is never told to add a server when disconnecting is the fix.
 fn delete_block_message(connected: bool, profile_count: usize) -> Option<&'static str> {
     if let Some(message) = edit_block_message(connected) {
         return Some(message);
@@ -103,6 +106,7 @@ fn delete_block_message(connected: bool, profile_count: usize) -> Option<&'stati
     (profile_count <= 1).then_some(LAST_PROFILE_ERROR)
 }
 
+// A failed atomic write is not a name error: the name is still valid and a retry may succeed.
 fn name_error(message: &str) -> bool {
     !message.starts_with("Could not save")
 }

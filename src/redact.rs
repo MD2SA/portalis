@@ -1,6 +1,7 @@
 //! Best-effort secret redaction for log text that leaves the app (export,
 //! Copy all).
 
+// Deliberately conservative: when in doubt, over-redact rather than leak.
 /// Replacement for every redacted value.
 pub const REDACTED: &str = "[REDACTED]";
 
@@ -24,6 +25,7 @@ const SENSITIVE_KEY_PARTS: &[&str] = &[
     "private-key",
 ];
 
+// Unquoted header values run to the end of the line.
 const LINE_VALUE_KEYS: &[&str] = &[
     "authorization",
     "proxy-authorization",

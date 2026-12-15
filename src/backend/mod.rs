@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 pub const AUTH_CANCELLED: &str = "authentication cancelled";
 
+// The cached platform is keyed by the environment snapshot so changed PATH/XDG/overrides get fresh
+// detection without repeated systemd probes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Official,
@@ -105,6 +107,8 @@ pub struct Snapshot {
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
+    // Lets a frontend ignore polls still describing a process it just asked to stop, without
+    // ignoring a genuinely new external tunnel.
     /// Verified gpclient tunnel process identity, when the backend found one.
     pub tunnel_process: Option<ProcessIdentity>,
 }
@@ -136,6 +140,7 @@ impl Snapshot {
 pub struct AuthResult {
     pub cookie: String,
     pub logs: Vec<String>,
+    // Probed in the worker so message handling never waits on sudo.
     /// Whether `sudo -n gpclient connect` can run without a password prompt.
     pub sudo_ready: bool,
 }
@@ -143,6 +148,8 @@ pub struct AuthResult {
 /// Result of launching the background tunnel.
 pub enum GpclientStart {
     Running(Box<dyn ManagedChild>),
+    // The cookie was already consumed from stdin, so the caller still owns the original and can
+    // retry after refreshing sudo credentials.
     EarlyExit(GpclientEarlyExit),
 }
 
@@ -164,6 +171,8 @@ impl fmt::Debug for GpclientStart {
 pub struct GpclientEarlyExit {
     pub status: ExitStatus,
     pub log: Vec<String>,
+    // Decided from the probe's exit status, not localized sudo output, so the password-required
+    // race works in any locale.
     /// True when a fresh `sudo -n` probe also fails.
     pub needs_sudo: bool,
 }
@@ -327,10 +336,13 @@ pub trait VpnBackend: Send + Sync {
         Err(unsupported_operation(self.kind(), "gpclient_log_tail"))
     }
 
+    // `None` means unknown, not "never expires".
     fn session_info(&self) -> Option<SessionInfo> {
         None
     }
 
+    // The portal config itself needs an authenticated cookie, so this is only a minimal list for
+    // recovery.
     fn known_gateways(&self) -> Vec<GatewayInfo> {
         Vec::new()
     }
@@ -343,6 +355,7 @@ pub trait VpnBackend: Send + Sync {
         Err(unsupported_operation(self.kind(), "clear_credentials"))
     }
 
+    // Paths may not exist yet; followers must tolerate that.
     fn log_files(&self) -> Vec<BackendLogFile> {
         self.gpclient_log_path()
             .map(|path| BackendLogFile {
@@ -651,6 +664,8 @@ fn drain(mut reader: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> 
     })
 }
 
+// Cancellation/deadline terminate and reap the child; pipe readers are detached so an inherited
+// pipe holder cannot stall reporting.
 pub(crate) fn run_controlled_child(
     mut child: Box<dyn ManagedChild>,
     control: &AuthControl,

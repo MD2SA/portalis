@@ -1,6 +1,8 @@
 //! Follow `org.freedesktop.appearance color-scheme` through the Settings
 //! portal on a background thread.
 
+// GPUI maps "no preference" to light; the app wants the original dark look, so it reads the raw
+// value itself.
 use std::sync::mpsc::Sender;
 use std::thread;
 
@@ -58,6 +60,7 @@ fn watch(tx: &Sender<PortalScheme>) -> zbus::Result<()> {
     Ok(())
 }
 
+// `ReadOne` (portal v2) returns the value directly; the older `Read` wraps it in an extra variant.
 fn read_initial(proxy: &Proxy<'_>) -> Option<u32> {
     if let Ok(value) = proxy.call::<_, _, OwnedValue>("ReadOne", &(NAMESPACE, KEY)) {
         if let Some(value) = as_u32(&value) {

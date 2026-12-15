@@ -90,6 +90,7 @@ impl ClientOs {
     }
 }
 
+// Kept separate from `Profile` so a CLI override cannot be mistaken for a saved config change.
 /// The resolved target for one free-backend connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectTarget {
@@ -376,6 +377,8 @@ impl Config {
         }
     }
 
+    // Follow symlinks so saving updates the link target (stow/dotfiles setups); a missing target
+    // is still returned so the first save creates it.
     fn resolve_destination(path: &Path) -> PathBuf {
         let mut current = path.to_path_buf();
         for _ in 0..MAX_SYMLINK_DEPTH {
@@ -425,6 +428,8 @@ impl Config {
         Self::write_atomic(&destination, contents.as_bytes())
     }
 
+    // Atomic replace: the temp file is created `create_new` in the same directory, starts owner-
+    // only and is removed on any failure.
     fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
         let directory = path
             .parent()
@@ -769,6 +774,7 @@ impl Config {
         override_mode.unwrap_or_else(|| self.mode())
     }
 
+    // An empty gateway means the portal host (single-host deployments).
     /// Gateway to use in direct mode.
     pub fn effective_gateway(&self, override_gateway: Option<&str>) -> String {
         if let Some(host) = override_gateway {

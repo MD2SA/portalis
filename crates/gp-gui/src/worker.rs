@@ -9,14 +9,21 @@
 //! also pumps queued engine events more often while a connection operation is
 //! busy, so a sudo failure or an early `gpclient` exit reaches the prompt
 //! without waiting for the next full backend poll.
+//!
+//! When `session.reconnect_on_network_change` is enabled the worker also runs
+//! the platform [`SystemEventSource`] (logind sleep/resume, NetworkManager
+//! connectivity) and forwards its events to the engine through the same
+//! command channel. Without a reachable bus the watcher is simply absent.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use gp_tui::config::Config;
 use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
+use gp_tui::platform::{LinuxSystemEvents, SystemEvent, SystemEventSource, SystemEventWatch};
 
 /// Fast enough to follow a sign-in or tunnel transition.
 pub const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -58,6 +65,19 @@ pub enum HomeCommand {
     Disconnect,
     CancelAuth,
     SubmitSudo(Vec<u8>),
+    /// Recovery: reconnect now (tears a tracked tunnel down first).
+    Retry,
+    /// Recovery: reconnect directly to this gateway host.
+    SwitchGateway(String),
+    /// Re-authenticate before the session expires (always a reconnect).
+    ExtendSession,
+    /// Remove cached sign-in data (the view confirms first).
+    ClearCredentials,
+    ClearCredentialsAndRetry,
+    /// Stop a pending reconnect / auto-reconnect cycle.
+    CancelReconnect,
+    /// Forwarded platform suspend/resume/network event.
+    System(SystemEvent),
     /// Swap in the config saved or reloaded by Settings. The engine keeps any
     /// live tunnel and rebuilds the config-derived snapshot around it.
     ReplaceConfig(Box<Config>),
@@ -81,6 +101,9 @@ pub enum WorkerMessage {
     /// The command was rejected before the engine could start it, e.g. an
     /// empty sudo password. The prompt stays open and shows this text.
     CommandFailed(String),
+    /// Informational result of a worker-side action (credential clearing,
+    /// event watcher status) for the Details sheet and the log.
+    Notice(String),
 }
 
 /// Sender half plus the receive side the view drains on its UI timer.
@@ -99,10 +122,11 @@ impl WorkerHandle {
         let (command_tx, command_rx) = mpsc::channel();
         let (message_tx, message_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
+        let events_tx = command_tx.clone();
         let join = thread::Builder::new()
             .name("gp-gui-engine".to_string())
             .spawn(move || {
-                run_worker(engine, command_rx, message_tx);
+                run_worker(engine, command_rx, events_tx, message_tx);
                 // Only reached when the loop ends; a detached thread that is
                 // still in a backend call never sends this.
                 let _ = stopped_tx.send(());
@@ -143,6 +167,30 @@ impl WorkerHandle {
         self.send(HomeCommand::Refresh);
     }
 
+    pub fn retry(&self) {
+        self.send(HomeCommand::Retry);
+    }
+
+    pub fn switch_gateway(&self, host: String) {
+        self.send(HomeCommand::SwitchGateway(host));
+    }
+
+    pub fn extend_session(&self) {
+        self.send(HomeCommand::ExtendSession);
+    }
+
+    pub fn clear_credentials(&self, retry: bool) {
+        self.send(if retry {
+            HomeCommand::ClearCredentialsAndRetry
+        } else {
+            HomeCommand::ClearCredentials
+        });
+    }
+
+    pub fn cancel_reconnect(&self) {
+        self.send(HomeCommand::CancelReconnect);
+    }
+
     /// Replace the engine's config after a save or reload in Settings.
     pub fn replace_config(&self, config: Config) {
         self.send(HomeCommand::ReplaceConfig(Box::new(config)));
@@ -173,15 +221,72 @@ impl Drop for WorkerHandle {
     }
 }
 
+/// Starts/stops the platform event watcher to follow the engine config.
+struct SystemWatcher {
+    events: Sender<HomeCommand>,
+    watch: Option<SystemEventWatch>,
+    /// Report "unavailable" once instead of on every config change.
+    reported_unavailable: bool,
+}
+
+impl SystemWatcher {
+    fn new(events: Sender<HomeCommand>) -> Self {
+        Self {
+            events,
+            watch: None,
+            reported_unavailable: false,
+        }
+    }
+
+    /// Returns a log line when the watcher state changed.
+    fn sync(&mut self, wanted: bool) -> Option<String> {
+        match (wanted, self.watch.is_some()) {
+            (true, false) => {
+                // `Sender` is not `Sync`; the sink may run on several reader
+                // threads, so guard it.
+                let sender = Mutex::new(self.events.clone());
+                let sink = Arc::new(move |event: SystemEvent| {
+                    if let Ok(sender) = sender.lock() {
+                        let _ = sender.send(HomeCommand::System(event));
+                    }
+                });
+                match LinuxSystemEvents::new().watch(sink) {
+                    Ok(watch) => {
+                        let line = format!("Watching {}", watch.sources.join(" and "));
+                        self.watch = Some(watch);
+                        Some(line)
+                    }
+                    Err(error) if !self.reported_unavailable => {
+                        self.reported_unavailable = true;
+                        Some(error.message)
+                    }
+                    Err(_) => None,
+                }
+            }
+            (false, true) => {
+                self.watch = None;
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
 fn run_worker(
     mut engine: Engine,
     commands: Receiver<HomeCommand>,
+    events: Sender<HomeCommand>,
     messages: Sender<WorkerMessage>,
 ) {
     let mut next_poll = Instant::now();
     let mut next_events = Instant::now();
+    let mut watcher = SystemWatcher::new(events);
+    let mut watcher_note = watcher.sync(engine.config().session.reconnect_on_network_change);
 
     loop {
+        if let Some(note) = watcher_note.take() {
+            let _ = messages.send(WorkerMessage::Notice(note));
+        }
         let now = Instant::now();
         if now >= next_poll {
             engine.refresh();
@@ -207,7 +312,12 @@ fn run_worker(
         match commands.recv_timeout(wait) {
             Ok(HomeCommand::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(command) => {
+                let replaced = matches!(command, HomeCommand::ReplaceConfig(_));
                 handle_command(&mut engine, command, &messages);
+                if replaced {
+                    watcher_note =
+                        watcher.sync(engine.config().session.reconnect_on_network_change);
+                }
                 if !send_update(&messages, update_from(&mut engine)) {
                     break;
                 }
@@ -230,6 +340,19 @@ fn handle_command(engine: &mut Engine, command: HomeCommand, messages: &Sender<W
             }
         }
         HomeCommand::Refresh => engine.refresh(),
+        HomeCommand::Retry => engine.retry(),
+        HomeCommand::SwitchGateway(host) => engine.switch_gateway(&host),
+        HomeCommand::ExtendSession => engine.extend_session(),
+        HomeCommand::ClearCredentials => {
+            if let Err(error) = engine.clear_credentials() {
+                let _ = messages.send(WorkerMessage::Notice(format!(
+                    "Could not clear credentials: {error}"
+                )));
+            }
+        }
+        HomeCommand::ClearCredentialsAndRetry => engine.clear_credentials_and_retry(),
+        HomeCommand::CancelReconnect => engine.cancel_reconnect(),
+        HomeCommand::System(event) => engine.handle_system_event(event),
         HomeCommand::ReplaceConfig(config) => {
             engine.replace_config(*config);
             engine.refresh();

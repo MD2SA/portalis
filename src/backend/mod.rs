@@ -18,6 +18,7 @@ pub use official::OfficialBackend;
 use crate::config::ConnectTarget;
 use crate::connection::{AuthControl, ProcessIdentity};
 use crate::platform::{EnvSnapshot, ManagedChild, Platform, ToolId};
+use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
 use std::fmt;
 use std::io::Read;
 use std::path::PathBuf;
@@ -355,6 +356,28 @@ pub trait VpnBackend: Send + Sync {
     fn gpclient_log_tail(&self, max: usize) -> Result<Vec<String>, BackendError> {
         let _ = max;
         Err(unsupported_operation(self.kind(), "gpclient_log_tail"))
+    }
+
+    /// Authentication lifetime of the running tunnel, when the backend
+    /// reports one. `None` means unknown, not "never expires".
+    fn session_info(&self) -> Option<SessionInfo> {
+        None
+    }
+
+    /// Gateways this backend has seen for the current portal (minimal list
+    /// for recovery; the portal config itself needs an authenticated cookie).
+    fn known_gateways(&self) -> Vec<GatewayInfo> {
+        Vec::new()
+    }
+
+    /// On-disk sign-in caches this backend owns for the current user.
+    fn credential_locations(&self) -> Vec<CredentialLocation> {
+        Vec::new()
+    }
+
+    /// Remove the sign-in caches listed by [`Self::credential_locations`].
+    fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
+        Err(unsupported_operation(self.kind(), "clear_credentials"))
     }
 }
 

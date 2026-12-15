@@ -2,6 +2,7 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use crate::session::SessionSettings;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::Write;
@@ -215,6 +216,9 @@ pub struct Config {
     pub no_profile: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual: Option<ManualConnection>,
+    /// Global session recovery preferences (`[session]` table).
+    #[serde(default, skip_serializing_if = "SessionSettings::is_default")]
+    pub session: SessionSettings,
     #[serde(default, rename = "portal", skip_serializing_if = "String::is_empty")]
     legacy_portal: String,
     #[serde(default, rename = "username", skip_serializing_if = "String::is_empty")]
@@ -233,6 +237,7 @@ impl Default for Config {
             profiles: Vec::new(),
             no_profile: true,
             manual: None,
+            session: SessionSettings::default(),
             legacy_portal: String::new(),
             legacy_username: String::new(),
             legacy_backend: String::new(),

@@ -17,6 +17,7 @@ use gp_tui::config::{
 use gp_tui::options::{
     parse_optional_number, split_extra_args, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE,
 };
+use gp_tui::session::SessionSettings;
 
 /// Refusal shared by [`ConfigStore::delete_profile`] and the Servers window, so
 /// the pre-check and the store cannot drift apart.
@@ -477,6 +478,17 @@ impl ConfigStore {
         Ok(true)
     }
 
+    /// Persist the global session recovery preferences (`[session]`). An
+    /// unchanged value is a no-op with no write or revision bump.
+    pub fn save_session(&mut self, settings: SessionSettings) -> Result<(), String> {
+        if self.view.config().session == settings {
+            return Ok(());
+        }
+        let mut next = self.view.config().clone();
+        next.session = settings;
+        self.commit(next)
+    }
+
     /// Re-read the TUI config from disk, replacing any uncommitted form state.
     pub fn reload(&mut self) {
         let (config, notice) = self.backend.load();
@@ -651,6 +663,29 @@ mod tests {
         let backend = MemoryBackend::new(config, notice);
         let store = ConfigStore::with_backend(Arc::new(backend.clone()));
         (store, backend)
+    }
+
+    #[test]
+    fn save_session_persists_only_real_changes() {
+        let (mut store, backend) = store(profile_config());
+        store.save_session(SessionSettings::default()).unwrap();
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(store.revision(), 0);
+
+        let enabled = SessionSettings {
+            auto_reconnect: true,
+            reconnect_on_network_change: true,
+        };
+        store.save_session(enabled).unwrap();
+        assert_eq!(backend.saves(), 1);
+        assert_eq!(store.revision(), 1);
+        assert_eq!(store.config().session, enabled);
+        assert_eq!(backend.config().session, enabled);
+
+        backend.set_fail_saves(true);
+        assert!(store.save_session(SessionSettings::default()).is_err());
+        assert_eq!(store.config().session, enabled);
+        assert_eq!(store.revision(), 1);
     }
 
     #[test]

@@ -15,11 +15,13 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod linux;
 
 pub use linux::command::{command_exists, LinuxChild, LinuxCommandRunner};
+pub use linux::events::LinuxSystemEvents;
 pub use linux::net::{parse_tun_ip, LinuxNetworkProbe};
 pub use linux::paths::PlatformPaths;
 pub use linux::privilege::{
@@ -1401,4 +1403,79 @@ pub trait ServiceManager: Send + Sync {
     fn start(&self, service: Service) -> Result<(), ServiceError>;
 
     fn stop(&self, service: Service) -> Result<(), ServiceError>;
+}
+
+// ---------------------------------------------------------------------------
+// System power/network events
+// ---------------------------------------------------------------------------
+
+/// Host event relevant to keeping a VPN session alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemEvent {
+    /// The machine is about to suspend (logind `PrepareForSleep(true)`).
+    Suspending,
+    /// The machine resumed (logind `PrepareForSleep(false)`).
+    Resumed,
+    /// Global network connectivity became available again (NetworkManager
+    /// `StateChanged` to `CONNECTED_GLOBAL`).
+    NetworkUp,
+}
+
+/// Callback receiving [`SystemEvent`]s on a watcher thread.
+pub type SystemEventSink = Arc<dyn Fn(SystemEvent) + Send + Sync>;
+
+/// Why a [`SystemEventSource`] cannot watch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemEventsUnavailable {
+    pub message: String,
+}
+
+impl fmt::Display for SystemEventsUnavailable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SystemEventsUnavailable {}
+
+/// Live subscription; dropping it stops every watcher it started.
+pub struct SystemEventWatch {
+    /// Human-readable list of what is being watched (e.g. `logind sleep`).
+    pub sources: Vec<&'static str>,
+    stop: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl SystemEventWatch {
+    pub fn new(sources: Vec<&'static str>, stop: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            sources,
+            stop: Some(Box::new(stop)),
+        }
+    }
+}
+
+impl fmt::Debug for SystemEventWatch {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SystemEventWatch")
+            .field("sources", &self.sources)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for SystemEventWatch {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop();
+        }
+    }
+}
+
+/// Suspend/resume and network-availability notifications.
+///
+/// Implementations must degrade gracefully: when no event bus is reachable
+/// they return [`SystemEventsUnavailable`] and the caller simply runs without
+/// network/resume reconnects.
+pub trait SystemEventSource: Send + Sync {
+    fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable>;
 }

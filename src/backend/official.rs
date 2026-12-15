@@ -5,6 +5,7 @@ use crate::backend::{
     BackendError, Details, Snapshot, VpnBackend,
 };
 use crate::connection::AuthControl;
+use crate::session::CredentialClearReport;
 use crate::platform::{
     CommandError, CommandSpec, Platform, Service, ServiceError, ServiceState, SpawnSpec,
     SpawnStdio, StdioConfig, ToolId,
@@ -301,6 +302,12 @@ impl VpnBackend for OfficialBackend {
 
     fn toggle_ssl_only(&self, current: bool) -> Result<bool, BackendError> {
         OfficialBackend::toggle_ssl_only(self, current)
+    }
+
+    fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
+        Err(BackendError::unsupported(
+            "the official GlobalProtect client keeps its saved sign-in itself; clear it from that client",
+        ))
     }
 }
 

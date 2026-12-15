@@ -6,6 +6,7 @@ use crate::backend::{
 };
 use crate::config::ConnectTarget;
 use crate::connection::AuthControl;
+use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +30,10 @@ pub enum FakeCall {
     DescribeGpclient { host: String },
     LogPath,
     LogTail(usize),
+    SessionInfo,
+    KnownGateways,
+    CredentialLocations,
+    ClearCredentials,
 }
 
 struct FakeState {
@@ -49,6 +54,10 @@ struct FakeState {
     sudo_connect_ready: bool,
     log_path: Option<PathBuf>,
     log_tail: Result<Vec<String>, BackendError>,
+    session_info: Option<SessionInfo>,
+    known_gateways: Vec<GatewayInfo>,
+    credential_locations: Vec<CredentialLocation>,
+    clear_credentials: Result<CredentialClearReport, BackendError>,
 }
 
 fn default_error(kind: Backend, operation: &str) -> BackendError {
@@ -101,7 +110,11 @@ impl FakeBackend {
                 sudo_authenticate: Err(error.clone()),
                 sudo_connect_ready: false,
                 log_path: None,
-                log_tail: Err(error),
+                log_tail: Err(error.clone()),
+                session_info: None,
+                known_gateways: Vec::new(),
+                credential_locations: Vec::new(),
+                clear_credentials: Err(error),
             }),
         }
     }
@@ -159,6 +172,25 @@ impl FakeBackend {
 
     pub fn set_gpclient_disconnect_result(&self, result: Result<(), BackendError>) {
         self.update(|state| state.gpclient_disconnect = result);
+    }
+
+    pub fn set_session_info(&self, info: Option<SessionInfo>) {
+        self.update(|state| state.session_info = info);
+    }
+
+    pub fn set_known_gateways(&self, gateways: Vec<GatewayInfo>) {
+        self.update(|state| state.known_gateways = gateways);
+    }
+
+    pub fn set_clear_credentials_result(
+        &self,
+        result: Result<CredentialClearReport, BackendError>,
+    ) {
+        self.update(|state| state.clear_credentials = result);
+    }
+
+    pub fn with_credential_locations(self, locations: Vec<CredentialLocation>) -> Self {
+        self.with_state(|state| state.credential_locations = locations)
     }
 
     fn update(&self, change: impl FnOnce(&mut FakeState)) {
@@ -362,6 +394,26 @@ impl VpnBackend for FakeBackend {
 
     fn gpclient_log_tail(&self, max: usize) -> Result<Vec<String>, BackendError> {
         self.record(FakeCall::LogTail(max)).log_tail.clone()
+    }
+
+    fn session_info(&self) -> Option<SessionInfo> {
+        self.record(FakeCall::SessionInfo).session_info.clone()
+    }
+
+    fn known_gateways(&self) -> Vec<GatewayInfo> {
+        self.record(FakeCall::KnownGateways).known_gateways.clone()
+    }
+
+    fn credential_locations(&self) -> Vec<CredentialLocation> {
+        self.record(FakeCall::CredentialLocations)
+            .credential_locations
+            .clone()
+    }
+
+    fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
+        self.record(FakeCall::ClearCredentials)
+            .clear_credentials
+            .clone()
     }
 }
 

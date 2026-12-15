@@ -12,6 +12,8 @@ const APP_DIR: &str = "gp-tui";
 const CONFIG_FILE: &str = "config.toml";
 const GPCLIENT_LOG_FILE: &str = "gpclient.log";
 const DIAGNOSTICS_FILE: &str = "diagnostics.txt";
+/// Application id gpauth (globalprotect-openconnect) uses for its data dirs.
+const GPAUTH_APP_ID: &str = "com.yuezk.gpauth";
 const DEFAULT_LOCK_PATHS: &[&str] = &["/run/gpclient.lock", "/var/run/gpclient.lock"];
 
 /// Resolved platform paths with injectable environment.
@@ -63,6 +65,29 @@ impl PlatformPaths {
     fn cache_home(&self) -> Option<PathBuf> {
         self.xdg_dir("XDG_CACHE_HOME")
             .or_else(|| self.home_dir().map(|home| home.join(".cache")))
+    }
+
+    fn data_home(&self) -> Option<PathBuf> {
+        self.xdg_dir("XDG_DATA_HOME")
+            .or_else(|| self.home_dir().map(|home| home.join(".local/share")))
+    }
+
+    /// gpauth's embedded-browser profile (cookies, local storage):
+    /// `$XDG_DATA_HOME/com.yuezk.gpauth`.
+    pub fn gpauth_data_dir(&self) -> Option<PathBuf> {
+        self.data_home().map(|home| home.join(GPAUTH_APP_ID))
+    }
+
+    /// gpauth's embedded-browser cache: `$XDG_CACHE_HOME/com.yuezk.gpauth`.
+    pub fn gpauth_cache_dir(&self) -> Option<PathBuf> {
+        self.cache_home().map(|home| home.join(GPAUTH_APP_ID))
+    }
+
+    /// gpclient's remembered portal cookie for this user:
+    /// `$XDG_CONFIG_HOME/gpclient/cookie.json`.
+    pub fn gpclient_cookie_cache_file(&self) -> Option<PathBuf> {
+        self.config_home()
+            .map(|home| home.join("gpclient").join("cookie.json"))
     }
 
     /// `$XDG_CONFIG_HOME/gp-tui` or `~/.config/gp-tui`.
@@ -130,6 +155,34 @@ impl Default for PlatformPaths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_backend_credential_locations() {
+        let xdg = PlatformPaths::new(
+            EnvSnapshot::new()
+                .with("XDG_DATA_HOME", "/x/data")
+                .with("XDG_CACHE_HOME", "/x/cache")
+                .with("XDG_CONFIG_HOME", "/x/config"),
+        );
+        assert_eq!(
+            xdg.gpauth_data_dir(),
+            Some(PathBuf::from("/x/data/com.yuezk.gpauth"))
+        );
+        assert_eq!(
+            xdg.gpauth_cache_dir(),
+            Some(PathBuf::from("/x/cache/com.yuezk.gpauth"))
+        );
+        assert_eq!(
+            xdg.gpclient_cookie_cache_file(),
+            Some(PathBuf::from("/x/config/gpclient/cookie.json"))
+        );
+        let home = PlatformPaths::new(EnvSnapshot::new().with("HOME", "/home/u"));
+        assert_eq!(
+            home.gpauth_data_dir(),
+            Some(PathBuf::from("/home/u/.local/share/com.yuezk.gpauth"))
+        );
+        assert_eq!(PlatformPaths::new(EnvSnapshot::new()).gpauth_data_dir(), None);
+    }
 
     #[test]
     fn resolves_xdg_directories_with_config_cache_and_files() {

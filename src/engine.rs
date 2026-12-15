@@ -6,18 +6,52 @@
 //! worker threads. Results are fed back through queued [`EngineEvent`]s that a
 //! frontend drains with [`Engine::take_events`]; no GPUI (or terminal) type
 //! appears in this module.
+//!
+//! # Session lifecycle
+//!
+//! On top of connect/disconnect the engine tracks the session itself:
+//!
+//! - **Expiry.** When the backend reports a lifetime ([`VpnBackend::session_info`];
+//!   gpclient 3.x logs it, the official CLI does not) the snapshot carries
+//!   [`EngineSnapshot::session_expires_at`] and the engine emits
+//!   [`EngineEvent::SessionExpiring`] once at ~10 minutes and once at ~2
+//!   minutes before expiry. [`Engine::extend_session`] cannot extend in place
+//!   (no backend exposes that), so it re-authenticates: disconnect, then sign
+//!   in again.
+//! - **Recovery actions.** [`Engine::retry`], [`Engine::switch_gateway`] and
+//!   [`Engine::clear_credentials_and_retry`] tear down any tracked tunnel first
+//!   and reconnect once it is gone ([`EngineEvent::Reconnecting`]).
+//! - **Auto-reconnect** (opt-in, [`SessionSettings::auto_reconnect`]). After a
+//!   tunnel that reached Connected drops without the user asking, the engine
+//!   schedules attempts with [`session::RECONNECT_DELAYS`] backoff
+//!   ([`EngineEvent::ReconnectScheduled`], [`EngineEvent::ReconnectGaveUp`]).
+//!   Any user Disconnect/Cancel disarms it ([`EngineEvent::ReconnectCancelled`]);
+//!   cancellation itself still goes through the unchanged cancel paths.
+//! - **Network/resume** (opt-in, [`SessionSettings::reconnect_on_network_change`]).
+//!   Frontends forward [`SystemEvent`]s to [`Engine::handle_system_event`]; a
+//!   dropped session reconnects right away when the network returns or the
+//!   machine resumes.
+//!
+//! [`VpnBackend::session_info`]: backend::VpnBackend::session_info
+//! [`SessionSettings::auto_reconnect`]: crate::session::SessionSettings::auto_reconnect
+//! [`SessionSettings::reconnect_on_network_change`]: crate::session::SessionSettings::reconnect_on_network_change
 
 use crate::backend::{
     self, AuthResult, Backend, BackendPreference, BackendSet, Details, GpclientStart, Snapshot,
 };
-use crate::config::{ClientOs, Config, ConnectMode, ConnectTarget};
+use crate::config::{normalize_server, ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::{AuthCancelReason, ChildGuard, Connection, ReconcileOutcome, SudoAction};
 use crate::model::VpnState;
+use crate::platform::SystemEvent;
+use crate::session::{
+    self, CredentialClearReport, ExpiryWarning, GatewayInfo, ReconnectReason, SessionInfo,
+    MAX_RECONNECT_ATTEMPTS,
+};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long a browser/SAML authentication may run before the engine cancels it,
 /// matching the TUI run loop.
@@ -25,6 +59,8 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
 /// If a cancelled authentication worker never confirms exit, force the local
 /// state back to Disconnected so the UI cannot stay stuck on "Cancelling…".
 const AUTH_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+/// A drop noticed this soon after resume counts as caused by the suspend.
+const RESUME_RECONNECT_WINDOW: Duration = Duration::from_secs(120);
 
 /// Everything a frontend needs to render the current state.
 ///
@@ -55,6 +91,29 @@ pub struct EngineSnapshot {
     /// requested and until the worker confirms that the auth process exited or
     /// the engine resets/starts a new authentication.
     pub auth_cancelling: bool,
+    /// When the gateway ends the current session, if the backend reports it.
+    pub session_expires_at: Option<SystemTime>,
+    /// Pending reconnect (user recovery action or auto-reconnect backoff).
+    pub reconnect: Option<ReconnectStatus>,
+    /// Gateways seen for this portal: backend log, configured gateway and the
+    /// portal host. Used by "Switch gateway".
+    pub known_gateways: Vec<GatewayInfo>,
+    /// Whether the active backend can connect to a chosen gateway.
+    pub can_switch_gateway: bool,
+    /// Whether the active backend owns sign-in caches gp-tui can clear.
+    pub can_clear_credentials: bool,
+}
+
+/// A reconnect the engine will start on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReconnectStatus {
+    pub reason: ReconnectReason,
+    /// 1-based auto-reconnect attempt; 0 for user-requested reconnects.
+    pub attempt: u32,
+    pub max_attempts: u32,
+    /// When the attempt starts; `None` while the old tunnel is still being
+    /// torn down.
+    pub at: Option<Instant>,
 }
 
 impl EngineSnapshot {
@@ -86,6 +145,11 @@ impl EngineSnapshot {
             error: None,
             has_child: false,
             auth_cancelling: false,
+            session_expires_at: None,
+            reconnect: None,
+            known_gateways: Vec::new(),
+            can_switch_gateway: false,
+            can_clear_credentials: false,
         }
     }
 
@@ -113,6 +177,11 @@ impl EngineSnapshot {
             error: snapshot.error.clone(),
             has_child: false,
             auth_cancelling: false,
+            session_expires_at: None,
+            reconnect: None,
+            known_gateways: Vec::new(),
+            can_switch_gateway: false,
+            can_clear_credentials: false,
         }
     }
 }
@@ -165,6 +234,67 @@ pub enum EngineEvent {
     Error(String),
     Log(String),
     StateChanged(VpnState),
+    /// The session ends soon. Emitted once per level: at <= 10 minutes and at
+    /// <= 2 minutes remaining (only the most urgent level when first seen
+    /// late).
+    SessionExpiring {
+        warning: ExpiryWarning,
+        expires_at: SystemTime,
+    },
+    /// An auto-reconnect attempt was scheduled after an unexpected drop.
+    ReconnectScheduled {
+        reason: ReconnectReason,
+        attempt: u32,
+        delay: Duration,
+    },
+    /// The engine is starting a reconnect now (recovery action, backoff
+    /// timer, network return or resume). `attempt` is 0 for user actions.
+    Reconnecting {
+        reason: ReconnectReason,
+        attempt: u32,
+    },
+    /// Auto-reconnect stopped after `attempts` failed attempts.
+    ReconnectGaveUp { attempts: u32 },
+    /// A pending reconnect was dropped because the user disconnected or
+    /// cancelled.
+    ReconnectCancelled,
+    /// Cached sign-in data was cleared (`removed` items, `failed` items).
+    CredentialsCleared { removed: usize, failed: usize },
+}
+
+/// A reconnect to start once its time comes (or the old tunnel is gone).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlannedReconnect {
+    reason: ReconnectReason,
+    attempt: u32,
+    gateway: Option<String>,
+}
+
+/// Session lifecycle state layered on top of [`Connection`].
+#[derive(Debug, Default)]
+struct Lifecycle {
+    /// The user asked for a connection and has not disconnected/cancelled
+    /// since. Auto/network reconnects only run while armed.
+    armed: bool,
+    /// The armed session reached Connected at least once.
+    established: bool,
+    /// Last auto-reconnect attempt number in the current drop cycle.
+    attempt: u32,
+    /// Gateway chosen through "Switch gateway"; reused by later reconnects
+    /// until the user starts a fresh Connect.
+    gateway_override: Option<String>,
+    /// Reconnect waiting for the current tunnel teardown to finish.
+    after_teardown: Option<PlannedReconnect>,
+    /// Reconnect waiting for its start time.
+    scheduled: Option<(Instant, PlannedReconnect)>,
+    session: Option<SessionInfo>,
+    /// Most urgent expiry warning already emitted for `session`.
+    warned: Option<ExpiryWarning>,
+    known_gateways: Vec<GatewayInfo>,
+    gateways_loaded_for: Option<VpnState>,
+    /// Last resume from suspend, so a drop noticed shortly after it
+    /// reconnects immediately instead of waiting for backoff.
+    resumed_at: Option<Instant>,
 }
 
 enum WorkerMessage {
@@ -193,6 +323,7 @@ pub struct Engine {
     events: VecDeque<EngineEvent>,
     worker_tx: Sender<WorkerMessage>,
     worker_rx: Receiver<WorkerMessage>,
+    lifecycle: Lifecycle,
 }
 
 impl fmt::Debug for Engine {
@@ -247,6 +378,7 @@ impl Engine {
             events: VecDeque::new(),
             worker_tx,
             worker_rx,
+            lifecycle: Lifecycle::default(),
         }
     }
 
@@ -258,6 +390,7 @@ impl Engine {
         self.pump();
         let snapshot = self.backends.snapshot(self.preference);
         self.apply_client_snapshot(snapshot);
+        self.refresh_session_details();
     }
 
     /// Latest snapshot; cheap to clone for UI state.
@@ -289,6 +422,19 @@ impl Engine {
             self.push_log("already connected or busy");
             return;
         }
+        // A fresh user connect starts a new session: forget any pending
+        // reconnect, backoff counter and switched gateway.
+        self.lifecycle.after_teardown = None;
+        self.lifecycle.scheduled = None;
+        self.lifecycle.attempt = 0;
+        self.lifecycle.established = false;
+        self.lifecycle.gateway_override = None;
+        self.lifecycle.armed = true;
+        self.begin_connect();
+        self.sync_lifecycle_fields();
+    }
+
+    fn begin_connect(&mut self) {
         match self.backend {
             Backend::Gpclient => self.start_gpclient_auth(),
             Backend::Official => self.start_official_connect(),
@@ -301,6 +447,7 @@ impl Engine {
     /// Disconnect with the detected backend. Sudo may be requested through a
     /// [`EngineEvent::SudoRequired`] event when credentials expired.
     pub fn disconnect(&mut self) {
+        self.disarm_reconnect();
         if self.connection.state().is_busy() {
             self.push_log("already connecting or disconnecting");
             return;
@@ -322,6 +469,9 @@ impl Engine {
     /// immediately; a poll-derived `Connecting` state without a child starts
     /// the backend disconnect path.
     pub fn cancel_auth(&mut self) {
+        // A user cancel always wins over any pending or future reconnect; the
+        // cancellation paths below are unchanged.
+        self.disarm_reconnect();
         if self.connection.sudo_action().is_some() {
             self.connection.cancel_sudo();
             self.pending_connect_target = None;
@@ -477,10 +627,26 @@ impl Engine {
         snapshot.auth_cancelling = self.connection.is_auth_cancelling();
         self.snapshot = snapshot;
         self.transition_state(previous_state, self.snapshot.state);
+        if !self.config.session.auto_reconnect
+            && matches!(
+                &self.lifecycle.scheduled,
+                Some((_, planned)) if planned.reason == ReconnectReason::AutoReconnect
+            )
+        {
+            self.lifecycle.scheduled = None;
+            self.push_log("auto-reconnect turned off; pending attempt dropped");
+        }
+        self.sync_lifecycle_fields();
     }
 
     fn start_gpclient_auth(&mut self) {
-        let target = match self.config.connect_target(self.config.mode(), None) {
+        let target = match self.lifecycle.gateway_override.as_deref() {
+            Some(gateway) => self
+                .config
+                .connect_target(ConnectMode::Gateway, Some(gateway)),
+            None => self.config.connect_target(self.config.mode(), None),
+        };
+        let target = match target {
             Ok(target) => target,
             Err(error) => {
                 self.push_log(error.clone());
@@ -886,6 +1052,7 @@ impl Engine {
         mapped.auth_cancelling = self.connection.is_auth_cancelling();
         self.snapshot = mapped;
         self.transition_state(previous_state, self.snapshot.state);
+        self.sync_lifecycle_fields();
 
         if let Some(error) = &self.snapshot.error {
             if previous_error.as_deref() != Some(error.as_str()) {
@@ -900,6 +1067,8 @@ impl Engine {
             self.handle_worker(message);
         }
         self.check_auth_timeout();
+        self.check_reconnect(Instant::now());
+        self.check_session_expiry(SystemTime::now());
     }
 
     fn reap_child(&mut self) {
@@ -986,6 +1155,7 @@ impl Engine {
         self.snapshot.has_child = self.connection.has_child();
         self.snapshot.auth_cancelling = self.connection.is_auth_cancelling();
         self.transition_state(previous, state);
+        self.sync_lifecycle_fields();
     }
 
     fn transition_state(&mut self, previous: VpnState, state: VpnState) {
@@ -1000,6 +1170,432 @@ impl Engine {
             }
             _ => {}
         }
+        self.lifecycle_transition(previous, state);
+    }
+
+    // -----------------------------------------------------------------
+    // Session lifecycle
+    // -----------------------------------------------------------------
+
+    /// Retry the connection now. A live or still-tracked tunnel is torn down
+    /// first; the new sign-in starts once it is gone.
+    pub fn retry(&mut self) {
+        let gateway = self.lifecycle.gateway_override.clone();
+        self.request_reconnect(ReconnectReason::Retry, gateway);
+    }
+
+    /// Reconnect directly to `gateway` (gpclient `--as-gateway`). The choice
+    /// is kept for later retries/auto-reconnects until the next plain
+    /// [`Engine::connect`].
+    pub fn switch_gateway(&mut self, gateway: &str) {
+        if self.backend != Backend::Gpclient {
+            let message = "switching gateways needs the gpclient backend".to_string();
+            self.push_log(message.clone());
+            self.set_error(message);
+            return;
+        }
+        let host = normalize_server(gateway);
+        if host.is_empty() {
+            self.push_log("switch gateway: no gateway selected");
+            return;
+        }
+        self.request_reconnect(ReconnectReason::SwitchGateway, Some(host));
+    }
+
+    /// "Extend session". No backend can extend in place, so this always
+    /// re-authenticates: disconnect, then sign in again (brief downtime).
+    pub fn extend_session(&mut self) {
+        let gateway = self.lifecycle.gateway_override.clone();
+        self.request_reconnect(ReconnectReason::ExtendSession, gateway);
+    }
+
+    /// Remove the active backend's cached sign-in data and any cookie this
+    /// engine still holds for a pending sudo step. Frontends must confirm
+    /// with the user first.
+    pub fn clear_credentials(&mut self) -> Result<CredentialClearReport, String> {
+        if self.connection.sudo_action() == Some(SudoAction::Connect) {
+            self.connection.cancel_sudo();
+            self.pending_connect_target = None;
+            self.sudo_inflight = None;
+            self.push_log("pending sign-in cookie discarded");
+            self.sync_state();
+        }
+        let backend = match self.backend {
+            Backend::Gpclient => self.backends.gpclient().clone(),
+            Backend::Official => self.backends.official().clone(),
+            Backend::None => {
+                let message = "no backend installed; nothing to clear".to_string();
+                self.push_log(message.clone());
+                return Err(message);
+            }
+        };
+        match backend.clear_credentials() {
+            Ok(report) => {
+                for path in &report.removed {
+                    self.push_log(format!("removed {}", path.display()));
+                }
+                for (path, error) in &report.failed {
+                    self.push_log(format!("could not remove {}: {error}", path.display()));
+                }
+                for note in &report.notes {
+                    self.push_log(note.clone());
+                }
+                self.push_log(format!("Clear credentials: {}", report.summary()));
+                self.events.push_back(EngineEvent::CredentialsCleared {
+                    removed: report.removed.len(),
+                    failed: report.failed.len(),
+                });
+                Ok(report)
+            }
+            Err(error) => {
+                let message = format!("clear credentials: {error}");
+                self.push_log(message.clone());
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// [`Engine::clear_credentials`], then [`Engine::retry`] when clearing
+    /// succeeded.
+    pub fn clear_credentials_and_retry(&mut self) {
+        if self.clear_credentials().is_ok() {
+            let gateway = self.lifecycle.gateway_override.clone();
+            self.request_reconnect(ReconnectReason::ClearCredentials, gateway);
+        }
+    }
+
+    /// Drop any pending reconnect and stop auto-reconnecting this session.
+    pub fn cancel_reconnect(&mut self) {
+        self.disarm_reconnect();
+    }
+
+    /// Feed a platform [`SystemEvent`]. With
+    /// `session.reconnect_on_network_change` enabled, a session that dropped
+    /// without the user asking reconnects as soon as the network returns or
+    /// the machine resumes. A tunnel that is still up is left alone.
+    pub fn handle_system_event(&mut self, event: SystemEvent) {
+        if !self.config.session.reconnect_on_network_change {
+            return;
+        }
+        let reason = match event {
+            SystemEvent::Suspending => {
+                self.push_log("system is suspending");
+                return;
+            }
+            SystemEvent::Resumed => {
+                self.lifecycle.resumed_at = Some(Instant::now());
+                ReconnectReason::Resumed
+            }
+            SystemEvent::NetworkUp => ReconnectReason::NetworkChanged,
+        };
+        if !self.session_was_lost() {
+            if self.connection.state() == VpnState::Connected {
+                self.push_log(format!("{}: tunnel still up", reason.label()));
+            }
+            return;
+        }
+        self.reconnect_now(reason);
+    }
+
+    /// Latest session lifetime reported by the backend.
+    pub fn session_info(&self) -> Option<&SessionInfo> {
+        self.lifecycle.session.as_ref()
+    }
+
+    fn session_was_lost(&self) -> bool {
+        self.lifecycle.armed
+            && self.lifecycle.established
+            && matches!(
+                self.connection.state(),
+                VpnState::Disconnected | VpnState::Error
+            )
+            && !self.connection.has_child()
+            && self.connection.auth_cancel_reason().is_none()
+    }
+
+    fn reconnect_now(&mut self, reason: ReconnectReason) {
+        let planned = PlannedReconnect {
+            reason,
+            attempt: self.lifecycle.attempt,
+            gateway: self.lifecycle.gateway_override.clone(),
+        };
+        self.push_log(format!("{}: reconnecting the dropped session", reason.label()));
+        self.lifecycle.scheduled = Some((Instant::now(), planned));
+        self.check_reconnect(Instant::now());
+    }
+
+    fn request_reconnect(&mut self, reason: ReconnectReason, gateway: Option<String>) {
+        if self.backend == Backend::None {
+            self.push_log("no backend installed: install globalprotect or globalprotect-openconnect");
+            return;
+        }
+        let state = self.connection.state();
+        if state.is_busy() || self.connection.auth_cancel_reason().is_some() {
+            self.push_log(format!(
+                "{}: wait for the current operation to finish",
+                reason.label()
+            ));
+            return;
+        }
+        self.lifecycle.armed = true;
+        self.lifecycle.attempt = 0;
+        self.lifecycle.scheduled = None;
+        self.lifecycle.gateway_override = gateway.clone();
+        let planned = PlannedReconnect {
+            reason,
+            attempt: 0,
+            gateway,
+        };
+        if self.connection.has_child() || state == VpnState::Connected {
+            self.lifecycle.after_teardown = Some(planned);
+            self.push_log(format!(
+                "{}: disconnecting first, then signing in again",
+                reason.label()
+            ));
+            match self.backend {
+                Backend::Gpclient => self.start_gpclient_disconnect(),
+                Backend::Official => self.start_official_disconnect(),
+                Backend::None => {}
+            }
+        } else {
+            self.lifecycle.after_teardown = None;
+            self.start_planned(planned);
+        }
+        self.sync_lifecycle_fields();
+    }
+
+    fn start_planned(&mut self, planned: PlannedReconnect) {
+        self.lifecycle.gateway_override = planned.gateway.clone();
+        self.push_log(format!("Reconnecting ({})", planned.reason.label()));
+        self.events.push_back(EngineEvent::Reconnecting {
+            reason: planned.reason,
+            attempt: planned.attempt,
+        });
+        self.begin_connect();
+    }
+
+    fn check_reconnect(&mut self, now: Instant) {
+        if !matches!(&self.lifecycle.scheduled, Some((at, _)) if *at <= now) {
+            return;
+        }
+        let Some((_, planned)) = self.lifecycle.scheduled.take() else {
+            return;
+        };
+        if self.connection.is_active()
+            || self.connection.has_child()
+            || self.connection.auth_cancel_reason().is_some()
+        {
+            self.push_log("reconnect skipped: a connection is already in progress");
+        } else {
+            self.start_planned(planned);
+        }
+        self.sync_lifecycle_fields();
+    }
+
+    fn disarm_reconnect(&mut self) {
+        let teardown = self.lifecycle.after_teardown.take().is_some();
+        let scheduled = self.lifecycle.scheduled.take().is_some();
+        self.lifecycle.armed = false;
+        self.lifecycle.established = false;
+        self.lifecycle.attempt = 0;
+        if teardown || scheduled {
+            self.push_log("pending reconnect cancelled");
+            self.events.push_back(EngineEvent::ReconnectCancelled);
+        }
+        self.sync_lifecycle_fields();
+    }
+
+    fn lifecycle_transition(&mut self, previous: VpnState, state: VpnState) {
+        if previous == VpnState::Connected || state == VpnState::Connected {
+            // A new or ended tunnel: forget the old lifetime and warnings.
+            self.lifecycle.session = None;
+            self.lifecycle.warned = None;
+        }
+        if state == VpnState::Connected {
+            if self.lifecycle.armed {
+                self.lifecycle.established = true;
+            }
+            self.lifecycle.attempt = 0;
+            return;
+        }
+        if !matches!(state, VpnState::Disconnected | VpnState::Error) {
+            return;
+        }
+        if let Some(planned) = self.lifecycle.after_teardown.take() {
+            if state == VpnState::Disconnected {
+                self.lifecycle.scheduled = Some((Instant::now(), planned));
+            } else {
+                self.push_log("reconnect abandoned: the tunnel could not be stopped");
+            }
+            return;
+        }
+        if !previous.is_active() || !self.lifecycle.armed || !self.lifecycle.established {
+            return;
+        }
+        let resumed_recently = self
+            .lifecycle.resumed_at
+            .is_some_and(|at| at.elapsed() <= RESUME_RECONNECT_WINDOW);
+        if resumed_recently && self.config.session.reconnect_on_network_change {
+            self.lifecycle.resumed_at = None;
+            let planned = PlannedReconnect {
+                reason: ReconnectReason::Resumed,
+                attempt: self.lifecycle.attempt,
+                gateway: self.lifecycle.gateway_override.clone(),
+            };
+            self.push_log("tunnel dropped after resume; reconnecting");
+            self.lifecycle.scheduled = Some((Instant::now(), planned));
+        } else if self.config.session.auto_reconnect {
+            self.schedule_auto_reconnect();
+        }
+    }
+
+    fn schedule_auto_reconnect(&mut self) {
+        let attempt = self.lifecycle.attempt + 1;
+        match session::reconnect_delay(attempt) {
+            Some(delay) => {
+                self.lifecycle.attempt = attempt;
+                let planned = PlannedReconnect {
+                    reason: ReconnectReason::AutoReconnect,
+                    attempt,
+                    gateway: self.lifecycle.gateway_override.clone(),
+                };
+                self.lifecycle.scheduled = Some((Instant::now() + delay, planned));
+                self.push_log(format!(
+                    "Connection lost; reconnecting in {}s (attempt {attempt}/{MAX_RECONNECT_ATTEMPTS})",
+                    delay.as_secs()
+                ));
+                self.events.push_back(EngineEvent::ReconnectScheduled {
+                    reason: ReconnectReason::AutoReconnect,
+                    attempt,
+                    delay,
+                });
+            }
+            None => {
+                let attempts = self.lifecycle.attempt;
+                self.lifecycle.attempt = 0;
+                self.lifecycle.established = false;
+                self.push_log(format!(
+                    "Auto-reconnect gave up after {attempts} attempts"
+                ));
+                self.events
+                    .push_back(EngineEvent::ReconnectGaveUp { attempts });
+            }
+        }
+    }
+
+    fn check_session_expiry(&mut self, now: SystemTime) {
+        if self.connection.state() != VpnState::Connected {
+            return;
+        }
+        let Some(expires_at) = self.lifecycle.session.as_ref().map(|info| info.expires_at) else {
+            return;
+        };
+        let remaining = expires_at.duration_since(now).unwrap_or(Duration::ZERO);
+        let Some(warning) = ExpiryWarning::for_remaining(remaining) else {
+            return;
+        };
+        if self.lifecycle.warned.is_some_and(|sent| sent >= warning) {
+            return;
+        }
+        self.lifecycle.warned = Some(warning);
+        self.push_log(format!(
+            "Session expires in {}",
+            session::format_remaining(remaining)
+        ));
+        self.events.push_back(EngineEvent::SessionExpiring {
+            warning,
+            expires_at,
+        });
+    }
+
+    /// Pull the session lifetime and gateway names from the backend after a
+    /// poll. The lifetime is only trusted for a tunnel this engine owns, so a
+    /// stale log from another run cannot invent an expiry time.
+    fn refresh_session_details(&mut self) {
+        let state = self.connection.state();
+        let backend = match self.backend {
+            Backend::Gpclient => Some(self.backends.gpclient().clone()),
+            Backend::Official => Some(self.backends.official().clone()),
+            Backend::None => None,
+        };
+        if let Some(backend) = backend {
+            let owned = self.connection.has_child() || self.backend == Backend::Official;
+            if state == VpnState::Connected && owned && self.lifecycle.session.is_none() {
+                if let Some(info) = backend
+                    .session_info()
+                    .filter(|info| info.expires_at > SystemTime::now())
+                {
+                    if let Ok(remaining) = info.expires_at.duration_since(SystemTime::now()) {
+                        self.push_log(format!(
+                            "Session lifetime: expires in {}{}",
+                            session::format_remaining(remaining),
+                            if info.gateway_allows_extension {
+                                " (gateway allows extension)"
+                            } else {
+                                ""
+                            }
+                        ));
+                    }
+                    self.lifecycle.session = Some(info);
+                }
+            }
+            if self.lifecycle.gateways_loaded_for != Some(state) {
+                self.lifecycle.gateways_loaded_for = Some(state);
+                for gateway in backend.known_gateways() {
+                    if !self
+                        .lifecycle
+                        .known_gateways
+                        .iter()
+                        .any(|known| known.host == gateway.host)
+                    {
+                        self.lifecycle.known_gateways.push(gateway);
+                    }
+                }
+            }
+        }
+        self.sync_lifecycle_fields();
+        self.check_session_expiry(SystemTime::now());
+    }
+
+    fn gateway_choices(&self) -> Vec<GatewayInfo> {
+        let mut gateways = self.lifecycle.known_gateways.clone();
+        for (name, host) in [
+            ("Configured gateway", self.config.gateway()),
+            ("Portal host", self.config.portal()),
+        ] {
+            let host = normalize_server(host);
+            if !host.is_empty() && !gateways.iter().any(|known| known.host == host) {
+                gateways.push(GatewayInfo {
+                    name: name.to_string(),
+                    host,
+                });
+            }
+        }
+        gateways
+    }
+
+    fn sync_lifecycle_fields(&mut self) {
+        let connected = self.connection.state() == VpnState::Connected;
+        self.snapshot.session_expires_at = self
+            .lifecycle
+            .session
+            .as_ref()
+            .filter(|_| connected)
+            .map(|info| info.expires_at);
+        let status = |planned: &PlannedReconnect, at: Option<Instant>| ReconnectStatus {
+            reason: planned.reason,
+            attempt: planned.attempt,
+            max_attempts: MAX_RECONNECT_ATTEMPTS,
+            at,
+        };
+        self.snapshot.reconnect = match (&self.lifecycle.scheduled, &self.lifecycle.after_teardown) {
+            (Some((at, planned)), _) => Some(status(planned, Some(*at))),
+            (None, Some(planned)) => Some(status(planned, None)),
+            (None, None) => None,
+        };
+        self.snapshot.known_gateways = self.gateway_choices();
+        self.snapshot.can_switch_gateway = self.backend == Backend::Gpclient;
+        self.snapshot.can_clear_credentials = self.backend == Backend::Gpclient;
     }
 
     fn push_log(&mut self, message: impl Into<String>) {
@@ -1999,7 +2595,12 @@ mod tests {
         gpclient.set_snapshot(client_snapshot("Connected", None));
         engine.refresh();
         assert_eq!(engine.snapshot().state, VpnState::Connected);
-        assert_eq!(gpclient.calls(), vec![FakeCall::Snapshot]);
+        // The poll also refreshes gateway names once per state; the session
+        // lifetime is only read for a tunnel this engine owns.
+        assert_eq!(
+            gpclient.calls(),
+            vec![FakeCall::Snapshot, FakeCall::KnownGateways]
+        );
     }
 
     #[test]
@@ -2112,5 +2713,530 @@ mod tests {
             .iter()
             .any(|event| matches!(event, EngineEvent::AuthStarted)));
         assert!(!engine.snapshot().auth_cancelling);
+    }
+
+    // -----------------------------------------------------------------
+    // Session lifecycle
+    // -----------------------------------------------------------------
+
+    fn session_expiring(events: &[EngineEvent]) -> Vec<ExpiryWarning> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::SessionExpiring { warning, .. } => Some(*warning),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn scheduled(events: &[EngineEvent]) -> Vec<(u32, Duration)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::ReconnectScheduled { attempt, delay, .. } => Some((*attempt, *delay)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn info_expiring_in(remaining: Duration) -> SessionInfo {
+        SessionInfo {
+            expires_at: SystemTime::now() + remaining,
+            lifetime: Some(Duration::from_secs(3600)),
+            warning_prior: None,
+            gateway_allows_extension: false,
+        }
+    }
+
+    /// Official fake engine that connected through `connect()`, so the
+    /// session is armed and established. Events are drained.
+    fn connected_official_engine() -> (Engine, Arc<FakeBackend>) {
+        let (mut engine, official, _gpclient) = test_engine_with_fakes(Backend::Official);
+        official.set_connect_result(Ok(vec![]));
+        official.set_disconnect_result(Ok(vec![]));
+        engine.connect();
+        wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        });
+        official.clear_calls();
+        (engine, official)
+    }
+
+    /// Simulate the tunnel dying on its own (e.g. gpclient exited non-zero).
+    fn drop_tunnel(engine: &mut Engine) -> Vec<EngineEvent> {
+        engine.connection.failed();
+        engine.sync_state();
+        engine.take_events()
+    }
+
+    #[test]
+    fn session_expiry_emits_ten_and_two_minute_warnings_once() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.connected();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.lifecycle.session = Some(info_expiring_in(Duration::from_secs(3600)));
+        engine.sync_lifecycle_fields();
+        assert!(engine.snapshot().session_expires_at.is_some());
+        let expires_at = engine.lifecycle.session.as_ref().unwrap().expires_at;
+
+        engine.check_session_expiry(expires_at - Duration::from_secs(11 * 60));
+        assert!(session_expiring(&engine.take_events()).is_empty());
+
+        engine.check_session_expiry(expires_at - Duration::from_secs(9 * 60));
+        let events = engine.take_events();
+        assert_eq!(session_expiring(&events), vec![ExpiryWarning::TenMinutes]);
+        assert!(events.contains(&EngineEvent::SessionExpiring {
+            warning: ExpiryWarning::TenMinutes,
+            expires_at,
+        }));
+        engine.check_session_expiry(expires_at - Duration::from_secs(8 * 60));
+        assert!(session_expiring(&engine.take_events()).is_empty());
+
+        engine.check_session_expiry(expires_at - Duration::from_secs(90));
+        assert_eq!(
+            session_expiring(&engine.take_events()),
+            vec![ExpiryWarning::TwoMinutes]
+        );
+        engine.check_session_expiry(expires_at - Duration::from_secs(30));
+        assert!(session_expiring(&engine.take_events()).is_empty());
+
+        // Leaving Connected forgets the lifetime and the warnings.
+        engine.connection.disconnected();
+        engine.sync_state();
+        assert!(engine.lifecycle.session.is_none());
+        assert!(engine.snapshot().session_expires_at.is_none());
+    }
+
+    #[test]
+    fn late_first_observation_emits_only_the_most_urgent_warning() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.connection.connected();
+        engine.sync_state();
+        engine.take_events();
+        engine.lifecycle.session = Some(info_expiring_in(Duration::from_secs(60)));
+
+        engine.check_session_expiry(SystemTime::now());
+        assert_eq!(
+            session_expiring(&engine.take_events()),
+            vec![ExpiryWarning::TwoMinutes]
+        );
+        engine.check_session_expiry(SystemTime::now());
+        assert!(session_expiring(&engine.take_events()).is_empty());
+    }
+
+    #[test]
+    fn refresh_reads_the_session_lifetime_for_an_owned_tunnel() {
+        let (mut engine, official) = connected_official_engine();
+        official.set_snapshot(Snapshot {
+            backend: Backend::Official,
+            ..client_snapshot("Connected", None)
+        });
+        official.set_session_info(Some(info_expiring_in(Duration::from_secs(5 * 60))));
+
+        engine.refresh();
+        let events = engine.take_events();
+
+        assert!(engine.snapshot().session_expires_at.is_some());
+        assert!(official.calls().contains(&FakeCall::SessionInfo));
+        // Already inside the 10 minute window on first sight.
+        assert_eq!(session_expiring(&events), vec![ExpiryWarning::TenMinutes]);
+
+        // An expired lifetime from a stale log is ignored.
+        let (mut stale, official) = connected_official_engine();
+        official.set_snapshot(Snapshot {
+            backend: Backend::Official,
+            ..client_snapshot("Connected", None)
+        });
+        official.set_session_info(Some(SessionInfo {
+            expires_at: SystemTime::now() - Duration::from_secs(1),
+            ..info_expiring_in(Duration::ZERO)
+        }));
+        stale.refresh();
+        assert!(stale.snapshot().session_expires_at.is_none());
+    }
+
+    #[test]
+    fn unexpected_drop_does_not_reconnect_unless_opted_in() {
+        let (mut engine, official) = connected_official_engine();
+        assert!(!engine.config.session.auto_reconnect);
+
+        let events = drop_tunnel(&mut engine);
+
+        assert!(scheduled(&events).is_empty());
+        assert!(engine.snapshot().reconnect.is_none());
+        assert!(official.calls().is_empty());
+    }
+
+    #[test]
+    fn auto_reconnect_backs_off_and_gives_up() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+        official.set_connect_result(Err(BackendError::failed("gateway unreachable")));
+
+        let events = drop_tunnel(&mut engine);
+        assert_eq!(scheduled(&events), vec![(1, Duration::from_secs(5))]);
+        let status = engine.snapshot().reconnect.expect("pending reconnect");
+        assert_eq!(status.reason, ReconnectReason::AutoReconnect);
+        assert_eq!((status.attempt, status.max_attempts), (1, 5));
+
+        // Nothing happens before the backoff elapses.
+        engine.check_reconnect(Instant::now());
+        assert!(official.calls().is_empty());
+
+        let expected = [10, 20, 40, 60];
+        for (index, delay) in expected.iter().enumerate() {
+            let attempt = index as u32 + 1;
+            engine.check_reconnect(Instant::now() + Duration::from_secs(61));
+            let events = wait_for_events(&mut engine, |events| {
+                events
+                    .iter()
+                    .any(|event| matches!(event, EngineEvent::ReconnectScheduled { .. }))
+            });
+            assert!(events.contains(&EngineEvent::Reconnecting {
+                reason: ReconnectReason::AutoReconnect,
+                attempt,
+            }));
+            assert_eq!(
+                scheduled(&events),
+                vec![(attempt + 1, Duration::from_secs(*delay))]
+            );
+        }
+
+        engine.check_reconnect(Instant::now() + Duration::from_secs(61));
+        let events = wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::ReconnectGaveUp { .. }))
+        });
+        assert!(events.contains(&EngineEvent::ReconnectGaveUp { attempts: 5 }));
+        assert!(engine.snapshot().reconnect.is_none());
+        let connects = official
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, FakeCall::Connect { .. }))
+            .count();
+        assert_eq!(connects, 5);
+    }
+
+    #[test]
+    fn successful_auto_reconnect_resets_the_backoff() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+
+        drop_tunnel(&mut engine);
+        engine.check_reconnect(Instant::now() + Duration::from_secs(6));
+        wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        });
+        assert_eq!(engine.lifecycle.attempt, 0);
+
+        official.set_connect_result(Err(BackendError::failed("down")));
+        let events = drop_tunnel(&mut engine);
+        assert_eq!(scheduled(&events), vec![(1, Duration::from_secs(5))]);
+    }
+
+    #[test]
+    fn user_disconnect_never_auto_reconnects() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+
+        engine.disconnect();
+        let events = wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Disconnected)
+        });
+
+        assert!(scheduled(&events).is_empty());
+        assert!(engine.snapshot().reconnect.is_none());
+        engine.check_reconnect(Instant::now() + Duration::from_secs(120));
+        assert_eq!(official.calls(), vec![FakeCall::Disconnect]);
+    }
+
+    #[test]
+    fn user_cancel_drops_a_pending_reconnect() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+        drop_tunnel(&mut engine);
+        assert!(engine.snapshot().reconnect.is_some());
+
+        engine.cancel_auth();
+        let events = engine.take_events();
+
+        assert!(events.contains(&EngineEvent::ReconnectCancelled));
+        assert!(engine.snapshot().reconnect.is_none());
+        engine.check_reconnect(Instant::now() + Duration::from_secs(120));
+        assert!(official.calls().is_empty());
+    }
+
+    #[test]
+    fn cancelling_an_auto_reconnect_sign_in_stops_the_cycle() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+        official.set_connect_result(Err(BackendError::Cancelled));
+        drop_tunnel(&mut engine);
+
+        engine.check_reconnect(Instant::now() + Duration::from_secs(6));
+        assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+        engine.cancel_auth();
+        let events = wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::StateChanged(VpnState::Disconnected))
+        });
+
+        // The unchanged cancel path finished the sign-in; no new attempt.
+        assert!(events.contains(&EngineEvent::Log("Authentication cancelled".to_string())));
+        assert!(scheduled(&events).is_empty());
+        assert!(engine.snapshot().reconnect.is_none());
+        assert!(!engine.lifecycle.armed);
+    }
+
+    #[test]
+    fn turning_auto_reconnect_off_drops_a_pending_attempt() {
+        let (mut engine, _official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+        drop_tunnel(&mut engine);
+        assert!(engine.snapshot().reconnect.is_some());
+
+        let config = config_with("official");
+        engine.replace_config(config);
+
+        assert!(engine.snapshot().reconnect.is_none());
+    }
+
+    #[test]
+    fn retry_while_connected_disconnects_then_signs_in_again() {
+        let (mut engine, official) = connected_official_engine();
+
+        engine.retry();
+        assert_eq!(engine.snapshot().state, VpnState::Disconnecting);
+        let pending = engine.snapshot().reconnect.expect("reconnect after teardown");
+        assert_eq!(pending.reason, ReconnectReason::Retry);
+        assert_eq!(pending.at, None);
+
+        let events = wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        });
+        assert!(events.contains(&EngineEvent::Disconnected));
+        assert!(events.contains(&EngineEvent::Reconnecting {
+            reason: ReconnectReason::Retry,
+            attempt: 0,
+        }));
+        assert_eq!(
+            official.calls(),
+            vec![
+                FakeCall::Disconnect,
+                FakeCall::Connect {
+                    portal: "vpn.example.com".to_string(),
+                    username: "alice".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn extend_session_reauthenticates_and_a_failed_teardown_abandons_it() {
+        let (mut engine, official) = connected_official_engine();
+        official.set_disconnect_result(Err(BackendError::failed("busy")));
+
+        engine.extend_session();
+        let events = wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_)))
+        });
+
+        assert!(events.contains(&EngineEvent::Log(
+            "reconnect abandoned: the tunnel could not be stopped".to_string()
+        )));
+        assert!(engine.snapshot().reconnect.is_none());
+        assert_eq!(official.calls(), vec![FakeCall::Disconnect]);
+    }
+
+    #[test]
+    fn switch_gateway_signs_in_directly_to_the_chosen_gateway() {
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        engine.config.set_mode(ConnectMode::Portal);
+        gpclient.set_gpclient_auth_result(Err(BackendError::failed("no browser")));
+        gpclient.set_known_gateways(vec![GatewayInfo {
+            name: "Backup".to_string(),
+            host: "gw2.example.com".to_string(),
+        }]);
+        engine.refresh();
+        let hosts: Vec<String> = engine
+            .snapshot()
+            .known_gateways
+            .iter()
+            .map(|gateway| gateway.host.clone())
+            .collect();
+        assert_eq!(
+            hosts,
+            vec!["gw2.example.com", "gw.example.com", "vpn.example.com"]
+        );
+        assert!(engine.snapshot().can_switch_gateway);
+        engine.take_events();
+
+        engine.switch_gateway("https://gw2.example.com/");
+        let events = wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_)))
+        });
+        assert!(events.contains(&EngineEvent::Reconnecting {
+            reason: ReconnectReason::SwitchGateway,
+            attempt: 0,
+        }));
+        assert!(gpclient.calls().contains(&FakeCall::GpclientAuth {
+            host: "gw2.example.com".to_string(),
+        }));
+
+        // Retry keeps the switched gateway; a plain Connect forgets it.
+        engine.retry();
+        wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_)))
+        });
+        engine.connect();
+        wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_)))
+        });
+        let hosts: Vec<String> = gpclient
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                FakeCall::GpclientAuth { host } => Some(host),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            hosts,
+            vec!["gw2.example.com", "gw2.example.com", "vpn.example.com"]
+        );
+    }
+
+    #[test]
+    fn switch_gateway_is_refused_for_the_official_backend() {
+        let (mut engine, official, _gpclient) = test_engine_with_fakes(Backend::Official);
+        engine.switch_gateway("gw2.example.com");
+        assert!(engine.snapshot().error.is_some());
+        assert!(official.calls().is_empty());
+        assert!(!engine.snapshot().can_switch_gateway);
+    }
+
+    #[test]
+    fn clear_credentials_and_retry_clears_then_reconnects() {
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        gpclient.set_clear_credentials_result(Ok(CredentialClearReport {
+            removed: vec![std::path::PathBuf::from("/home/u/.local/share/com.yuezk.gpauth")],
+            failed: Vec::new(),
+            notes: Vec::new(),
+        }));
+        gpclient.set_gpclient_auth_result(Err(BackendError::failed("no browser")));
+
+        engine.clear_credentials_and_retry();
+        let events = wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_)))
+        });
+
+        assert!(events.contains(&EngineEvent::CredentialsCleared {
+            removed: 1,
+            failed: 0,
+        }));
+        assert!(events.contains(&EngineEvent::Reconnecting {
+            reason: ReconnectReason::ClearCredentials,
+            attempt: 0,
+        }));
+        let calls = gpclient.calls();
+        let cleared = calls
+            .iter()
+            .position(|call| *call == FakeCall::ClearCredentials)
+            .unwrap();
+        let auth = calls
+            .iter()
+            .position(|call| matches!(call, FakeCall::GpclientAuth { .. }))
+            .unwrap();
+        assert!(cleared < auth);
+    }
+
+    #[test]
+    fn clear_credentials_discards_a_held_cookie_and_failures_do_not_retry() {
+        let (mut engine, official, _gpclient) = test_engine_with_fakes(Backend::Official);
+        engine.clear_credentials_and_retry();
+        assert!(official.calls().contains(&FakeCall::ClearCredentials));
+        assert!(!official
+            .calls()
+            .iter()
+            .any(|call| matches!(call, FakeCall::Connect { .. })));
+
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        gpclient.set_clear_credentials_result(Ok(CredentialClearReport::default()));
+        engine.begin_sudo_connect("cookie".to_string());
+        engine.take_events();
+        engine.clear_credentials().expect("cleared");
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(engine.connection.sudo_action().is_none());
+    }
+
+    #[test]
+    fn network_up_reconnects_only_a_dropped_session_when_enabled() {
+        let (mut engine, official) = connected_official_engine();
+
+        // Still connected: nothing to do even when enabled.
+        engine.config.session.reconnect_on_network_change = true;
+        engine.handle_system_event(SystemEvent::NetworkUp);
+        assert!(official.calls().is_empty());
+
+        drop_tunnel(&mut engine);
+        engine.config.session.reconnect_on_network_change = false;
+        engine.handle_system_event(SystemEvent::NetworkUp);
+        assert!(official.calls().is_empty());
+
+        engine.config.session.reconnect_on_network_change = true;
+        engine.handle_system_event(SystemEvent::NetworkUp);
+        let events = wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        });
+        assert!(events.contains(&EngineEvent::Reconnecting {
+            reason: ReconnectReason::NetworkChanged,
+            attempt: 0,
+        }));
+    }
+
+    #[test]
+    fn network_up_after_a_user_disconnect_does_nothing() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.reconnect_on_network_change = true;
+        engine.disconnect();
+        wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Disconnected)
+        });
+        official.clear_calls();
+
+        engine.handle_system_event(SystemEvent::Resumed);
+        engine.handle_system_event(SystemEvent::NetworkUp);
+        assert!(official.calls().is_empty());
+    }
+
+    #[test]
+    fn a_drop_right_after_resume_reconnects_immediately() {
+        let (mut engine, official) = connected_official_engine();
+        engine.config.session.reconnect_on_network_change = true;
+
+        engine.handle_system_event(SystemEvent::Suspending);
+        engine.handle_system_event(SystemEvent::Resumed);
+        assert!(official.calls().is_empty(), "tunnel still up after resume");
+
+        let mut events = drop_tunnel(&mut engine);
+        events.extend(wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        }));
+        assert!(events.contains(&EngineEvent::Reconnecting {
+            reason: ReconnectReason::Resumed,
+            attempt: 0,
+        }));
     }
 }

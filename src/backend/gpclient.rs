@@ -11,6 +11,10 @@ use crate::platform::{
     Platform, PrivilegeError, ProcessError, ProcessInfo, SpawnOptions, SpawnSpec, SpawnStdio,
     ToolId,
 };
+use crate::session::{
+    clear_credential_locations, parse_gpclient_gateways, parse_gpclient_session_info,
+    CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo,
+};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,8 @@ const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Log lines scanned for gateway names while a tunnel is up.
 const GATEWAY_LOG_LINES: usize = 400;
 const GPCLIENT_START_GRACE: Duration = Duration::from_millis(500);
+/// Log lines scanned for session lifetime and gateway names.
+const SESSION_LOG_SCAN_LINES: usize = 2000;
 
 /// Linux gpclient/gpauth backend.
 pub struct GpclientBackend {
@@ -533,6 +539,52 @@ impl GpclientBackend {
         self.platform.paths.gpclient_log_file()
     }
 
+    /// Session lifetime from the `VPN session info:` line gpclient 3.x logs
+    /// once the tunnel is up. Older gpclient versions do not log it.
+    pub fn session_info(&self) -> Option<SessionInfo> {
+        let path = self.gpclient_log_path()?;
+        let lines = read_log_tail(&path, SESSION_LOG_SCAN_LINES).ok()?;
+        parse_gpclient_session_info(&lines)
+    }
+
+    /// Gateways gpclient tried during the last run (from its log).
+    pub fn known_gateways(&self) -> Vec<GatewayInfo> {
+        self.gpclient_log_path()
+            .and_then(|path| read_log_tail(&path, SESSION_LOG_SCAN_LINES).ok())
+            .map(|lines| parse_gpclient_gateways(&lines))
+            .unwrap_or_default()
+    }
+
+    /// User-owned sign-in caches of gpauth/gpclient. gp-tui itself never
+    /// persists cookies or passwords (the cookie lives only in memory and on
+    /// gpclient's stdin), and neither tool uses the desktop keyring.
+    pub fn credential_locations(&self) -> Vec<CredentialLocation> {
+        let paths = &self.platform.paths;
+        [
+            (
+                paths.gpauth_data_dir(),
+                "gpauth embedded-browser cookies and site data",
+            ),
+            (paths.gpauth_cache_dir(), "gpauth embedded-browser cache"),
+            (
+                paths.gpclient_cookie_cache_file(),
+                "gpclient remembered portal cookie",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(path, description)| path.map(|path| CredentialLocation { path, description }))
+        .collect()
+    }
+
+    pub fn clear_credentials(&self) -> CredentialClearReport {
+        let mut report = clear_credential_locations(&self.credential_locations());
+        report.notes.push(
+            "Your external browser keeps its own SSO session; sign out there to force a fresh login."
+                .to_string(),
+        );
+        report
+    }
+
     pub fn gpclient_log_tail(&self, max: usize) -> Result<Vec<String>, BackendError> {
         let path = self
             .gpclient_log_path()
@@ -611,6 +663,22 @@ impl VpnBackend for GpclientBackend {
 
     fn gpclient_log_tail(&self, max: usize) -> Result<Vec<String>, BackendError> {
         GpclientBackend::gpclient_log_tail(self, max)
+    }
+
+    fn session_info(&self) -> Option<SessionInfo> {
+        GpclientBackend::session_info(self)
+    }
+
+    fn known_gateways(&self) -> Vec<GatewayInfo> {
+        GpclientBackend::known_gateways(self)
+    }
+
+    fn credential_locations(&self) -> Vec<CredentialLocation> {
+        GpclientBackend::credential_locations(self)
+    }
+
+    fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
+        Ok(GpclientBackend::clear_credentials(self))
     }
 }
 

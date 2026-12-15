@@ -9,7 +9,7 @@
 
 use crate::client::{self, Backend, BackendPreference, Details};
 use crate::config::{ClientOs, Config, ConnectMode, ConnectTarget};
-use crate::connection::{AuthCancelReason, ChildGuard, Connection, SudoAction};
+use crate::connection::{AuthCancelReason, ChildGuard, Connection, ReconcileOutcome, SudoAction};
 use crate::model::VpnState;
 use std::collections::VecDeque;
 use std::fmt;
@@ -324,11 +324,24 @@ impl Engine {
 
         match self.connection.state() {
             VpnState::Connecting if self.connection.has_child() => {
-                if self.connection.cancel_connecting() {
+                if let Some(report) = self.connection.cancel_connecting_with_report() {
                     self.pending_connect_target = None;
                     self.sudo_inflight = None;
                     self.push_log("Connection cancelled");
                     self.sync_state();
+                    if !report.survivors.is_empty() {
+                        let pids = report
+                            .survivors
+                            .iter()
+                            .map(|identity| identity.pid.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let message = format!(
+                            "gpclient process {pids} survived cancellation; stop it manually or retry"
+                        );
+                        self.push_log(message.clone());
+                        self.set_error(message);
+                    }
                 }
                 return;
             }
@@ -337,6 +350,10 @@ impl Engine {
                 self.sudo_inflight = None;
                 match self.backend {
                     Backend::Gpclient => {
+                        // Remember the verified tunnel process before asking
+                        // the backend to disconnect so stale polls for it
+                        // cannot bounce the UI back to Connecting.
+                        self.connection.suppress_stale_polls();
                         self.push_log("Cancelling connection...");
                         self.start_gpclient_disconnect();
                     }
@@ -769,7 +786,11 @@ impl Engine {
         self.backend = snapshot.backend;
         let poll_state = VpnState::from_snapshot(&snapshot.status);
         let gpclient_running = snapshot.backend == Backend::Gpclient && self.connection.has_child();
-        self.connection.reconcile(poll_state, gpclient_running);
+        let reconcile = self.connection.reconcile_snapshot(
+            poll_state,
+            gpclient_running,
+            snapshot.tunnel_process,
+        );
 
         let mut mapped =
             EngineSnapshot::from_client_snapshot(&self.config, self.preference, &snapshot);
@@ -795,6 +816,15 @@ impl Engine {
                 }
                 self.connection.set_poll_error(None);
             }
+        }
+        if let ReconcileOutcome::PersistentStoppedTunnel(identity) = reconcile {
+            let message = format!(
+                "gpclient process {} is still running after stop; retry or stop it manually",
+                identity.pid
+            );
+            self.push_log(message.clone());
+            mapped.error = Some(message.clone());
+            self.events.push_back(EngineEvent::Error(message));
         }
         mapped.state = self.connection.state();
         mapped.has_child = self.connection.has_child();
@@ -938,7 +968,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::{ChildGuard, SudoAction};
+    use crate::connection::{ChildGuard, ProcessIdentity, SudoAction};
     use std::path::Path;
     use std::process::Command;
 
@@ -980,6 +1010,7 @@ mod tests {
             },
             gpa_active: true,
             error: None,
+            tunnel_process: None,
         }
     }
 
@@ -1009,7 +1040,36 @@ mod tests {
             details: Details::default(),
             gpa_active: false,
             error: error.map(str::to_string),
+            tunnel_process: None,
         }
+    }
+
+    fn client_snapshot_with_tunnel(
+        status: &str,
+        tunnel_process: Option<ProcessIdentity>,
+    ) -> client::Snapshot {
+        let mut snapshot = client_snapshot(status, None);
+        snapshot.tunnel_process = tunnel_process;
+        snapshot
+    }
+
+    fn stopped_process(pid: u32) -> bool {
+        for _ in 0..200 {
+            if !Path::new(&format!("/proc/{pid}")).exists() {
+                return true;
+            }
+            let state = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| {
+                    stat.rsplit_once(')')
+                        .and_then(|(_, rest)| rest.trim_start().chars().next())
+                });
+            if !matches!(state, Some('R' | 'S' | 'D' | 'T')) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     #[test]
@@ -1688,5 +1748,165 @@ mod tests {
 
         assert_eq!(engine.snapshot().state, VpnState::Connected);
         assert_eq!(engine.snapshot().active_profile, "work");
+    }
+
+    #[test]
+    fn cancelling_owned_connecting_kills_a_new_session_descendant() {
+        use std::os::unix::process::CommandExt;
+
+        let mut engine = test_engine(Backend::Gpclient);
+        let pid_file = std::env::temp_dir().join(format!(
+            "gp-gui-engine-session-descendant-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pid_file);
+        let script = format!(
+            "setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
+            pid_file.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .expect("spawn fake tunnel wrapper");
+        let leader = child.id();
+        let descendant = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                if let Ok(pid) = text.trim().parse::<u32>() {
+                    break pid;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        engine
+            .connection
+            .start_gpclient(ChildGuard::new_group(child));
+        engine.sync_state();
+        engine.take_events();
+        assert_eq!(engine.snapshot().state, VpnState::Connecting);
+        assert!(engine.snapshot().has_child);
+
+        engine.cancel_auth();
+
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        assert!(!engine.snapshot().has_child);
+        assert!(stopped_process(leader));
+        assert!(stopped_process(descendant));
+        let events = engine.take_events();
+        assert!(events.contains(&EngineEvent::Log("Connection cancelled".to_string())));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    #[test]
+    fn poll_for_a_stopped_tunnel_escalates_to_explicit_error() {
+        let mut engine = test_engine(Backend::Gpclient);
+        let identity = ProcessIdentity {
+            pid: 4242,
+            start_ticks: 99,
+        };
+        engine.take_events();
+
+        engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
+        assert_eq!(engine.snapshot().state, VpnState::Connecting);
+        engine.take_events();
+
+        // Mirror the poll-derived cancel path: remember the verified tunnel
+        // process before the backend disconnect operation completes.
+        engine.connection.suppress_stale_polls();
+        engine.connection.begin_disconnect();
+        engine.sync_state();
+        engine.take_events();
+        let epoch = engine.connection.operation_epoch();
+        engine.handle_worker(WorkerMessage::GpclientDisconnected(epoch, Ok(())));
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        engine.take_events();
+
+        // Repeated stale polls for the same process never resurrect Connecting.
+        for _ in 0..3 {
+            engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
+            assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        }
+        engine.take_events();
+
+        // After the confirmation timeout the same process becomes an explicit
+        // Error instead of looping.
+        engine
+            .connection
+            .backdate_stop_suppression(Duration::from_secs(11));
+        engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
+        assert_eq!(engine.snapshot().state, VpnState::Error);
+        let events = engine.take_events();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            EngineEvent::Error(message) if message.contains("4242")
+        )));
+        assert!(events.contains(&EngineEvent::StateChanged(VpnState::Error)));
+
+        // Subsequent polls for that same process stay in Error without new
+        // state churn; a different verified tunnel process is adopted.
+        engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
+        assert_eq!(engine.snapshot().state, VpnState::Error);
+        assert!(engine.take_events().is_empty());
+
+        let other = ProcessIdentity {
+            pid: 4243,
+            start_ticks: 100,
+        };
+        engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(other)));
+        assert_eq!(engine.snapshot().state, VpnState::Connecting);
+    }
+
+    #[test]
+    fn failed_poll_derived_disconnect_stays_error_without_bouncing() {
+        let mut engine = test_engine(Backend::Gpclient);
+        let identity = ProcessIdentity {
+            pid: 5151,
+            start_ticks: 12,
+        };
+        engine.take_events();
+        engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
+        engine.take_events();
+
+        engine.connection.suppress_stale_polls();
+        engine.connection.begin_disconnect();
+        engine.sync_state();
+        engine.take_events();
+        let epoch = engine.connection.operation_epoch();
+        engine.handle_worker(WorkerMessage::GpclientDisconnected(
+            epoch,
+            Err("gpclient process 5151 is running without a valid lock file".to_string()),
+        ));
+        assert_eq!(engine.snapshot().state, VpnState::Error);
+        assert!(engine
+            .snapshot()
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("without a valid lock file")));
+        engine.take_events();
+
+        engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
+        assert_eq!(engine.snapshot().state, VpnState::Error);
+        assert!(engine.take_events().is_empty());
+    }
+
+    #[test]
+    fn replacing_config_never_starts_a_connection() {
+        let mut engine = test_engine(Backend::Gpclient);
+        engine.take_events();
+
+        engine.replace_config(config_with("gpclient"));
+
+        let events = engine.take_events();
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::AuthStarted | EngineEvent::Connected)));
+        engine.apply_client_snapshot(client_snapshot("Disconnected", None));
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+        let events = engine.take_events();
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::AuthStarted)));
+        assert!(!engine.snapshot().auth_cancelling);
     }
 }

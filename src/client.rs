@@ -1,7 +1,7 @@
 //! Backend detection, command execution and status parsing.
 
 use crate::config::{ClientOs, ConnectMode, ConnectTarget};
-use crate::connection::{AuthControl, ChildGuard};
+use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -90,6 +90,10 @@ pub struct Snapshot {
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
+    /// Verified gpclient tunnel process identity, when the backend found one.
+    /// This lets a frontend ignore polls that still describe a process it just
+    /// asked to stop, without ignoring a genuinely new external tunnel.
+    pub tunnel_process: Option<ProcessIdentity>,
 }
 
 impl Snapshot {
@@ -104,6 +108,7 @@ impl Snapshot {
                 "no usable backend for '{}'; install the official client or globalprotect-openconnect",
                 preference.as_str()
             )),
+            tunnel_process: None,
         }
     }
 }
@@ -152,6 +157,7 @@ fn official_snapshot() -> Snapshot {
                 details: Details::default(),
                 gpa_active: gpa_active(),
                 error: Some(error),
+                tunnel_process: None,
             };
         }
     };
@@ -167,15 +173,22 @@ fn official_snapshot() -> Snapshot {
         details,
         gpa_active: gpa_active(),
         error: None,
+        tunnel_process: None,
     }
 }
 
+/// gpclient's default lock path. We keep the default (rather than a private
+/// `--lock-file`) so snapshot inspection, `gpclient disconnect`, and any
+/// external CLI share the same view. gpclient creates this file only after the
+/// tunnel is established, so cancellation of a still-connecting process uses
+/// the owned process tree and disconnect probes the lock before trusting its
+/// exit status.
 const GPCLIENT_LOCK_PATH: &str = "/var/run/gpclient.lock";
 const PROBE_TIMEOUT_SECS: u64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RunningProbe {
-    Running,
+    Running(ProcessIdentity),
     NotRunning,
     Unknown(String),
 }
@@ -189,7 +202,7 @@ enum IpProbe {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ProcessProbe {
-    Gpclient,
+    Gpclient(ProcessIdentity),
     NotGpclient,
     Missing,
     Unknown(String),
@@ -204,11 +217,11 @@ fn gpclient_snapshot_at(lock_path: &Path) -> Snapshot {
     let ip = tun_ip();
 
     let (status, error, ip) = match (&running, &ip) {
-        (RunningProbe::Running, IpProbe::Found(address)) => {
+        (RunningProbe::Running(_), IpProbe::Found(address)) => {
             (gpclient_status(true, true), None, Some(address.clone()))
         }
-        (RunningProbe::Running, IpProbe::Absent) => (gpclient_status(true, false), None, None),
-        (RunningProbe::Running, IpProbe::Unknown(message)) => {
+        (RunningProbe::Running(_), IpProbe::Absent) => (gpclient_status(true, false), None, None),
+        (RunningProbe::Running(_), IpProbe::Unknown(message)) => {
             ("Unknown", Some(message.clone()), None)
         }
         (RunningProbe::NotRunning, _) => {
@@ -217,6 +230,10 @@ fn gpclient_snapshot_at(lock_path: &Path) -> Snapshot {
             ("Disconnected", None, None)
         }
         (RunningProbe::Unknown(message), _) => ("Unknown", Some(message.clone()), None),
+    };
+    let tunnel_process = match &running {
+        RunningProbe::Running(identity) => Some(*identity),
+        _ => None,
     };
 
     Snapshot {
@@ -230,6 +247,7 @@ fn gpclient_snapshot_at(lock_path: &Path) -> Snapshot {
         },
         gpa_active: false,
         error,
+        tunnel_process,
     }
 }
 
@@ -256,7 +274,7 @@ fn gpclient_running(lock_path: &Path) -> RunningProbe {
     match std::fs::read_to_string(lock_path) {
         Ok(text) => match lock_pid(&text) {
             Some(pid) => match inspect_process(pid) {
-                ProcessProbe::Gpclient => RunningProbe::Running,
+                ProcessProbe::Gpclient(identity) => RunningProbe::Running(identity),
                 ProcessProbe::NotGpclient | ProcessProbe::Missing => scan_gpclient_processes(),
                 ProcessProbe::Unknown(error) => RunningProbe::Unknown(error),
             },
@@ -264,6 +282,15 @@ fn gpclient_running(lock_path: &Path) -> RunningProbe {
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => scan_gpclient_processes(),
         Err(error) => RunningProbe::Unknown(format!("reading {}: {error}", lock_path.display())),
+    }
+}
+
+fn lock_verifies_tunnel(lock_path: &Path) -> std::io::Result<bool> {
+    match std::fs::read_to_string(lock_path) {
+        Ok(text) => Ok(lock_pid(&text)
+            .is_some_and(|pid| matches!(inspect_process(pid), ProcessProbe::Gpclient(_)))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -299,7 +326,7 @@ fn scan_gpclient_processes() -> RunningProbe {
     let mut probe_error = None;
     for pid in parse_pids(&text) {
         match inspect_process(pid) {
-            ProcessProbe::Gpclient => return RunningProbe::Running,
+            ProcessProbe::Gpclient(identity) => return RunningProbe::Running(identity),
             ProcessProbe::NotGpclient | ProcessProbe::Missing => {}
             ProcessProbe::Unknown(error) => probe_error = Some(error),
         }
@@ -346,7 +373,10 @@ fn inspect_process(pid: u32) -> ProcessProbe {
     if cmdline.is_empty() || !is_gpclient_tunnel_cmdline(&cmdline) {
         return ProcessProbe::NotGpclient;
     }
-    ProcessProbe::Gpclient
+    let Some(identity) = process_identity(pid) else {
+        return ProcessProbe::Missing;
+    };
+    ProcessProbe::Gpclient(identity)
 }
 
 /// Returns `true` when a `/proc/<pid>/cmdline` buffer invokes `gpclient`'s
@@ -368,12 +398,13 @@ fn is_gpclient_tunnel_cmdline(bytes: &[u8]) -> bool {
             || arg == b"--ignore-tls-errors"
             || arg.starts_with(b"--lock-file=")
             || arg.starts_with(b"--log-format=")
+            || arg.starts_with(b"--background-worker-fd=")
             || is_repeated_short_flag(arg, b'v')
             || is_repeated_short_flag(arg, b'q')
         {
             continue;
         }
-        if arg == b"--lock-file" || arg == b"--log-format" {
+        if arg == b"--lock-file" || arg == b"--log-format" || arg == b"--background-worker-fd" {
             if args.next().is_none() {
                 return false;
             }
@@ -1063,8 +1094,40 @@ pub fn describe_gpclient(target: &ConnectTarget) -> String {
 
 /// Runs `sudo -n gpclient disconnect` and waits for it. `-n` prevents a
 /// terminal password prompt; callers must authenticate sudo first.
+///
+/// gpclient 3.0.5's `disconnect` only signals the PID recorded in its lock
+/// file to a `gpclient connect` tunnel, and exits successfully even when the
+/// lock file is missing (it then falls back to signalling gpservice). During
+/// tunnel startup the lock file does not exist yet, so treating that exit status
+/// as a successful stop causes poll loops. Verify the lock target first and
+/// report an explicit error when a verified tunnel process has no lock file.
 pub fn gpclient_disconnect() -> Result<(), String> {
+    gpclient_disconnect_at(Path::new(GPCLIENT_LOCK_PATH))
+}
+
+fn gpclient_disconnect_at(lock_path: &Path) -> Result<(), String> {
     const TIMEOUT_SECS: u64 = 30;
+    match lock_verifies_tunnel(lock_path) {
+        Ok(true) => {}
+        Ok(false) => {
+            return match gpclient_running(lock_path) {
+                RunningProbe::NotRunning => Ok(()),
+                RunningProbe::Running(identity) => Err(format!(
+                    "gpclient process {} is running without a valid lock file at {}; it may still be connecting",
+                    identity.pid,
+                    lock_path.display()
+                )),
+                RunningProbe::Unknown(error) => Err(format!(
+                    "cannot verify gpclient state before disconnect: {error}"
+                )),
+            };
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            // The lock exists but is only readable by root; sudo gpclient
+            // disconnect can read it itself.
+        }
+        Err(error) => return Err(format!("reading {}: {error}", lock_path.display())),
+    }
     let output = limited("sudo", TIMEOUT_SECS)
         .args(["-n", "gpclient", "disconnect"])
         .stdin(Stdio::null())
@@ -1664,6 +1727,16 @@ mod tests {
         }
     }
 
+    fn wait_for_gpclient_process(pid: u32) {
+        for _ in 0..200 {
+            if matches!(inspect_process(pid), ProcessProbe::Gpclient(_)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("fake gpclient process {pid} was not inspectable in time");
+    }
+
     impl Drop for FakeEnv {
         fn drop(&mut self) {
             match &self.old_path {
@@ -1827,6 +1900,7 @@ mod tests {
         let env = FakeEnv::new("verified-process");
         env.script("ip", "printf 'tun0 UP 10.8.0.2/24\\n'");
         let mut child = env.fake_gpclient();
+        wait_for_gpclient_process(child.id());
         let lock = env.dir.join("gpclient.lock");
         std::fs::write(&lock, format!("{}:1234\n", child.id())).unwrap();
 
@@ -1835,6 +1909,10 @@ mod tests {
         assert_eq!(snapshot.status, "Connected");
         assert_eq!(snapshot.details.ip, "10.8.0.2");
         assert!(snapshot.error.is_none());
+        assert_eq!(
+            snapshot.tunnel_process.map(|identity| identity.pid),
+            Some(child.id())
+        );
 
         let _ = child.kill();
         let _ = child.wait();
@@ -1905,6 +1983,12 @@ mod tests {
         assert!(is_gpclient_tunnel_cmdline(
             b"/usr/bin/gpclient\0--fix-openssl\0--ignore-tls-errors\0-v\0-vv\0-vvv\0-q\0-qq\0--lock-file=/tmp/gp.lock\0--log-format=json\0--lock-file\0/tmp/gp2.lock\0--log-format\0text\0connect\0"
         ));
+        assert!(is_gpclient_tunnel_cmdline(
+            b"/usr/bin/gpclient\0--background-worker-fd\x003\0connect\0--background\0vpn.example.com\0"
+        ));
+        assert!(is_gpclient_tunnel_cmdline(
+            b"/usr/bin/gpclient\0--background-worker-fd=3\0connect\0--background\0vpn.example.com\0"
+        ));
 
         assert!(!is_gpclient_tunnel_cmdline(b""));
         assert!(!is_gpclient_tunnel_cmdline(b"gpclient\0"));
@@ -1939,6 +2023,76 @@ mod tests {
         assert_eq!(snapshot.status, "Disconnected");
         assert!(snapshot.details.ip.is_empty());
         assert!(snapshot.error.is_none());
+        assert!(snapshot.tunnel_process.is_none());
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn gpclient_disconnect_refuses_a_connecting_process_without_a_lock_file() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("disconnect-no-lock");
+        let mut child = env.fake_gpclient();
+        wait_for_gpclient_process(child.id());
+        env.script("pgrep", &format!("printf '{}\n'", child.id()));
+        let marker = env.dir.join("sudo-ran");
+        env.script(
+            "sudo",
+            &format!("echo \"$*\" > '{}'\nexit 0", marker.display()),
+        );
+        let lock = env.dir.join("missing.lock");
+
+        let error = gpclient_disconnect_at(&lock).expect_err("should refuse missing lock");
+
+        assert!(
+            error.contains("without a valid lock file"),
+            "unexpected error: {error}"
+        );
+        assert!(!marker.exists(), "sudo gpclient disconnect should not run");
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn gpclient_disconnect_is_a_noop_when_no_tunnel_is_running() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("disconnect-noop");
+        env.script("pgrep", "exit 1");
+        let marker = env.dir.join("sudo-ran");
+        env.script(
+            "sudo",
+            &format!("echo \"$*\" > '{}'\nexit 0", marker.display()),
+        );
+        let lock = env.dir.join("missing.lock");
+
+        gpclient_disconnect_at(&lock).expect("nothing to disconnect");
+
+        assert!(
+            !marker.exists(),
+            "unrelated gpservice fallback was triggered"
+        );
+    }
+
+    #[test]
+    fn gpclient_disconnect_uses_sudo_when_the_lock_verifies_a_tunnel() {
+        let _lock = fake_env_lock();
+        let env = FakeEnv::new("disconnect-lock");
+        let mut child = env.fake_gpclient();
+        wait_for_gpclient_process(child.id());
+        let marker = env.dir.join("sudo-ran");
+        env.script(
+            "sudo",
+            &format!("echo \"$*\" > '{}'\nexit 0", marker.display()),
+        );
+        let lock = env.dir.join("gpclient.lock");
+        std::fs::write(&lock, format!("{}:1234\n", child.id())).unwrap();
+
+        gpclient_disconnect_at(&lock).expect("verified lock should disconnect");
+
+        let invocation = std::fs::read_to_string(&marker).expect("sudo should have run");
+        assert!(invocation.contains("gpclient disconnect"), "{invocation}");
 
         let _ = child.kill();
         let _ = child.wait();

@@ -1,8 +1,10 @@
 use crate::model::VpnState;
+use std::collections::HashSet;
 use std::io;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +24,31 @@ pub struct SudoRequest {
 pub enum AuthCancelReason {
     User,
     Timeout,
+}
+
+/// Stable identity of a process on Linux: its PID plus the start time from
+/// `/proc/<pid>/stat`. Comparing both prevents a recycled PID from matching
+/// an older tunnel process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    pub start_ticks: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TerminationReport {
+    /// Exit status of the directly spawned child when it was reaped in time.
+    pub status: Option<ExitStatus>,
+    /// Every process that was identified as part of the owned process tree.
+    pub tracked: Vec<ProcessIdentity>,
+    /// Tracked processes that were still alive after termination attempts.
+    pub survivors: Vec<ProcessIdentity>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default)]
+pub struct CancelReport {
+    pub survivors: Vec<ProcessIdentity>,
 }
 
 pub struct AuthControl {
@@ -74,11 +101,15 @@ impl AuthControl {
 
 /// Owns a spawned tunnel process. `std::process::Child` does not terminate or
 /// reap on drop, so every tunnel child is wrapped in this guard. Dropping the
-/// guard kills and waits for the process, which keeps a live tunnel from being
-/// silently orphaned by a phase transition or by quitting.
+/// guard kills and waits for the whole owned process tree, which keeps a live
+/// tunnel from being silently orphaned by a phase transition or by quitting.
 pub struct ChildGuard {
     child: Option<Child>,
     grouped: bool,
+    /// Process identities discovered while the leader was alive. This keeps
+    /// track of descendants even when a wrapper such as sudo puts them in a
+    /// new session/process group or the leader exits before cleanup finishes.
+    tracked: Vec<ProcessIdentity>,
 }
 
 impl ChildGuard {
@@ -86,32 +117,43 @@ impl ChildGuard {
         Self {
             child: Some(child),
             grouped: false,
+            tracked: Vec::new(),
         }
     }
 
     /// Wraps a child that was spawned as the leader of its own process group.
     pub fn new_group(child: Child) -> Self {
-        Self {
+        let mut guard = Self {
             child: Some(child),
             grouped: true,
-        }
+            tracked: Vec::new(),
+        };
+        // Seed descendant tracking as early as possible while the leader is
+        // guaranteed to be alive (some wrappers fork a monitor/session leader).
+        guard.refresh_tracked();
+        guard
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let Some(child) = self.child.as_ref() else {
+        if self.child.is_none() {
             return Ok(None);
-        };
+        }
         if self.grouped {
-            let pid = child.id();
+            self.refresh_tracked();
+            let pid = self.child.as_ref().map(Child::id).unwrap_or(0);
             match process_state(pid) {
                 Some('Z') => {
                     // Do not let std reap the leader before the group has been
                     // signalled: a TERM-ignoring helper may still hold the
                     // pgid and outlive its parent.
-                    return Ok(self.terminate());
+                    let report = self.terminate_tracked();
+                    return Ok(report.and_then(|report| report.status));
                 }
                 Some(_) => return Ok(None),
-                None => {}
+                None => {
+                    let report = self.terminate_tracked();
+                    return Ok(report.and_then(|report| report.status));
+                }
             }
         }
         let Some(child) = self.child.as_mut() else {
@@ -129,41 +171,178 @@ impl ChildGuard {
         self.child.take()
     }
 
-    /// Stops the process (and its process group when it owns one) and waits for
-    /// it, returning its exit status when it was still tracked.
+    fn refresh_tracked(&mut self) {
+        if !self.grouped {
+            return;
+        }
+        let Some(pid) = self.child.as_ref().map(Child::id) else {
+            return;
+        };
+        self.refresh_tracked_for(pid);
+    }
+
+    fn refresh_tracked_for(&mut self, leader_pid: u32) {
+        if !self.grouped {
+            return;
+        }
+        let discovered = discover_tree(leader_pid, true, &self.tracked);
+        merge_identities(&mut self.tracked, discovered);
+    }
+
+    /// Stops the process (and its whole owned process tree when it owns one)
+    /// and waits for it. Returns its exit status when it was still tracked.
     ///
-    /// Grouped children get a short SIGTERM grace period so gpclient can tear
-    /// down routes and DNS; then the whole group is SIGKILLed even when the
-    /// direct leader already exited, because a helper may still be alive. The
-    /// leader is kept as a zombie while we signal, so its pid/group id cannot
-    /// have been reused.
+    /// Direct `sudo` children are especially important here: sudo 1.9.x
+    /// defaults to `use_pty`, which starts a monitor in a new session and runs
+    /// the real command in yet another process group. Signalling only the
+    /// original group therefore misses the actual `gpclient` process. This
+    /// method discovers descendants, sessions and process groups of the owned
+    /// tree before signalling, escalates TERM to KILL, and does not return
+    /// while the identified tree is still alive (unless a wrapper is truly
+    /// unkillable, in which case survivors are reported).
     pub fn terminate(&mut self) -> Option<ExitStatus> {
+        self.terminate_tracked().and_then(|report| report.status)
+    }
+
+    /// Like [`Self::terminate`], but also returns the identities of the tree
+    /// and any processes that survived termination.
+    pub fn terminate_tracked(&mut self) -> Option<TerminationReport> {
         let mut child = self.child.take()?;
         let pid = child.id();
-        if self.grouped {
-            let initially_exited = matches!(process_state(pid), Some('Z') | None);
-            if !initially_exited {
-                signal_process_group(pid, "TERM");
-                let deadline = Instant::now() + Duration::from_millis(500);
-                while Instant::now() < deadline && !matches!(process_state(pid), Some('Z') | None) {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                signal_process_group(pid, "KILL");
-            } else if matches!(process_state(pid), Some('Z')) {
-                // The leader exited but is not reaped yet, so the pgid is still
-                // allocated. Give any surviving group members a hard stop.
-                signal_process_group(pid, "KILL");
-            }
-        } else {
+        if !self.grouped {
             let _ = child.kill();
+            let status = child.wait().ok();
+            return Some(TerminationReport {
+                status,
+                tracked: Vec::new(),
+                survivors: Vec::new(),
+            });
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
+
+        // Capture the tree while the leader is still present. Include any
+        // previously discovered descendants so a leader that exits early does
+        // not make its reparented children disappear from our view.
+        let discovered = discover_tree(pid, true, &self.tracked);
+        merge_identities(&mut self.tracked, discovered);
+
+        // Phase 1: polite SIGTERM to the leader's process group (sudo forwards
+        // it to its monitor/command) and to non-sudo descendants that moved to
+        // another session/process group (or crossed a wrapper).
+        let leader_running = !matches!(process_state(pid), Some('Z') | None);
+        signal_group(pid, libc::SIGTERM);
+        if leader_running {
+            signal_pid(pid, libc::SIGTERM);
         }
-        // Also signal the direct child as a fallback when group termination is
-        // unavailable; otherwise wait() could block on a still-running tunnel.
-        let _ = child.kill();
-        child.wait().ok()
+        for identity in self.tracked.clone() {
+            if identity.pid == pid || !identity_alive(identity) {
+                continue;
+            }
+            let comm = process_comm(identity.pid);
+            if comm == "sudo" || protected_process(identity.pid, &comm) {
+                continue;
+            }
+            signal_pid(identity.pid, libc::SIGTERM);
+        }
+
+        // Phase 2: give gpclient time to tear down its tunnel/DNS/routes.
+        let term_deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            self.refresh_tracked_for(pid);
+            let leader_done = matches!(process_state(pid), Some('Z') | None);
+            let live_descendants = self
+                .tracked
+                .iter()
+                .copied()
+                .any(|identity| identity.pid != pid && identity_alive(identity));
+            if leader_done && !live_descendants {
+                break;
+            }
+            if Instant::now() >= term_deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        // Phase 3: force-stop. Kill the leader/group first: the sudo monitor
+        // detects EOF on its backchannel and tears down the command even when
+        // that command runs as root and cannot be signalled by our uid.
+        if !matches!(process_state(pid), Some('Z') | None) {
+            signal_pid(pid, libc::SIGKILL);
+        }
+        // Even when the leader is a zombie its pgid is still reserved and
+        // helpers in that group must not survive.
+        signal_group(pid, libc::SIGKILL);
+        self.refresh_tracked_for(pid);
+        for identity in self.tracked.clone() {
+            if identity.pid == pid || !identity_alive(identity) {
+                continue;
+            }
+            let comm = process_comm(identity.pid);
+            // Do not kill a sudo monitor directly while non-wrapper children
+            // may still be alive; it is what cleans up a root-owned gpclient.
+            if comm == "sudo" || protected_process(identity.pid, &comm) {
+                continue;
+            }
+            signal_pid(identity.pid, libc::SIGKILL);
+        }
+
+        // Wait for wrapper cleanup. sudo's monitor uses a 2s sleep before its
+        // final SIGKILL when its leader dies, so allow enough time for the
+        // actual gateway process to disappear.
+        let cleanup_deadline = Instant::now() + Duration::from_millis(3000);
+        loop {
+            self.refresh_tracked_for(pid);
+            let survivors: Vec<ProcessIdentity> = self
+                .tracked
+                .iter()
+                .copied()
+                .filter(|identity| identity_alive(*identity))
+                .collect();
+            if survivors.is_empty() {
+                break;
+            }
+            // Once only wrapper processes remain, no tunnel command can be
+            // orphaned by stopping the lingering monitor.
+            let has_non_wrapper = survivors.iter().any(|identity| {
+                let comm = process_comm(identity.pid);
+                comm != "sudo" && !protected_process(identity.pid, &comm)
+            });
+            if !has_non_wrapper {
+                for identity in survivors {
+                    if identity.pid != pid
+                        && !protected_process(identity.pid, &process_comm(identity.pid))
+                    {
+                        signal_pid(identity.pid, libc::SIGKILL);
+                    }
+                }
+            }
+            if Instant::now() >= cleanup_deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let tracked = self.tracked.clone();
+        let survivors: Vec<ProcessIdentity> = tracked
+            .iter()
+            .copied()
+            .filter(|identity| identity_alive(*identity))
+            .collect();
+
+        let (status, remaining_child) = reap_with_timeout(child, Duration::from_millis(300));
+        if let Some(mut child) = remaining_child {
+            // Never block the engine thread on an unkillable process; a
+            // detached reaper avoids leaking a zombie if it exits later.
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+
+        Some(TerminationReport {
+            status,
+            tracked,
+            survivors,
+        })
     }
 }
 
@@ -175,24 +354,207 @@ impl From<Child> for ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.terminate();
+        let _ = self.terminate_tracked();
     }
+}
+
+fn reap_with_timeout(mut child: Child, timeout: Duration) -> (Option<ExitStatus>, Option<Child>) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return (Some(status), None),
+            Ok(None) => {}
+            Err(_) => return (None, Some(child)),
+        }
+        if Instant::now() >= deadline {
+            return (None, Some(child));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn parse_proc_stat(pid: u32, text: &str) -> Option<ProcEntry> {
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    if close <= open {
+        return None;
+    }
+    let mut fields = text[close + 1..].split_whitespace();
+    let _state = fields.next()?.chars().next()?;
+    let ppid = fields.next()?.parse().ok()?;
+    let pgrp = fields.next()?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    // After state/ppid/pgrp/session, starttime is field 22 (19th after state).
+    let start_ticks = fields.nth(15)?.parse().ok()?;
+    Some(ProcEntry {
+        pid,
+        ppid,
+        pgrp,
+        session,
+        start_ticks,
+    })
+}
+
+#[derive(Debug, Clone)]
+struct ProcEntry {
+    pid: u32,
+    ppid: u32,
+    pgrp: u32,
+    session: u32,
+    start_ticks: u64,
+}
+
+pub(crate) fn process_identity(pid: u32) -> Option<ProcessIdentity> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let entry = parse_proc_stat(pid, &stat)?;
+    Some(ProcessIdentity {
+        pid,
+        start_ticks: entry.start_ticks,
+    })
+}
+
+fn proc_entries() -> Vec<ProcEntry> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            parse_proc_stat(pid, &stat)
+        })
+        .collect()
+}
+
+fn identity_alive(identity: ProcessIdentity) -> bool {
+    let Some(current) = process_identity(identity.pid) else {
+        return false;
+    };
+    current.start_ticks == identity.start_ticks
+        && !matches!(process_state(identity.pid), None | Some('Z'))
+}
+
+fn merge_identities(
+    target: &mut Vec<ProcessIdentity>,
+    incoming: impl IntoIterator<Item = ProcessIdentity>,
+) {
+    for identity in incoming {
+        if !target.contains(&identity) {
+            target.push(identity);
+        }
+    }
+}
+
+fn discover_tree(
+    leader_pid: u32,
+    grouped: bool,
+    tracked: &[ProcessIdentity],
+) -> Vec<ProcessIdentity> {
+    let entries = proc_entries();
+    select_tree_identities(leader_pid, grouped, tracked, &entries)
+}
+
+fn select_tree_identities(
+    leader_pid: u32,
+    grouped: bool,
+    tracked: &[ProcessIdentity],
+    entries: &[ProcEntry],
+) -> Vec<ProcessIdentity> {
+    use std::collections::HashMap;
+    let by_pid: HashMap<u32, &ProcEntry> = entries.iter().map(|entry| (entry.pid, entry)).collect();
+    let leader_session = by_pid
+        .get(&leader_pid)
+        .map(|entry| entry.session)
+        .unwrap_or(0);
+    let self_pid = std::process::id();
+    let mut selected: HashSet<u32> = HashSet::new();
+    if leader_pid > 1 && leader_pid != self_pid && by_pid.contains_key(&leader_pid) {
+        selected.insert(leader_pid);
+    }
+    if grouped {
+        for entry in entries {
+            if entry.pgrp == leader_pid && entry.pid > 1 && entry.pid != self_pid {
+                selected.insert(entry.pid);
+            }
+        }
+    }
+    for identity in tracked {
+        if let Some(entry) = by_pid.get(&identity.pid) {
+            if entry.start_ticks == identity.start_ticks && entry.pid > 1 && entry.pid != self_pid {
+                selected.insert(entry.pid);
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for entry in entries {
+            if selected.contains(&entry.pid) || entry.pid <= 1 || entry.pid == self_pid {
+                continue;
+            }
+            let child_of_selected = selected.contains(&entry.ppid);
+            let session_owned = entry.session != 0
+                && entry.session != leader_session
+                && selected.contains(&entry.session);
+            let group_owned = entry.pgrp != 0 && selected.contains(&entry.pgrp);
+            if child_of_selected || session_owned || group_owned {
+                selected.insert(entry.pid);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    selected
+        .into_iter()
+        .filter_map(|pid| {
+            by_pid.get(&pid).map(|entry| ProcessIdentity {
+                pid,
+                start_ticks: entry.start_ticks,
+            })
+        })
+        .collect()
+}
+
+fn process_comm(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn protected_process(pid: u32, comm: &str) -> bool {
+    if pid <= 1 || pid == std::process::id() {
+        return true;
+    }
+    if comm == "gpservice" || comm == "gpgui" {
+        return true;
+    }
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    cmdline
+        .split(|&byte| byte == 0)
+        .any(|arg| arg == b"launch-gui")
+}
+
+fn signal_pid(pid: u32, signal: i32) -> bool {
+    if pid <= 1 || pid == std::process::id() {
+        return false;
+    }
+    unsafe { libc::kill(pid as libc::pid_t, signal) == 0 }
+}
+
+fn signal_group(pid: u32, signal: i32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    unsafe { libc::kill(-(pid as libc::pid_t), signal) == 0 }
 }
 
 fn process_state(pid: u32) -> Option<char> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (_, rest) = stat.rsplit_once(')')?;
     rest.trim_start().chars().next()
-}
-
-fn signal_process_group(pid: u32, signal: &str) {
-    // std's Child::kill only signals the direct child. Tunnel helpers may have
-    // descendants, so terminate the whole group the child was started in.
-    let _ = Command::new("kill")
-        .args([format!("-{signal}"), format!("-{pid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 enum Phase {
@@ -217,9 +579,34 @@ enum Phase {
     Failed,
 }
 
-/// Short window after a local cancel/disconnect during which a poll snapshot
-/// captured before the stop cannot resurrect Connecting/Connected.
-const LOCAL_STOP_POLL_GRACE: Duration = Duration::from_secs(5);
+/// How long a local stop waits for a poll to confirm that a remembered
+/// tunnel process has exited before surfacing an explicit Error.
+const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bounded suppression for backends that do not expose a tunnel process
+/// identity (for example the official CLI). Verified gpclient identities use
+/// the longer identity-based suppression below instead.
+const FALLBACK_STOP_GRACE: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone)]
+struct StopSuppression {
+    /// Tunnel process identities involved in the local stop. A poll that still
+    /// reports one of these must not resurrect Connecting/Connected.
+    tunnels: Vec<ProcessIdentity>,
+    started: Instant,
+    escalated: bool,
+}
+
+/// Result of reconciling one backend poll with local connection state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReconcileOutcome {
+    Normal,
+    /// A stale/stopping poll was ignored.
+    Suppressed,
+    /// The same stopped tunnel process is still reported after the
+    /// confirmation timeout; the state was moved to Error and the frontend
+    /// should surface an explicit error.
+    PersistentStoppedTunnel(ProcessIdentity),
+}
 
 pub struct Connection {
     phase: Phase,
@@ -240,9 +627,11 @@ pub struct Connection {
     auth_cancel: Option<AuthCancelReason>,
     /// When auth cancellation was requested, for the engine watchdog.
     auth_cancel_started: Option<Instant>,
-    /// Until when stale Connecting/Connected polls are ignored after a local
-    /// cancellation or disconnect.
-    poll_suppress_until: Option<Instant>,
+    /// Last tunnel process identity verified by a poll snapshot.
+    last_tunnel: Option<ProcessIdentity>,
+    /// Local stop suppression tied to verified process identities rather than
+    /// only a fixed time window.
+    stop_suppression: Option<StopSuppression>,
 }
 
 impl Connection {
@@ -256,7 +645,8 @@ impl Connection {
             sudo_epoch: 0,
             auth_cancel: None,
             auth_cancel_started: None,
-            poll_suppress_until: None,
+            last_tunnel: None,
+            stop_suppression: None,
         }
     }
 
@@ -265,14 +655,66 @@ impl Connection {
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
         self.auth_cancel = None;
         self.auth_cancel_started = None;
-        self.poll_suppress_until = None;
+        self.stop_suppression = None;
+        self.last_tunnel = None;
         self.poll_error = None;
         self.terminate_child();
         self.phase = phase_for(initial);
     }
 
-    fn suppress_stale_polls(&mut self) {
-        self.poll_suppress_until = Some(Instant::now() + LOCAL_STOP_POLL_GRACE);
+    fn add_identity(tunnels: &mut Vec<ProcessIdentity>, identity: ProcessIdentity) {
+        if !tunnels.contains(&identity) {
+            tunnels.push(identity);
+        }
+    }
+
+    fn install_stop_suppression(&mut self, mut tunnels: Vec<ProcessIdentity>) {
+        if let Some(last) = self.last_tunnel {
+            Self::add_identity(&mut tunnels, last);
+        }
+        self.stop_suppression = Some(StopSuppression {
+            tunnels,
+            started: Instant::now(),
+            escalated: false,
+        });
+    }
+
+    /// Records a local stop and suppresses stale Connecting/Connected polls.
+    /// `last_tunnel` (if known) is included automatically so the real tunnel
+    /// process can be verified rather than relying on a short time window.
+    pub fn suppress_stale_polls(&mut self) {
+        let tunnels = self
+            .stop_suppression
+            .take()
+            .map(|suppression| suppression.tunnels)
+            .unwrap_or_default();
+        self.install_stop_suppression(tunnels);
+    }
+
+    /// Adds explicit owned-tree process identities to the local stop
+    /// suppression. A poll reporting a different tunnel process is still
+    /// adopted as a real external tunnel.
+    pub fn suppress_tunnels(&mut self, identities: impl IntoIterator<Item = ProcessIdentity>) {
+        let mut tunnels = self
+            .stop_suppression
+            .take()
+            .map(|suppression| suppression.tunnels)
+            .unwrap_or_default();
+        for identity in identities {
+            Self::add_identity(&mut tunnels, identity);
+        }
+        self.install_stop_suppression(tunnels);
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub fn backdate_stop_suppression(&mut self, by: Duration) {
+        if let Some(suppression) = self.stop_suppression.as_mut() {
+            suppression.started = suppression
+                .started
+                .checked_sub(by)
+                .unwrap_or(suppression.started);
+        }
     }
 
     pub fn state(&self) -> VpnState {
@@ -328,7 +770,8 @@ impl Connection {
         self.next_epoch();
         self.auth_cancel = None;
         self.auth_cancel_started = None;
-        self.poll_suppress_until = None;
+        self.stop_suppression = None;
+        self.last_tunnel = None;
         let control = Arc::new(AuthControl::new());
         control.mark_worker();
         self.phase = Phase::Authenticating {
@@ -420,7 +863,8 @@ impl Connection {
         self.next_epoch();
         self.auth_cancel = None;
         self.auth_cancel_started = None;
-        self.poll_suppress_until = None;
+        self.stop_suppression = None;
+        self.last_tunnel = None;
         let control = Arc::new(AuthControl::new());
         control.mark_worker();
         self.phase = Phase::OfficialConnecting {
@@ -475,7 +919,12 @@ impl Connection {
                 self.suppress_stale_polls();
                 Phase::Disconnected
             }
-            SudoAction::Disconnect | SudoAction::Quit => Phase::Connected,
+            SudoAction::Disconnect | SudoAction::Quit => {
+                // A restored tunnel is live; do not keep suppressing its
+                // polls after the disconnect prompt was abandoned.
+                self.stop_suppression = None;
+                Phase::Connected
+            }
         };
         Some(SudoRequest { action, cookie })
     }
@@ -484,8 +933,40 @@ impl Connection {
         self.terminate_child();
         self.child = Some(child.into());
         self.phase = Phase::Connecting;
-        self.poll_suppress_until = None;
+        self.stop_suppression = None;
+        self.last_tunnel = None;
         self.next_generation();
+    }
+
+    /// Cancels an owned tunnel startup and drains its complete process tree.
+    /// Returns `None` when the connection is not in [`Phase::Connecting`] or
+    /// has no tracked child (for example a poll-derived Connecting state owned
+    /// by an external backend).
+    pub fn cancel_connecting_with_report(&mut self) -> Option<CancelReport> {
+        if !matches!(self.phase, Phase::Connecting) || self.child.is_none() {
+            return None;
+        }
+        let report = self
+            .child
+            .take()
+            .and_then(|mut child| child.terminate_tracked());
+        let tracked = report
+            .as_ref()
+            .map(|report| report.tracked.clone())
+            .unwrap_or_default();
+        let survivors = report.map(|report| report.survivors).unwrap_or_default();
+        self.auth_cancel = None;
+        self.auth_cancel_started = None;
+        self.suppress_tunnels(tracked);
+        self.phase = if survivors.is_empty() {
+            Phase::Disconnected
+        } else {
+            Phase::Failed
+        };
+        // Invalidate stale poll snapshots and any completion from the
+        // superseded connect operation.
+        self.next_epoch();
+        Some(CancelReport { survivors })
     }
 
     /// Cancels an owned tunnel startup. Returns `false` when the connection is
@@ -495,18 +976,7 @@ impl Connection {
     // without the engine module.
     #[allow(dead_code)]
     pub fn cancel_connecting(&mut self) -> bool {
-        if !matches!(self.phase, Phase::Connecting) || self.child.is_none() {
-            return false;
-        }
-        self.terminate_child();
-        self.auth_cancel = None;
-        self.auth_cancel_started = None;
-        self.phase = Phase::Disconnected;
-        self.suppress_stale_polls();
-        // Invalidate stale poll snapshots and any completion from the
-        // superseded connect operation.
-        self.next_epoch();
-        true
+        self.cancel_connecting_with_report().is_some()
     }
 
     pub fn connected(&mut self) {
@@ -515,10 +985,14 @@ impl Connection {
     }
 
     pub fn disconnected(&mut self) {
-        self.terminate_child();
+        let report = self
+            .child
+            .take()
+            .and_then(|mut child| child.terminate_tracked());
+        let tracked = report.map(|report| report.tracked).unwrap_or_default();
         self.phase = Phase::Disconnected;
         self.auth_cancel_started = None;
-        self.suppress_stale_polls();
+        self.suppress_tunnels(tracked);
         self.next_generation();
     }
 
@@ -541,7 +1015,7 @@ impl Connection {
 
     pub fn terminate_child(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.terminate();
+            let _ = child.terminate_tracked();
         }
     }
 
@@ -560,20 +1034,82 @@ impl Connection {
         self.operation_epoch == epoch
     }
 
+    // Used by tests and simple callers that do not have a tunnel identity.
+    #[allow(dead_code)]
     pub fn reconcile(&mut self, snapshot: VpnState, gpclient_running: bool) {
+        let _ = self.reconcile_snapshot(snapshot, gpclient_running, None);
+    }
+
+    /// Reconciles a poll snapshot. `tunnel` is the verified tunnel process
+    /// identity from the snapshot (when available). Remembering that identity
+    /// lets a local stop suppress only the process that was asked to stop,
+    /// while still adopting a genuinely new external tunnel.
+    pub fn reconcile_snapshot(
+        &mut self,
+        snapshot: VpnState,
+        gpclient_running: bool,
+        tunnel: Option<ProcessIdentity>,
+    ) -> ReconcileOutcome {
         let next = reconcile_state(self.state(), snapshot, gpclient_running);
-        if let Some(until) = self.poll_suppress_until {
-            if Instant::now() >= until || snapshot == VpnState::Disconnected {
-                self.poll_suppress_until = None;
+        if snapshot == VpnState::Disconnected && tunnel.is_none() {
+            // A clean snapshot confirms the stop completed.
+            self.stop_suppression = None;
+        } else if self.stop_suppression.is_some() {
+            let matches_stopped = match tunnel {
+                Some(identity) => self
+                    .stop_suppression
+                    .as_ref()
+                    .is_some_and(|suppression| suppression.tunnels.contains(&identity)),
+                // Without process identity (tests or a backend that does not
+                // expose it) treat Connecting/Connected as stale while a local
+                // stop is awaiting a clean snapshot.
+                None => true,
+            };
+            if !matches_stopped {
+                // A different verified process is a real external tunnel.
+                self.stop_suppression = None;
+            } else if tunnel.is_none()
+                && self
+                    .stop_suppression
+                    .as_ref()
+                    .is_some_and(|suppression| suppression.started.elapsed() >= FALLBACK_STOP_GRACE)
+            {
+                // Do not permanently ignore an external tunnel on backends
+                // that cannot provide a process identity.
+                self.stop_suppression = None;
             } else if matches!(self.state(), VpnState::Disconnected | VpnState::Error)
                 && matches!(next, VpnState::Connecting | VpnState::Connected)
             {
-                // Ignore a poll captured before a local stop finished.
-                return;
+                if let Some(identity) = tunnel {
+                    let should_escalate = self.state() == VpnState::Disconnected
+                        && self.stop_suppression.as_ref().is_some_and(|suppression| {
+                            !suppression.escalated
+                                && suppression.started.elapsed() >= STOP_CONFIRM_TIMEOUT
+                        });
+                    if should_escalate {
+                        if let Some(suppression) = self.stop_suppression.as_mut() {
+                            suppression.escalated = true;
+                        }
+                        self.last_tunnel = Some(identity);
+                        self.phase = Phase::Failed;
+                        self.next_generation();
+                        return ReconcileOutcome::PersistentStoppedTunnel(identity);
+                    }
+                }
+                if tunnel.is_some() {
+                    self.last_tunnel = tunnel;
+                }
+                return ReconcileOutcome::Suppressed;
             }
         }
+
+        if snapshot == VpnState::Disconnected {
+            self.last_tunnel = None;
+        } else if tunnel.is_some() {
+            self.last_tunnel = tunnel;
+        }
         if next == self.state() {
-            return;
+            return ReconcileOutcome::Normal;
         }
         self.phase = match next {
             VpnState::NoBackend => {
@@ -598,6 +1134,7 @@ impl Connection {
             VpnState::Disconnecting => Phase::Disconnecting,
             VpnState::Error => Phase::Failed,
         };
+        ReconcileOutcome::Normal
     }
 
     pub fn reap_child(&mut self) -> Option<ExitStatus> {
@@ -1112,6 +1649,257 @@ mod tests {
 
         assert!(status.expect("child should exit").success());
         assert!(!connection.has_child());
+        assert_eq!(connection.state(), VpnState::Disconnected);
+    }
+
+    fn grouped_sleeper() -> Child {
+        use std::os::unix::process::CommandExt;
+        Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("spawn grouped test child")
+    }
+
+    fn stopped(pid: u32) -> bool {
+        let mut gone = false;
+        for _ in 0..200 {
+            if matches!(process_state(pid), None | Some('Z')) {
+                gone = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        gone
+    }
+
+    fn wait_for_pid_file(path: &Path) -> u32 {
+        for _ in 0..200 {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse::<u32>() {
+                    return pid;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("pid file was not written: {}", path.display());
+    }
+
+    #[test]
+    fn grouped_termination_kills_descendant_in_a_new_session() {
+        use std::os::unix::process::CommandExt;
+
+        let path =
+            std::env::temp_dir().join(format!("gp-tui-session-descendant-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let script = format!(
+            "setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
+            path.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .expect("spawn grouped test child");
+        let leader = child.id();
+        let descendant = wait_for_pid_file(&path);
+        let stat =
+            std::fs::read_to_string(format!("/proc/{descendant}/stat")).expect("descendant stat");
+        let after = stat
+            .rsplit_once(')')
+            .map(|(_, rest)| rest)
+            .expect("stat comm");
+        let fields: Vec<&str> = after.split_whitespace().collect();
+        let pgrp: u32 = fields[2].parse().expect("descendant pgrp");
+        let session: u32 = fields[3].parse().expect("descendant session");
+        assert_ne!(pgrp, leader);
+        assert_eq!(session, descendant);
+
+        let mut bystander = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn bystander");
+        let bystander_pid = bystander.id();
+
+        let mut guard = ChildGuard::new_group(child);
+        let report = guard.terminate_tracked().expect("termination report");
+
+        assert!(
+            report.survivors.is_empty(),
+            "survivors: {:?}",
+            report.survivors
+        );
+        assert!(
+            stopped(descendant),
+            "new-session descendant survived termination"
+        );
+        assert!(stopped(leader));
+        assert!(
+            process_state(bystander_pid).is_some(),
+            "unrelated bystander was killed"
+        );
+
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn grouped_termination_kills_descendant_that_outlives_its_leader() {
+        use std::os::unix::process::CommandExt;
+
+        let path =
+            std::env::temp_dir().join(format!("gp-tui-orphan-descendant-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let script = format!(
+            "trap 'exit 0' TERM; setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
+            path.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .expect("spawn grouped test child");
+        let leader = child.id();
+        let descendant = wait_for_pid_file(&path);
+
+        let mut guard = ChildGuard::new_group(child);
+        let report = guard.terminate_tracked().expect("termination report");
+
+        assert!(
+            report.survivors.is_empty(),
+            "survivors: {:?}",
+            report.survivors
+        );
+        assert!(stopped(leader), "leader survived termination");
+        assert!(
+            stopped(descendant),
+            "descendant outlived leader termination"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn stopped_tunnel_identity_is_suppressed_until_clean_or_new_process() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = grouped_sleeper();
+        let identity = process_identity(child.id()).expect("child identity");
+        connection.start_gpclient(ChildGuard::new_group(child));
+        let report = connection
+            .cancel_connecting_with_report()
+            .expect("owned cancel report");
+        assert!(report.survivors.is_empty());
+        assert_eq!(connection.state(), VpnState::Disconnected);
+
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity)),
+            ReconcileOutcome::Suppressed
+        );
+        assert_eq!(connection.state(), VpnState::Disconnected);
+
+        // A different verified process is a real external tunnel and is adopted.
+        let other = ProcessIdentity {
+            pid: identity.pid.wrapping_add(100_000),
+            start_ticks: identity.start_ticks.wrapping_add(1),
+        };
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connected, false, Some(other)),
+            ReconcileOutcome::Normal
+        );
+        assert_eq!(connection.state(), VpnState::Connected);
+    }
+
+    #[test]
+    fn persistent_stopped_tunnel_escalates_to_error_instead_of_bouncing() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let child = grouped_sleeper();
+        let identity = process_identity(child.id()).expect("child identity");
+        connection.start_gpclient(ChildGuard::new_group(child));
+        assert!(connection.cancel_connecting());
+        connection.backdate_stop_suppression(STOP_CONFIRM_TIMEOUT + Duration::from_millis(50));
+
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity)),
+            ReconcileOutcome::PersistentStoppedTunnel(identity)
+        );
+        assert_eq!(connection.state(), VpnState::Error);
+
+        // The same stale process remains suppressed; it never bounces back.
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity)),
+            ReconcileOutcome::Suppressed
+        );
+        assert_eq!(connection.state(), VpnState::Error);
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connected, false, Some(identity)),
+            ReconcileOutcome::Suppressed
+        );
+        assert_eq!(connection.state(), VpnState::Error);
+    }
+
+    #[test]
+    fn local_disconnect_remembers_the_tunnel_process_identity() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let identity = ProcessIdentity {
+            pid: 43210,
+            start_ticks: 777,
+        };
+        connection.reconcile_snapshot(VpnState::Connected, false, Some(identity));
+        assert_eq!(connection.state(), VpnState::Connected);
+
+        connection.begin_disconnect();
+        connection.disconnected();
+        assert_eq!(connection.state(), VpnState::Disconnected);
+
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity)),
+            ReconcileOutcome::Suppressed
+        );
+        assert_eq!(connection.state(), VpnState::Disconnected);
+        // A clean Disconnected poll ends suppression and later real state is
+        // adopted normally.
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Disconnected, false, None),
+            ReconcileOutcome::Normal
+        );
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connected, false, Some(identity)),
+            ReconcileOutcome::Normal
+        );
+        assert_eq!(connection.state(), VpnState::Connected);
+    }
+
+    #[test]
+    fn fallback_stop_suppression_expires_for_unidentified_tunnels() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let (_epoch, control) = connection.begin_auth();
+        assert!(!control.register_child(123));
+        connection.cancel_auth();
+        connection.auth_cancelled();
+        connection.backdate_stop_suppression(FALLBACK_STOP_GRACE + Duration::from_millis(50));
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connected, false, None),
+            ReconcileOutcome::Normal
+        );
+        assert_eq!(connection.state(), VpnState::Connected);
+    }
+
+    #[test]
+    fn poll_derived_stop_remembers_last_tunnel_identity() {
+        let mut connection = Connection::new(VpnState::Disconnected);
+        let identity = ProcessIdentity {
+            pid: 4567,
+            start_ticks: 99,
+        };
+        connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity));
+        assert_eq!(connection.state(), VpnState::Connecting);
+        connection.suppress_stale_polls();
+        connection.begin_disconnect();
+        connection.disconnected();
+        assert_eq!(
+            connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity)),
+            ReconcileOutcome::Suppressed
+        );
         assert_eq!(connection.state(), VpnState::Disconnected);
     }
 }

@@ -63,6 +63,12 @@ pub struct NoticeTracker {
     last_failure: Option<String>,
 }
 
+/// The user-stop mark outlives only the teardown it caused: Retry, gateway switch and credential
+/// clears reconnect without a Connect click, so a later genuine drop must notify again.
+pub fn user_stop_after(user_stop: bool, state: VpnState) -> bool {
+    user_stop && state != VpnState::Connected
+}
+
 impl NoticeTracker {
     // The resulting disconnect/cancel error is expected and must stay silent.
     /// `user_stop` is true while the latest user command was Disconnect or Cancel.
@@ -190,6 +196,24 @@ mod tests {
                 target: "vpn.example.com".to_string()
             }]
         );
+    }
+
+    #[test]
+    fn retry_teardown_is_silent_and_a_later_drop_is_reported() {
+        let mut tracker = NoticeTracker::default();
+        connected(&mut tracker);
+        // Retry/switch gateway/clear credentials mark the teardown as user-initiated.
+        let user_stop = true;
+        assert!(tracker
+            .observe(VpnState::Disconnecting, &[], user_stop, "vpn")
+            .is_empty());
+        let user_stop = user_stop_after(user_stop, VpnState::Connecting);
+        assert!(user_stop);
+        connected(&mut tracker);
+        let user_stop = user_stop_after(user_stop, VpnState::Connected);
+        assert!(!user_stop);
+        let notices = tracker.observe(VpnState::Disconnected, &[], user_stop, "vpn");
+        assert!(matches!(notices.as_slice(), [Notice::Dropped { .. }]));
     }
 
     #[test]

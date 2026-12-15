@@ -106,6 +106,7 @@ impl HomeView {
         let notices: Vec<Notice> =
             self.notices
                 .observe(self.snapshot.state, events, self.user_stop, &target);
+        self.user_stop = desktop::notify::user_stop_after(self.user_stop, self.snapshot.state);
         let model = self.tray_model(cx);
         let prompt = self.events.prompt.is_some();
         desktop::publish(model, notices, cx);

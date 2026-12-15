@@ -402,7 +402,7 @@ impl Engine {
 
         match self.connection.state() {
             VpnState::Connecting if self.connection.has_child() => {
-                if let Some(report) = self.connection.cancel_connecting_with_report() {
+                if let Some(report) = self.connection.cancel_connecting() {
                     self.pending_connect_target = None;
                     self.sudo_inflight = None;
                     self.push_log("Connection cancelled");

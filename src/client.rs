@@ -1,8 +1,5 @@
 //! Compatibility facade over the backend port and platform adapters.
 //!
-//! The historical free-function API is preserved for `connection.rs`,
-//! `engine.rs` and the GPUI shell while all OS/tool access now lives in
-//! [`crate::backend`] and [`crate::platform`].
 
 use crate::backend::{default_catalog, BackendError, VpnBackend};
 use crate::config::ConnectTarget;
@@ -10,6 +7,7 @@ use crate::connection::AuthControl;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(test)]
 pub use crate::backend::gpclient::parse_tun_ip;
 pub use crate::backend::{
     clean_output, parse_details, parse_ssl_only, parse_status, sudo_needs_password, AuthResult,
@@ -21,8 +19,7 @@ fn error_string(error: BackendError) -> String {
     error.to_string()
 }
 
-/// Detect the available backend for `preference` using the platform tool
-/// locator. `Auto` prefers official GlobalProtect, then gpclient.
+/// Detect the available backend for `preference` using the platform tool locator.
 pub fn detect_backend(preference: BackendPreference) -> Backend {
     default_catalog().detect(preference)
 }
@@ -113,14 +110,12 @@ pub fn gpclient_auth(
         .map_err(error_string)
 }
 
-/// True when the privilege broker can run `gpclient connect --help` without
-/// prompting (cached credential timestamp or a NOPASSWD rule).
+/// True when the privilege broker can run `gpclient connect --help` without prompting (cached credential timestamp or a NOPASSWD rule).
 pub fn sudo_connect_ready() -> bool {
     default_catalog().gpclient().sudo_connect_ready()
 }
 
 /// Validate/cache privilege credentials without giving the helper a terminal.
-/// The engine zeroes the caller-owned password bytes afterwards.
 pub fn sudo_authenticate(password: &[u8]) -> Result<(), String> {
     default_catalog()
         .gpclient()
@@ -128,8 +123,7 @@ pub fn sudo_authenticate(password: &[u8]) -> Result<(), String> {
         .map_err(error_string)
 }
 
-/// Start the gpclient tunnel in the background with output redirected to the
-/// cache log file.
+/// Start the gpclient tunnel in the background with output redirected to the cache log file.
 pub fn gpclient_start(cookie: &str, target: &ConnectTarget) -> Result<GpclientStart, String> {
     default_catalog()
         .gpclient()
@@ -155,9 +149,7 @@ pub fn gpclient_log_path() -> Option<PathBuf> {
     default_catalog().gpclient().gpclient_log_path()
 }
 
-/// Every backend log file a viewer can follow: the gpclient cache log and
-/// the official agent's user log, whichever backend is installed. Paths are
-/// resolved through the platform layer and may not exist yet.
+/// Every backend log file a viewer can follow.
 pub fn log_files() -> Vec<BackendLogFile> {
     let catalog = default_catalog();
     let mut files = catalog.gpclient().log_files();

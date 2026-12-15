@@ -1,9 +1,5 @@
 //! Backend port, DTOs and shared parsers for the environment backends.
 //!
-//! The client facade in [`crate::client`] keeps the historical public API and
-//! delegates to [`OfficialBackend`] / [`GpclientBackend`]. Both adapters run on
-//! top of [`crate::platform`] ports so all OS/tool details stay behind the
-//! platform layer.
 
 pub mod fake;
 pub mod gpclient;
@@ -27,11 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Error used by workers to tell the UI that a cancellation stopped the
-/// authentication process, rather than the operation failing on its own.
 pub const AUTH_CANCELLED: &str = "authentication cancelled";
 
-/// Backend selected for a connection attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Official,
@@ -113,8 +106,6 @@ pub struct Snapshot {
     pub gpa_active: bool,
     pub error: Option<String>,
     /// Verified gpclient tunnel process identity, when the backend found one.
-    /// This lets a frontend ignore polls that still describe a process it just
-    /// asked to stop, without ignoring a genuinely new external tunnel.
     pub tunnel_process: Option<ProcessIdentity>,
 }
 
@@ -146,18 +137,12 @@ pub struct AuthResult {
     pub cookie: String,
     pub logs: Vec<String>,
     /// Whether `sudo -n gpclient connect` can run without a password prompt.
-    /// Probed in the worker so message handling never waits on sudo.
     pub sudo_ready: bool,
 }
 
 /// Result of launching the background tunnel.
 pub enum GpclientStart {
-    /// The child survived the startup grace period and is considered running.
-    /// It stays a platform [`ManagedChild`] end-to-end.
     Running(Box<dyn ManagedChild>),
-    /// The child exited immediately. The cookie has already been consumed from
-    /// stdin, so the caller still owns the original cookie and can retry it
-    /// after refreshing sudo credentials.
     EarlyExit(GpclientEarlyExit),
 }
 
@@ -179,15 +164,11 @@ impl fmt::Debug for GpclientStart {
 pub struct GpclientEarlyExit {
     pub status: ExitStatus,
     pub log: Vec<String>,
-    /// True when a fresh `sudo -n` probe also fails. That is decided from the
-    /// probe's exit status rather than from localized sudo output, so a
-    /// password-required race is recognized in any locale.
+    /// True when a fresh `sudo -n` probe also fails.
     pub needs_sudo: bool,
 }
 
-/// Typed backend operation error. The public client facade stringifies these
-/// for compatibility with the current engine/UI while future wiring can match
-/// variants directly.
+/// Typed backend operation error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendError {
     Unsupported { message: String },
@@ -257,19 +238,13 @@ fn unsupported_operation(kind: Backend, operation: &str) -> BackendError {
 }
 
 /// Port implemented by connection backends.
-///
-/// Official and gpclient implementations only fill in the operations they own;
-/// the default methods return a typed [`BackendError::Unsupported`].
 pub trait VpnBackend: Send + Sync {
     fn kind(&self) -> Backend;
 
-    /// Whether the backend's required tools are available.
     fn is_installed(&self) -> bool;
 
-    /// Poll the current backend state.
     fn snapshot(&self) -> Snapshot;
 
-    /// Official-style portal connect flow with browser authentication.
     fn connect(
         &self,
         portal: &str,
@@ -277,7 +252,6 @@ pub trait VpnBackend: Send + Sync {
         control: Arc<AuthControl>,
     ) -> Result<Vec<String>, BackendError>;
 
-    /// Disconnect flow (official disconnect or gpclient disconnect).
     fn disconnect(&self) -> Result<Vec<String>, BackendError>;
 
     fn gpa_active(&self) -> bool {
@@ -305,7 +279,6 @@ pub trait VpnBackend: Send + Sync {
         self.ssl_only_status()
     }
 
-    /// Run `gpauth` for the gpclient backend and return the cookie.
     fn gpclient_auth(
         &self,
         target: &ConnectTarget,
@@ -315,7 +288,6 @@ pub trait VpnBackend: Send + Sync {
         Err(unsupported_operation(self.kind(), "gpclient_auth"))
     }
 
-    /// Spawn the gpclient tunnel process.
     fn gpclient_start(
         &self,
         cookie: &str,
@@ -325,18 +297,15 @@ pub trait VpnBackend: Send + Sync {
         Err(unsupported_operation(self.kind(), "gpclient_start"))
     }
 
-    /// Initiate `sudo -n gpclient disconnect`.
     fn gpclient_disconnect(&self) -> Result<(), BackendError> {
         Err(unsupported_operation(self.kind(), "gpclient_disconnect"))
     }
 
-    /// Validate/cached sudo credentials through the privilege broker.
     fn sudo_authenticate(&self, password: &[u8]) -> Result<(), BackendError> {
         let _ = password;
         Err(unsupported_operation(self.kind(), "sudo_authenticate"))
     }
 
-    /// Probe whether elevated gpclient connect can run without a prompt.
     fn sudo_connect_ready(&self) -> bool {
         false
     }
@@ -358,30 +327,22 @@ pub trait VpnBackend: Send + Sync {
         Err(unsupported_operation(self.kind(), "gpclient_log_tail"))
     }
 
-    /// Authentication lifetime of the running tunnel, when the backend
-    /// reports one. `None` means unknown, not "never expires".
     fn session_info(&self) -> Option<SessionInfo> {
         None
     }
 
-    /// Gateways this backend has seen for the current portal (minimal list
-    /// for recovery; the portal config itself needs an authenticated cookie).
     fn known_gateways(&self) -> Vec<GatewayInfo> {
         Vec::new()
     }
 
-    /// On-disk sign-in caches this backend owns for the current user.
     fn credential_locations(&self) -> Vec<CredentialLocation> {
         Vec::new()
     }
 
-    /// Remove the sign-in caches listed by [`Self::credential_locations`].
     fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
         Err(unsupported_operation(self.kind(), "clear_credentials"))
     }
 
-    /// Plain-text log files this backend writes that a log viewer can follow.
-    /// Paths may not exist yet; followers must tolerate that.
     fn log_files(&self) -> Vec<BackendLogFile> {
         self.gpclient_log_path()
             .map(|path| BackendLogFile {
@@ -402,9 +363,6 @@ pub struct BackendLogFile {
 }
 
 /// Detect which backend is available using injected platform tools.
-///
-/// `Auto` prefers the official CLI, then gpclient when both `gpauth` and
-/// `gpclient` resolve. Explicit preferences only select their own backend.
 pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -> Backend {
     let official = platform.tools.is_available(ToolId::Globalprotect);
     let gpclient = platform.tools.is_available(ToolId::Gpclient)
@@ -462,12 +420,7 @@ impl BackendCatalog {
     }
 }
 
-/// The two environment backends an engine drives, behind the [`VpnBackend`]
-/// port so a frontend or test can inject any implementation (for example
-/// [`FakeBackend`]) without touching the host.
-///
-/// Detection asks each backend whether it [`VpnBackend::is_installed`]; no
-/// distro or package-manager knowledge is involved.
+/// The two environment backends an engine drives, behind the [`VpnBackend`] port so a frontend or test can inject any implementation (for example [`FakeBackend`]) without touching the host.
 #[derive(Clone)]
 pub struct BackendSet {
     official: Arc<dyn VpnBackend>,
@@ -501,8 +454,7 @@ impl BackendSet {
         &self.gpclient
     }
 
-    /// Select a backend: `Auto` prefers official, then gpclient; explicit
-    /// preferences only select their own backend.
+    /// Select a backend.
     pub fn detect(&self, preference: BackendPreference) -> Backend {
         let official = self.official.is_installed();
         let gpclient = self.gpclient.is_installed();
@@ -533,11 +485,6 @@ pub fn sudo_needs_password(message: &str) -> bool {
 }
 
 /// Lazily detected process-wide platform shared by the compatibility facade.
-///
-/// The cached platform is keyed by the process environment snapshot so tests
-/// or embedders that change `PATH`, XDG variables or overrides between calls
-/// get a fresh runtime detection without paying for repeated systemd probes
-/// when the environment is stable.
 pub fn default_platform() -> Arc<Platform> {
     static PLATFORM: Mutex<Option<(EnvSnapshot, Arc<Platform>)>> = Mutex::new(None);
     let env = EnvSnapshot::from_process();
@@ -554,8 +501,7 @@ pub fn default_platform() -> Arc<Platform> {
     Arc::clone(&platform)
 }
 
-/// Backend catalog backed by [`default_platform`]. Cheap to construct (both
-/// adapters only hold an `Arc<Platform>`).
+/// Backend catalog backed by [`default_platform`].
 pub fn default_catalog() -> BackendCatalog {
     BackendCatalog::new(default_platform())
 }
@@ -684,14 +630,12 @@ pub(crate) fn plain_command(program: &str, args: &[String]) -> String {
     text
 }
 
-/// Captured output of a controlled child.
 pub(crate) struct CapturedOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
 
-/// Failure while waiting on a controlled child.
 #[derive(Debug)]
 pub(crate) enum ControlledError {
     Cancelled,
@@ -707,11 +651,6 @@ fn drain(mut reader: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> 
     })
 }
 
-/// Waits for a platform-managed child while observing an [`AuthControl`].
-///
-/// Cancellation and the deadline both terminate and reap the child before this
-/// function returns. Pipe readers are detached on cancellation/deadline so an
-/// inherited pipe holder cannot stall reporting.
 pub(crate) fn run_controlled_child(
     mut child: Box<dyn ManagedChild>,
     control: &AuthControl,

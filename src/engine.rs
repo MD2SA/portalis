@@ -1,40 +1,5 @@
 //! State and connection engine shared by the GPUI app and future frontends.
 //!
-//! The engine owns a [`Config`], resolves the backend preference exactly like
-//! the TUI, polls a fresh [`Snapshot`] into a UI-friendly
-//! [`EngineSnapshot`] and drives the same `gpauth`/`gpclient`/sudo actions in
-//! worker threads. Results are fed back through queued [`EngineEvent`]s that a
-//! frontend drains with [`Engine::take_events`]; no GPUI (or terminal) type
-//! appears in this module.
-//!
-//! # Session lifecycle
-//!
-//! On top of connect/disconnect the engine tracks the session itself:
-//!
-//! - **Expiry.** When the backend reports a lifetime ([`VpnBackend::session_info`];
-//!   gpclient 3.x logs it, the official CLI does not) the snapshot carries
-//!   [`EngineSnapshot::session_expires_at`] and the engine emits
-//!   [`EngineEvent::SessionExpiring`] once at ~10 minutes and once at ~2
-//!   minutes before expiry. [`Engine::extend_session`] cannot extend in place
-//!   (no backend exposes that), so it re-authenticates: disconnect, then sign
-//!   in again.
-//! - **Recovery actions.** [`Engine::retry`], [`Engine::switch_gateway`] and
-//!   [`Engine::clear_credentials_and_retry`] tear down any tracked tunnel first
-//!   and reconnect once it is gone ([`EngineEvent::Reconnecting`]).
-//! - **Auto-reconnect** (opt-in, [`SessionSettings::auto_reconnect`]). After a
-//!   tunnel that reached Connected drops without the user asking, the engine
-//!   schedules attempts with [`session::RECONNECT_DELAYS`] backoff
-//!   ([`EngineEvent::ReconnectScheduled`], [`EngineEvent::ReconnectGaveUp`]).
-//!   Any user Disconnect/Cancel disarms it ([`EngineEvent::ReconnectCancelled`]);
-//!   cancellation itself still goes through the unchanged cancel paths.
-//! - **Network/resume** (opt-in, [`SessionSettings::reconnect_on_network_change`]).
-//!   Frontends forward [`SystemEvent`]s to [`Engine::handle_system_event`]; a
-//!   dropped session reconnects right away when the network returns or the
-//!   machine resumes.
-//!
-//! [`VpnBackend::session_info`]: backend::VpnBackend::session_info
-//! [`SessionSettings::auto_reconnect`]: crate::session::SessionSettings::auto_reconnect
-//! [`SessionSettings::reconnect_on_network_change`]: crate::session::SessionSettings::reconnect_on_network_change
 
 use crate::backend::{
     self, AuthResult, Backend, BackendPreference, BackendSet, Details, GpclientStart, Snapshot,
@@ -53,19 +18,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-/// How long a browser/SAML authentication may run before the engine cancels it,
-/// matching the TUI run loop.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
-/// If a cancelled authentication worker never confirms exit, force the local
-/// state back to Disconnected so the UI cannot stay stuck on "Cancelling…".
 const AUTH_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
-/// A drop noticed this soon after resume counts as caused by the suspend.
 const RESUME_RECONNECT_WINDOW: Duration = Duration::from_secs(120);
 
 /// Everything a frontend needs to render the current state.
-///
-/// Values are plain owned data so the snapshot can be cloned into UI state
-/// without holding locks or borrowing the engine.
 #[derive(Debug, Clone)]
 pub struct EngineSnapshot {
     pub state: VpnState,
@@ -83,20 +40,15 @@ pub struct EngineSnapshot {
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
-    /// True while an owned tunnel child is still tracked after the last state
-    /// change. A frontend should offer Disconnect even when the visible state
-    /// is Error if this is set.
+    /// True while an owned tunnel child is still tracked after the last state change.
     pub has_child: bool,
-    /// True after cancellation of an in-flight authentication has been
-    /// requested and until the worker confirms that the auth process exited or
-    /// the engine resets/starts a new authentication.
+    /// True after cancellation of an in-flight authentication has been requested and until the worker confirms that the auth process exited or the engine resets/starts a new authentication.
     pub auth_cancelling: bool,
     /// When the gateway ends the current session, if the backend reports it.
     pub session_expires_at: Option<SystemTime>,
     /// Pending reconnect (user recovery action or auto-reconnect backoff).
     pub reconnect: Option<ReconnectStatus>,
-    /// Gateways seen for this portal: backend log, configured gateway and the
-    /// portal host. Used by "Switch gateway".
+    /// Gateways seen for this portal.
     pub known_gateways: Vec<GatewayInfo>,
     /// Whether the active backend can connect to a chosen gateway.
     pub can_switch_gateway: bool,
@@ -111,17 +63,12 @@ pub struct ReconnectStatus {
     /// 1-based auto-reconnect attempt; 0 for user-requested reconnects.
     pub attempt: u32,
     pub max_attempts: u32,
-    /// When the attempt starts; `None` while the old tunnel is still being
-    /// torn down.
+    /// When the attempt starts; `None` while the old tunnel is still being torn down.
     pub at: Option<Instant>,
 }
 
 impl EngineSnapshot {
     /// Snapshot for a freshly loaded config, before the first refresh.
-    ///
-    /// Without a live status the state is `NoBackend` when detection found
-    /// nothing and `Unknown` otherwise. Call [`Engine::refresh`] for the real
-    /// state.
     pub fn from_config(config: &Config, preference: BackendPreference, backend: Backend) -> Self {
         let state = if backend == Backend::None {
             VpnState::NoBackend
@@ -153,8 +100,7 @@ impl EngineSnapshot {
         }
     }
 
-    /// Pure mapping from a backend snapshot; used by [`Engine::refresh`] and
-    /// directly by tests that cannot rely on a host backend.
+    /// Pure mapping from a backend snapshot; used by [`Engine::refresh`] and directly by tests that cannot rely on a host backend.
     pub fn from_client_snapshot(
         config: &Config,
         preference: BackendPreference,
@@ -223,9 +169,7 @@ impl From<SudoAction> for SudoPurpose {
 /// One queued change for the frontend. Drained with [`Engine::take_events`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineEvent {
-    /// A browser/SAML authentication worker was started.
     AuthStarted,
-    /// The free backend needs a sudo password before it can continue.
     SudoRequired {
         purpose: SudoPurpose,
     },
@@ -234,40 +178,29 @@ pub enum EngineEvent {
     Error(String),
     Log(String),
     StateChanged(VpnState),
-    /// The session ends soon. Emitted once per level: at <= 10 minutes and at
-    /// <= 2 minutes remaining (only the most urgent level when first seen
-    /// late).
     SessionExpiring {
         warning: ExpiryWarning,
         expires_at: SystemTime,
     },
-    /// An auto-reconnect attempt was scheduled after an unexpected drop.
     ReconnectScheduled {
         reason: ReconnectReason,
         attempt: u32,
         delay: Duration,
     },
-    /// The engine is starting a reconnect now (recovery action, backoff
-    /// timer, network return or resume). `attempt` is 0 for user actions.
     Reconnecting {
         reason: ReconnectReason,
         attempt: u32,
     },
-    /// Auto-reconnect stopped after `attempts` failed attempts.
     ReconnectGaveUp {
         attempts: u32,
     },
-    /// A pending reconnect was dropped because the user disconnected or
-    /// cancelled.
     ReconnectCancelled,
-    /// Cached sign-in data was cleared (`removed` items, `failed` items).
     CredentialsCleared {
         removed: usize,
         failed: usize,
     },
 }
 
-/// A reconnect to start once its time comes (or the old tunnel is gone).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlannedReconnect {
     reason: ReconnectReason,
@@ -275,30 +208,18 @@ struct PlannedReconnect {
     gateway: Option<String>,
 }
 
-/// Session lifecycle state layered on top of [`Connection`].
 #[derive(Debug, Default)]
 struct Lifecycle {
-    /// The user asked for a connection and has not disconnected/cancelled
-    /// since. Auto/network reconnects only run while armed.
     armed: bool,
-    /// The armed session reached Connected at least once.
     established: bool,
-    /// Last auto-reconnect attempt number in the current drop cycle.
     attempt: u32,
-    /// Gateway chosen through "Switch gateway"; reused by later reconnects
-    /// until the user starts a fresh Connect.
     gateway_override: Option<String>,
-    /// Reconnect waiting for the current tunnel teardown to finish.
     after_teardown: Option<PlannedReconnect>,
-    /// Reconnect waiting for its start time.
     scheduled: Option<(Instant, PlannedReconnect)>,
     session: Option<SessionInfo>,
-    /// Most urgent expiry warning already emitted for `session`.
     warned: Option<ExpiryWarning>,
     known_gateways: Vec<GatewayInfo>,
     gateways_loaded_for: Option<VpnState>,
-    /// Last resume from suspend, so a drop noticed shortly after it
-    /// reconnects immediately instead of waiting for backoff.
     resumed_at: Option<Instant>,
 }
 
@@ -311,11 +232,6 @@ enum WorkerMessage {
 }
 
 /// Owner of the config, the latest backend snapshot and the connection actions.
-///
-/// The state machine is the same [`Connection`] the TUI uses. Browser and sudo
-/// actions run in worker threads and report through a private channel; call
-/// [`Engine::take_events`] from the UI timer to process their results and drain
-/// the queued events.
 pub struct Engine {
     config: Config,
     preference: BackendPreference,
@@ -354,17 +270,12 @@ impl Drop for Engine {
 }
 
 impl Engine {
-    /// Load the config and detect the backend. No backend command is run until
-    /// [`Engine::refresh`] or one of the connection actions is called.
+    /// Load the config and detect the backend.
     pub fn new(config: Config) -> Self {
         Self::with_backends(config, BackendSet::system())
     }
 
-    /// Like [`Engine::new`] with explicit backends. Tests and alternative
-    /// frontends inject [`backend::FakeBackend`]s or other [`VpnBackend`]
-    /// implementations here.
-    ///
-    /// [`VpnBackend`]: backend::VpnBackend
+    /// Like [`Engine::new`] with explicit backends.
     pub fn with_backends(config: Config, backends: BackendSet) -> Self {
         let preference = BackendPreference::parse(config.backend());
         let backend = backends.detect(preference);
@@ -387,10 +298,7 @@ impl Engine {
         }
     }
 
-    /// Process finished workers, reap a dead tunnel and then poll the backend
-    /// once. The new status is reconciled with any local action in progress, so
-    /// a stale poll cannot regress `WaitingBrowser`, `WaitingSudo`,
-    /// `Connecting` or `Disconnecting`.
+    /// Process finished workers, reap a dead tunnel and then poll the backend once.
     pub fn refresh(&mut self) {
         self.pump();
         let snapshot = self.backends.snapshot(self.preference);
@@ -420,8 +328,7 @@ impl Engine {
         self.connection.sudo_action().map(SudoPurpose::from)
     }
 
-    /// Start connecting with the detected backend. Free-backend credentials are
-    /// obtained with `gpauth`; the official backend runs `globalprotect`.
+    /// Start connecting with the detected backend.
     pub fn connect(&mut self) {
         if self.connection.is_active() || self.connection.has_child() {
             self.push_log("already connected or busy");
@@ -449,8 +356,7 @@ impl Engine {
         }
     }
 
-    /// Disconnect with the detected backend. Sudo may be requested through a
-    /// [`EngineEvent::SudoRequired`] event when credentials expired.
+    /// Disconnect with the detected backend.
     pub fn disconnect(&mut self) {
         self.disarm_reconnect();
         if self.connection.state().is_busy() {
@@ -466,13 +372,7 @@ impl Engine {
         }
     }
 
-    /// Cancel an in-flight browser/SAML authentication, a pending sudo prompt
-    /// or an in-progress tunnel startup. Authentication cancellation is
-    /// confirmed by the worker before the state moves back for a real
-    /// `gpauth`/`globalprotect` process; a snapshot-only `WaitingBrowser` state
-    /// clears immediately. A `Connecting` state with a tracked child is stopped
-    /// immediately; a poll-derived `Connecting` state without a child starts
-    /// the backend disconnect path.
+    /// Cancel an in-flight browser/SAML authentication, a pending sudo prompt or an in-progress tunnel startup.
     pub fn cancel_auth(&mut self) {
         // A user cancel always wins over any pending or future reconnect; the
         // cancellation paths below are unchanged.
@@ -559,11 +459,7 @@ impl Engine {
         self.sync_state();
     }
 
-    /// Hand a sudo password to the worker. The password is consumed and zeroed
-    /// after `sudo -S -v` finishes; the engine never stores it.
-    ///
-    /// Returns immediately with a validation error when no prompt is open, a
-    /// previous attempt is still running, or the password is empty.
+    /// Hand a sudo password to the worker.
     pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.connection.sudo_action().is_none() {
@@ -596,19 +492,13 @@ impl Engine {
         Ok(())
     }
 
-    /// Process worker results and return every queued event. Call this from the
-    /// UI timer; it never runs a backend command itself.
+    /// Process worker results and return every queued event.
     pub fn take_events(&mut self) -> Vec<EngineEvent> {
         self.pump();
         self.events.drain(..).collect()
     }
 
     /// Swap in a config that was edited elsewhere (for future settings writes).
-    ///
-    /// Re-detects the backend and rebuilds the config-derived part of the
-    /// snapshot. An idle engine drops its live status and starts from the new
-    /// config; an active connection keeps its state, tracked child and details
-    /// so editing settings cannot silently kill a tunnel.
     pub fn replace_config(&mut self, config: Config) {
         let previous_state = self.snapshot.state;
         let active = self.connection.is_active() || self.connection.has_child();
@@ -1178,20 +1068,13 @@ impl Engine {
         self.lifecycle_transition(previous, state);
     }
 
-    // -----------------------------------------------------------------
-    // Session lifecycle
-    // -----------------------------------------------------------------
-
-    /// Retry the connection now. A live or still-tracked tunnel is torn down
-    /// first; the new sign-in starts once it is gone.
+    /// Retry the connection now.
     pub fn retry(&mut self) {
         let gateway = self.lifecycle.gateway_override.clone();
         self.request_reconnect(ReconnectReason::Retry, gateway);
     }
 
-    /// Reconnect directly to `gateway` (gpclient `--as-gateway`). The choice
-    /// is kept for later retries/auto-reconnects until the next plain
-    /// [`Engine::connect`].
+    /// Reconnect directly to `gateway` (gpclient `--as-gateway`).
     pub fn switch_gateway(&mut self, gateway: &str) {
         if self.backend != Backend::Gpclient {
             let message = "switching gateways needs the gpclient backend".to_string();
@@ -1207,16 +1090,13 @@ impl Engine {
         self.request_reconnect(ReconnectReason::SwitchGateway, Some(host));
     }
 
-    /// "Extend session". No backend can extend in place, so this always
-    /// re-authenticates: disconnect, then sign in again (brief downtime).
+    /// "Extend session".
     pub fn extend_session(&mut self) {
         let gateway = self.lifecycle.gateway_override.clone();
         self.request_reconnect(ReconnectReason::ExtendSession, gateway);
     }
 
-    /// Remove the active backend's cached sign-in data and any cookie this
-    /// engine still holds for a pending sudo step. Frontends must confirm
-    /// with the user first.
+    /// Remove the active backend's cached sign-in data and any cookie this engine still holds for a pending sudo step.
     pub fn clear_credentials(&mut self) -> Result<CredentialClearReport, String> {
         if self.connection.sudo_action() == Some(SudoAction::Connect) {
             self.connection.cancel_sudo();
@@ -1260,8 +1140,7 @@ impl Engine {
         }
     }
 
-    /// [`Engine::clear_credentials`], then [`Engine::retry`] when clearing
-    /// succeeded.
+    /// [`Engine::clear_credentials`], then [`Engine::retry`] when clearing succeeded.
     pub fn clear_credentials_and_retry(&mut self) {
         if self.clear_credentials().is_ok() {
             let gateway = self.lifecycle.gateway_override.clone();
@@ -1274,10 +1153,7 @@ impl Engine {
         self.disarm_reconnect();
     }
 
-    /// Feed a platform [`SystemEvent`]. With
-    /// `session.reconnect_on_network_change` enabled, a session that dropped
-    /// without the user asking reconnects as soon as the network returns or
-    /// the machine resumes. A tunnel that is still up is left alone.
+    /// Feed a platform [`SystemEvent`].
     pub fn handle_system_event(&mut self, event: SystemEvent) {
         if !self.config.session.reconnect_on_network_change {
             return;
@@ -1517,9 +1393,6 @@ impl Engine {
         });
     }
 
-    /// Pull the session lifetime and gateway names from the backend after a
-    /// poll. The lifetime is only trusted for a tunnel this engine owns, so a
-    /// stale log from another run cannot invent an expiry time.
     fn refresh_session_details(&mut self) {
         let state = self.connection.state();
         let backend = match self.backend {
@@ -1641,7 +1514,6 @@ mod tests {
     };
     use std::sync::Arc;
 
-    /// Spawns a real child through the platform command runner.
     fn spawn_child(spec: SpawnSpec) -> Box<dyn ManagedChild> {
         LinuxCommandRunner::new()
             .spawn(&spec)
@@ -1652,8 +1524,6 @@ mod tests {
         spawn_child(SpawnSpec::new("sleep").arg("30"))
     }
 
-    /// True once the process is gone or no longer runs user code (zombie or
-    /// dead), observed through the platform inspector.
     fn stopped_process(pid: u32) -> bool {
         let inspector = LinuxProcessInspector::new();
         for _ in 0..200 {
@@ -1700,7 +1570,6 @@ mod tests {
         }
     }
 
-    /// Fake official/gpclient pair where only `installed` is detected.
     fn fake_backends(installed: Backend) -> (BackendSet, Arc<FakeBackend>, Arc<FakeBackend>) {
         let official = Arc::new(
             FakeBackend::new(Backend::Official).with_installed(installed == Backend::Official),
@@ -1735,7 +1604,6 @@ mod tests {
         test_engine_with_fakes(backend).0
     }
 
-    /// Pump worker results until `done` holds for the drained events.
     fn wait_for_events(
         engine: &mut Engine,
         done: impl Fn(&[EngineEvent]) -> bool,
@@ -2094,7 +1962,6 @@ mod tests {
         assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
         assert!(events.contains(&EngineEvent::Disconnected));
 
-        // A late result from the superseded auth worker is ignored.
         engine.handle_worker(WorkerMessage::GpclientAuth(
             epoch,
             Err(backend::AUTH_CANCELLED.to_string()),
@@ -2128,8 +1995,6 @@ mod tests {
             .iter()
             .any(|event| matches!(event, EngineEvent::StateChanged(_))));
 
-        // A second cancel does not log or transition again while the worker
-        // is still exiting.
         engine.cancel_auth();
         assert!(engine.take_events().is_empty());
         assert!(engine.snapshot().auth_cancelling);
@@ -2188,13 +2053,10 @@ mod tests {
         assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
         assert!(events.contains(&EngineEvent::Disconnected));
 
-        // A later poll with the stale Disconnected status must stay
-        // Disconnected; the cleared child cannot turn it back into Connecting.
         engine.apply_client_snapshot(client_snapshot("Disconnected", None));
         assert_eq!(engine.snapshot().state, VpnState::Disconnected);
         assert!(!engine.snapshot().has_child);
 
-        // Repeating the cancel is a no-op.
         engine.cancel_auth();
         assert!(engine.take_events().is_empty());
         assert_eq!(engine.snapshot().state, VpnState::Disconnected);
@@ -2477,8 +2339,6 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        // The fake backend hands the engine the platform child exactly like
-        // the real gpclient backend does.
         gpclient.set_gpclient_start(Ok(GpclientStart::Running(child)));
         let target = engine
             .config
@@ -2605,8 +2465,6 @@ mod tests {
         gpclient.set_snapshot(client_snapshot("Connected", None));
         engine.refresh();
         assert_eq!(engine.snapshot().state, VpnState::Connected);
-        // The poll also refreshes gateway names once per state; the session
-        // lifetime is only read for a tunnel this engine owns.
         assert_eq!(
             gpclient.calls(),
             vec![FakeCall::Snapshot, FakeCall::KnownGateways]
@@ -2626,8 +2484,6 @@ mod tests {
         assert_eq!(engine.snapshot().state, VpnState::Connecting);
         engine.take_events();
 
-        // Mirror the poll-derived cancel path: remember the verified tunnel
-        // process before the backend disconnect operation completes.
         engine.connection.suppress_stale_polls();
         engine.connection.begin_disconnect();
         engine.sync_state();
@@ -2637,15 +2493,12 @@ mod tests {
         assert_eq!(engine.snapshot().state, VpnState::Disconnected);
         engine.take_events();
 
-        // Repeated stale polls for the same process never resurrect Connecting.
         for _ in 0..3 {
             engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
             assert_eq!(engine.snapshot().state, VpnState::Disconnected);
         }
         engine.take_events();
 
-        // After the confirmation timeout the same process becomes an explicit
-        // Error instead of looping.
         engine
             .connection
             .backdate_stop_suppression(Duration::from_secs(11));
@@ -2658,8 +2511,6 @@ mod tests {
         )));
         assert!(events.contains(&EngineEvent::StateChanged(VpnState::Error)));
 
-        // Subsequent polls for that same process stay in Error without new
-        // state churn; a different verified tunnel process is adopted.
         engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
         assert_eq!(engine.snapshot().state, VpnState::Error);
         assert!(engine.take_events().is_empty());
@@ -2725,10 +2576,6 @@ mod tests {
         assert!(!engine.snapshot().auth_cancelling);
     }
 
-    // -----------------------------------------------------------------
-    // Session lifecycle
-    // -----------------------------------------------------------------
-
     fn session_expiring(events: &[EngineEvent]) -> Vec<ExpiryWarning> {
         events
             .iter()
@@ -2758,8 +2605,6 @@ mod tests {
         }
     }
 
-    /// Official fake engine that connected through `connect()`, so the
-    /// session is armed and established. Events are drained.
     fn connected_official_engine() -> (Engine, Arc<FakeBackend>) {
         let (mut engine, official, _gpclient) = test_engine_with_fakes(Backend::Official);
         official.set_connect_result(Ok(vec![]));
@@ -2772,7 +2617,6 @@ mod tests {
         (engine, official)
     }
 
-    /// Simulate the tunnel dying on its own (e.g. gpclient exited non-zero).
     fn drop_tunnel(engine: &mut Engine) -> Vec<EngineEvent> {
         engine.connection.failed();
         engine.sync_state();
@@ -2812,7 +2656,6 @@ mod tests {
         engine.check_session_expiry(expires_at - Duration::from_secs(30));
         assert!(session_expiring(&engine.take_events()).is_empty());
 
-        // Leaving Connected forgets the lifetime and the warnings.
         engine.connection.disconnected();
         engine.sync_state();
         assert!(engine.lifecycle.session.is_none());
@@ -2850,10 +2693,8 @@ mod tests {
 
         assert!(engine.snapshot().session_expires_at.is_some());
         assert!(official.calls().contains(&FakeCall::SessionInfo));
-        // Already inside the 10 minute window on first sight.
         assert_eq!(session_expiring(&events), vec![ExpiryWarning::TenMinutes]);
 
-        // An expired lifetime from a stale log is ignored.
         let (mut stale, official) = connected_official_engine();
         official.set_snapshot(Snapshot {
             backend: Backend::Official,
@@ -2891,7 +2732,6 @@ mod tests {
         assert_eq!(status.reason, ReconnectReason::AutoReconnect);
         assert_eq!((status.attempt, status.max_attempts), (1, 5));
 
-        // Nothing happens before the backoff elapses.
         engine.check_reconnect(Instant::now());
         assert!(official.calls().is_empty());
 
@@ -2993,7 +2833,6 @@ mod tests {
             events.contains(&EngineEvent::StateChanged(VpnState::Disconnected))
         });
 
-        // The unchanged cancel path finished the sign-in; no new attempt.
         assert!(events.contains(&EngineEvent::Log("Authentication cancelled".to_string())));
         assert!(scheduled(&events).is_empty());
         assert!(engine.snapshot().reconnect.is_none());
@@ -3102,7 +2941,6 @@ mod tests {
             host: "gw2.example.com".to_string(),
         }));
 
-        // Retry keeps the switched gateway; a plain Connect forgets it.
         engine.retry();
         wait_for_events(&mut engine, |events| {
             events
@@ -3200,7 +3038,6 @@ mod tests {
     fn network_up_reconnects_only_a_dropped_session_when_enabled() {
         let (mut engine, official) = connected_official_engine();
 
-        // Still connected: nothing to do even when enabled.
         engine.config.session.reconnect_on_network_change = true;
         engine.handle_system_event(SystemEvent::NetworkUp);
         assert!(official.calls().is_empty());

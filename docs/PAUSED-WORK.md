@@ -50,8 +50,7 @@ Done in `main` (`78841d5`, `367efb2`). Still open:
 
 1. Test network/resume reconnect against a real suspend.
 2. The "Switch gateway" buttons live in Connection Details (Recovery); the gateway selector in Settings does not call `switch_gateway()` because Settings has no engine access.
-3. Settings "Clear credentials" does not drop the cookie held in memory by the engine; the Home "Clear credentials & retry" does.
-4. Hook the Desktop notifications to `EngineEvent::SessionExpiring` when that work resumes.
+3. Hook the Desktop notifications to `EngineEvent::SessionExpiring` when that work resumes.
 
 ## Packaging
 
@@ -61,10 +60,8 @@ Done in `main` (`78841d5`, `367efb2`). Still open:
 
 ## Logs: leftovers (merged in `main`, `49ff987`)
 
-1. Long lines are cut in the list; the full text is only in the detail strip.
-2. The search box has no cursor movement (type at the end, delete from the end).
-3. The official client's service log is in a root-owned folder and is not followed live (only via `collect-log`).
-4. The export save-dialog fallback was not tested on a machine without a file-picker service.
+1. The official client's service log is in a root-owned folder and is not followed live (only via `collect-log`).
+2. The export save-dialog fallback was not tested on a machine without a file-picker service.
 
 ## Resuming any of these
 

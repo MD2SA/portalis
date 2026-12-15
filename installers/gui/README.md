@@ -27,7 +27,17 @@ development libraries. Package names vary:
 | Arch Linux | `rust gcc pkgconf fontconfig wayland libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader` |
 | Debian / Ubuntu | `build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
 | Fedora | `rust cargo gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
-| openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
+| openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel libvulkan1` |
+| Alpine (musl; builds, not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
+
+Building `gp-gui` needs rustc 1.95 or newer. The distribution `rustc` packages
+are recent enough on Fedora, openSUSE, Arch and Alpine (1.99 to 1.100 in
+December 2026), but not on Debian stable (1.85) or Ubuntu LTS (24.04 ships
+1.75, 26.04 ships 1.93); use `rustup` there. The core library alone builds with Debian stable's 1.85 but not
+Ubuntu 24.04's 1.75 (it cannot read the version 4 `Cargo.lock`). Alpine is
+verified with `cargo test` and `cargo check` only, no release link or
+runtime test (see [`docs/PORTABILITY.md`](../../docs/PORTABILITY.md)); the installer needs
+`bash`, which Alpine does not ship by default.
 
 GPUI also needs a working Vulkan driver (Mesa `vulkan-radeon`/`vulkan-intel`,
 `mesa-vulkan-drivers`, or the NVIDIA driver), a Wayland or X11 session, a

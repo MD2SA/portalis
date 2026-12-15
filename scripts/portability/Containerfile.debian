@@ -1,0 +1,16 @@
+# Debian stable: packages from the README "Debian / Ubuntu" row.
+FROM docker.io/library/debian:stable-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bash build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev \
+        libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 \
+        curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# Pinned-to-stable rustup toolchain, kept apart from the distribution rustc/cargo
+# so both can be exercised. CARGO_HOME is supplied at run time (shared volume).
+ENV RUSTUP_HOME=/opt/rustup
+RUN curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && CARGO_HOME=/opt/rustup-cargo sh /tmp/rustup-init.sh -y --profile minimal \
+        --default-toolchain stable --no-modify-path \
+    && rm /tmp/rustup-init.sh
+WORKDIR /src

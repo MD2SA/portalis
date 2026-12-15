@@ -1,0 +1,13 @@
+# Alpine (musl). Not in the README table: this records what is needed/possible.
+# bash is required by install-gui.sh and is not part of the base image.
+FROM docker.io/library/alpine:latest
+RUN apk add --no-cache bash build-base pkgconf rust cargo fontconfig-dev wayland-dev \
+        libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader curl ca-certificates
+# Pinned-to-stable rustup toolchain, kept apart from the distribution rustc/cargo
+# so both can be exercised. CARGO_HOME is supplied at run time (shared volume).
+ENV RUSTUP_HOME=/opt/rustup
+RUN curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && CARGO_HOME=/opt/rustup-cargo sh /tmp/rustup-init.sh -y --profile minimal \
+        --default-toolchain stable --no-modify-path \
+    && rm /tmp/rustup-init.sh
+WORKDIR /src

@@ -12,6 +12,8 @@ set -euo pipefail
 readonly PROG="${0##*/}"
 readonly APP_NAME="gp-tui"
 readonly BIN_NAME="gp-gui"
+# Oldest rustc the GPUI dependency tree builds with (see crates/gp-gui/Cargo.toml).
+readonly MIN_RUSTC="1.95"
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly ROOT
@@ -205,6 +207,27 @@ check_tools() {
         die "cargo not found; install a recent Rust toolchain with your distribution's package manager or from https://rustup.rs"
 }
 
+# Distribution rustc packages are often older than MIN_RUSTC (Debian stable,
+# Ubuntu LTS), and old cargo versions fail with unrelated lockfile errors, so
+# say so up front. Only a warning: rustup may provide a newer cargo.
+check_rustc_version() {
+    local text version major minor
+    command -v rustc >/dev/null 2>&1 || return 0
+    text="$(rustc --version 2>/dev/null)" || return 0
+    version="${text#rustc }"
+    version="${version%% *}"
+    major="${version%%.*}"
+    minor="${version#*.}"
+    minor="${minor%%.*}"
+    case "$major$minor" in
+    '' | *[!0-9]*) return 0 ;;
+    esac
+    if [ "$major" -lt "${MIN_RUSTC%%.*}" ] ||
+        { [ "$major" -eq "${MIN_RUSTC%%.*}" ] && [ "$minor" -lt "${MIN_RUSTC#*.}" ]; }; then
+        warn "rustc $version is older than the $MIN_RUSTC needed to build $BIN_NAME; install a current toolchain with rustup (https://rustup.rs)"
+    fi
+}
+
 # Distro-neutral hints only. Package names differ, so the installer never probes
 # a package database or prints an install command.
 check_build_hints() {
@@ -262,6 +285,7 @@ refresh_desktop_database() {
 install_all() {
     resolve_target_dir
     check_tools
+    check_rustc_version
     check_build_hints
     check_backend
 

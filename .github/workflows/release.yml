@@ -1,0 +1,36 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches the crate version
+        run: |
+          v="$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' Cargo.toml | head -n1)"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != Cargo.toml v$v"; exit 1; }
+      - name: Build tarball, .deb, .rpm (Debian stable builder image)
+        run: |
+          mkdir -p target/packages
+          docker build -t localhost/gp-packaging-builder -f packaging/containers/Containerfile.builder packaging/containers
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/target/packages:/out" \
+            -e CARGO_TARGET_DIR=/tmp/target localhost/gp-packaging-builder \
+            bash /src/packaging/build-artifacts.sh /out
+      - name: Test installs
+        run: |
+          CONTAINER_RUNTIME=docker packaging/build.sh test --only deb:debian,rpm:fedora,tarball:debian
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd target/packages
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" --clobber *.tar.gz *.deb *.rpm SHA256SUMS

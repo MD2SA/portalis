@@ -7,6 +7,7 @@ edition = "2021"
 rust-version = "1.95"
 description = "Native GPUI frontend for gp-tui"
 license = "MIT"
+homepage = "https://github.com/MD2SA/gp-arch"
 publish = false
 
 [dependencies]
@@ -31,7 +32,6 @@ or the official GlobalProtect CLI, which must be installed separately. \
 Not affiliated with Palo Alto Networks."""
 section = "net"
 priority = "optional"
-homepage = "https://github.com/MD2SA/gp-arch"
 # $auto: libc6, libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0 (linked).
 # Vulkan and the Wayland client library are loaded at runtime by GPUI.
 depends = "$auto, libvulkan1, libwayland-client0"

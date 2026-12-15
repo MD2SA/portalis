@@ -54,9 +54,14 @@ Done in `main` (`78841d5`, `367efb2`). Still open:
 
 ## Packaging
 
-- **Branch:** `wip/packaging` (commit `3d96489`, based on `9770c06`). Paused 2026-12-15, incomplete, not verified.
-- **On the branch:** `packaging/build.sh`, `packaging/containers/Containerfile.builder`, `packaging/test-install.sh`, portable tarball with its `install.sh`, icons, and cargo-deb/generate-rpm metadata in `crates/gp-gui/Cargo.toml`.
-- **Left:** `PKGBUILD` and AUR `-git` variant, GitHub Actions release workflow, `docs/PACKAGING.md`, and verifying that the `.deb` and `.rpm` build and install in clean containers. The builder image `localhost/gp-packaging-builder` may need rebuilding.
+Done (see `docs/PACKAGING.md`): tarball, `.deb`, `.rpm` build and install-test in clean containers; PKGBUILD and `-git` variant; `.github/workflows/release.yml`.
+
+Leftovers:
+
+1. Run `packaging/build.sh arch` (full makepkg in an Arch container) and `updpkgsums` once the tag exists.
+2. Install-test on ubuntu 26.04 and openSUSE (targets exist, not run).
+3. First real tag run of the release workflow is untested.
+4. Add new system deps from desktop integration to the packaging metadata when that merges.
 
 ## Logs: leftovers (merged in `main`, `49ff987`)
 

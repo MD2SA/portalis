@@ -10,8 +10,6 @@ use crate::platform::{
 };
 
 /// Procfs-backed [`ProcessInspector`].
-///
-/// The proc root is injectable for tests; production uses `/proc`.
 #[derive(Debug, Clone)]
 pub struct LinuxProcessInspector {
     proc_root: PathBuf,
@@ -345,9 +343,6 @@ pub(crate) fn raw_signal_group(pgid: u32, signal: Signal) -> Result<(), SignalEr
     map_signal_result(pgid, result, None)
 }
 
-/// Read the process state character from the real `/proc` for one of our own
-/// children. Used by process termination to avoid reaping a group leader
-/// before signalling surviving group members.
 pub(crate) fn proc_state_char(pid: u32) -> Option<char> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     parse_stat_state_char(&stat)
@@ -477,7 +472,6 @@ mod tests {
         write_stat(&root, 200, 'S', 1, 200, 200, 5000);
         write_stat(&root, 201, 'S', 200, 200, 200, 5001);
         write_stat(&root, 300, 'Z', 201, 300, 300, 6000);
-        // Non-numeric and malformed entries are skipped by the scan.
         fs::create_dir_all(root.join("proc/self")).unwrap();
         fs::create_dir_all(root.join("proc/400")).unwrap();
         fs::write(root.join("proc/400/stat"), "400 (broken) S\n").unwrap();
@@ -536,7 +530,6 @@ mod tests {
         );
         write_fixture(&root, 4300, "gpclient", 1000, 'Z', &["gpclient", "connect"]);
         write_fixture(&root, 999, "bash", 1000, 'R', &["bash", "-l"]);
-        // Non-numeric entries are ignored.
         fs::create_dir_all(root.join("proc/self")).unwrap();
 
         let inspector = LinuxProcessInspector::with_proc_root(root.join("proc"));
@@ -575,7 +568,6 @@ mod tests {
             Err(ProcessError::NotFound { pid: 1234 })
         );
 
-        // Missing procfs root is a typed unsupported error, not a panic.
         let missing_root = TempDir::new("procfs-missing");
         let missing = LinuxProcessInspector::with_proc_root(missing_root.join("no-proc"));
         assert!(matches!(

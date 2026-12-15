@@ -1,17 +1,5 @@
 //! Session lifecycle helpers shared by the engine and its frontends.
 //!
-//! This module owns the plain data and pure policy behind session recovery:
-//!
-//! - [`SessionSettings`]: opt-in auto-reconnect and network/resume reconnect,
-//!   persisted in the `[session]` table of the gp-tui config.
-//! - [`SessionInfo`]: authentication lifetime reported by the backend (gpclient
-//!   logs `VPN session info: ... user_expires=<unix>` once the tunnel is up).
-//! - [`ExpiryWarning`]: the two pre-expiry warnings the engine emits.
-//! - [`reconnect_delay`]: the auto-reconnect backoff schedule.
-//! - [`CredentialLocation`] / [`CredentialClearReport`]: cached sign-in data a
-//!   backend owns on disk and the result of removing it.
-//!
-//! Nothing here runs a command or touches the engine state machine.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -25,14 +13,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub struct SessionSettings {
     /// Reconnect with backoff after the tunnel drops without the user asking.
     pub auto_reconnect: bool,
-    /// Reconnect a dropped tunnel as soon as the network comes back or the
-    /// machine resumes from suspend.
+    /// Reconnect a dropped tunnel as soon as the network comes back or the machine resumes from suspend.
     pub reconnect_on_network_change: bool,
 }
 
 impl SessionSettings {
-    /// True when nothing differs from the defaults, so the config file does
-    /// not grow an empty `[session]` table.
+    /// True when nothing differs from the defaults, so the config file does not grow an empty `[session]` table.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -47,18 +33,14 @@ pub struct SessionInfo {
     pub lifetime: Option<Duration>,
     /// How long before expiry the gateway itself would warn, when reported.
     pub warning_prior: Option<Duration>,
-    /// Whether the gateway advertises in-place session extension. gp-tui has
-    /// no backend command to extend in place, so "Extend session" always
-    /// reconnects; this is surfaced only for honest UI copy.
+    /// Whether the gateway advertises in-place session extension.
     pub gateway_allows_extension: bool,
 }
 
 /// Pre-expiry warning levels, ordered by urgency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExpiryWarning {
-    /// Emitted once when 10 minutes or less remain.
     TenMinutes,
-    /// Emitted once when 2 minutes or less remain.
     TwoMinutes,
 }
 
@@ -92,19 +74,12 @@ impl ExpiryWarning {
 /// Why the engine (re)starts a connection on its own or on a recovery action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReconnectReason {
-    /// The user pressed Retry.
     Retry,
-    /// The user picked another gateway.
     SwitchGateway,
-    /// The user cleared cached credentials and retried.
     ClearCredentials,
-    /// The user asked to extend the session; gp-tui re-authenticates.
     ExtendSession,
-    /// Backoff timer after an unexpected drop.
     AutoReconnect,
-    /// The network came back after a drop.
     NetworkChanged,
-    /// The machine resumed from suspend after a drop.
     Resumed,
 }
 
@@ -186,13 +161,6 @@ pub fn parse_gpclient_gateways(lines: &[String]) -> Vec<GatewayInfo> {
 }
 
 /// Parse the last `VPN session info:` line written by gpclient 3.x, e.g.
-///
-/// ```text
-/// [2026-12-15T15:19:31Z INFO  gpclient::connect::gateway] VPN session info: lifetime_secs=2591999 (...), user_expires=1799939970 (...), lifetime_warning_prior=1800 (30m), allow_extend_session=false
-/// ```
-///
-/// `user_expires` (unix seconds) wins; otherwise the line's RFC 3339 stamp
-/// plus `lifetime_secs` is used.
 pub fn parse_gpclient_session_info(lines: &[String]) -> Option<SessionInfo> {
     let line = lines
         .iter()
@@ -229,7 +197,6 @@ pub fn parse_gpclient_session_info(lines: &[String]) -> Option<SessionInfo> {
     })
 }
 
-/// `[YYYY-MM-DDTHH:MM:SSZ ...` prefix of an env_logger line.
 fn log_timestamp(line: &str) -> Option<SystemTime> {
     let stamp = line.strip_prefix('[')?.get(..20)?;
     let bytes = stamp.as_bytes();
@@ -249,7 +216,6 @@ fn log_timestamp(line: &str) -> Option<SystemTime> {
         .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
-/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;
@@ -310,9 +276,7 @@ impl CredentialClearReport {
     }
 }
 
-/// Remove every existing location. Missing paths are skipped silently;
-/// symlinks are unlinked rather than followed so a link can never redirect
-/// deletion outside the backend's own directory.
+/// Remove every existing location.
 pub fn clear_credential_locations(locations: &[CredentialLocation]) -> CredentialClearReport {
     let mut report = CredentialClearReport::default();
     for location in locations {

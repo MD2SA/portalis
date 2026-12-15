@@ -1,7 +1,5 @@
 //! Linux command execution with deadlines, process groups, and managed children.
 //!
-//! No external `timeout` or `kill` commands are used; deadlines and group
-//! termination are implemented in Rust and native `libc` signals.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -21,11 +19,7 @@ use crate::platform::{
     SpawnSpec, StdioConfig,
 };
 
-/// Capture-drain grace after a child exits or is killed. A helper that inherited
-/// pipes can otherwise hold them open indefinitely; readers are detached after
-/// this grace instead of blocking the caller.
 const READER_GRACE: Duration = Duration::from_millis(250);
-/// Grace for the stdin writer thread once the child has exited.
 const WRITER_GRACE: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -51,8 +45,7 @@ impl LinuxCommandRunner {
         Self { term_grace }
     }
 
-    /// Check whether `program` is an executable file (or a bare name on the
-    /// current process `PATH`).
+    /// Check whether `program` is an executable file (or a bare name on the current process `PATH`).
     pub fn command_exists(&self, program: &Path) -> bool {
         command_exists(program)
     }
@@ -183,10 +176,6 @@ impl CommandRunner for LinuxCommandRunner {
 }
 
 /// A spawned Linux child with optional process-group ownership.
-///
-/// Dropping it terminates and reaps the child (and its group when grouped).
-/// Use [`ManagedChild::terminate`] or [`ManagedChild::wait`] explicitly when
-/// the exit status matters.
 pub struct LinuxChild {
     child: Option<Child>,
     pid: u32,
@@ -197,7 +186,6 @@ pub struct LinuxChild {
 
 impl LinuxChild {
     /// Wrap an already-spawned `std::process::Child` using the default grace.
-    /// Set `grouped` when the child was spawned as a process-group leader.
     pub fn from_std_child(child: Child, grouped: bool) -> Self {
         Self::new(child, grouped, LinuxCommandRunner::DEFAULT_TERM_GRACE)
     }
@@ -375,13 +363,6 @@ fn build_command(
     command
 }
 
-/// Spawn `command`, retrying briefly on `ETXTBSY` ("Text file busy").
-///
-/// Linux refuses to `exec` a file that any process still has open for writing.
-/// When a helper script was just written (package install, wrapper generation,
-/// tests) and another thread forks concurrently, the forked child inherits the
-/// write descriptor until its own `exec` closes it, so the first attempt can
-/// fail spuriously. The condition clears within milliseconds.
 fn spawn_retrying_text_busy(command: &mut Command) -> io::Result<Child> {
     const ETXTBSY: i32 = 26;
     const ATTEMPTS: u32 = 20;
@@ -471,7 +452,6 @@ fn spawn_stdin_writer(
         let result = stdin.write_all(&input);
         // Best-effort wipe of the internal copy (e.g. sudo password bytes).
         input.fill(0);
-        // Dropping stdin closes the pipe so the child sees EOF.
         drop(stdin);
         let _ = done_tx.send(result);
     });
@@ -503,8 +483,7 @@ fn collect_writer(writer_rx: Option<Receiver<io::Result<()>>>) -> Option<io::Err
     }
 }
 
-/// True when `program` is an executable file. Bare names are searched on the
-/// current process `PATH`; paths containing a separator are checked directly.
+/// True when `program` is an executable file.
 pub fn command_exists(program: &Path) -> bool {
     if program.is_absolute() || program.components().count() > 1 {
         return is_executable_file(program);
@@ -574,9 +553,6 @@ mod tests {
         assert_eq!(overridden.stdout_lossy(), "C.UTF-8");
     }
 
-    /// Freshly written scripts must be runnable while other threads fork:
-    /// the forked children briefly inherit the write descriptor, which makes
-    /// `exec` fail with ETXTBSY unless the spawn path retries.
     #[test]
     fn run_survives_concurrent_fresh_script_writes() {
         use std::os::unix::fs::PermissionsExt;

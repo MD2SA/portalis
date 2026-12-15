@@ -1,43 +1,22 @@
 //! Incremental `tail -F` style follower for backend log files.
 //!
-//! A [`LogTailer`] remembers the byte offset and file identity of the last
-//! read, so each [`LogTailer::poll`] only reads newly appended bytes instead of
-//! the whole file. It copes with the cases a long-lived viewer sees in practice:
-//!
-//! * the file does not exist yet (gpclient has never run) or disappears;
-//! * the file is truncated in place (`gpclient_start` recreates it with
-//!   `File::create` on every connect);
-//! * the file is rotated, i.e. replaced by a new inode at the same path;
-//! * a writer is half-way through a line (the partial tail is held back until
-//!   its newline arrives).
-//!
-//! The tailer is synchronous and pure IO; callers run it on a background
-//! thread.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-/// On first open, start this many bytes before the end so the viewer shows
-/// recent context without reading a huge historic file.
+/// On first open, start this many bytes before the end so the viewer shows recent context without reading a huge historic file.
 pub const DEFAULT_INITIAL_BACKLOG: u64 = 64 * 1024;
-/// Upper bound for one poll. A writer that floods the file is read across
-/// several polls instead of stalling on one giant allocation.
+/// Upper bound for one poll.
 pub const DEFAULT_MAX_READ: u64 = 1024 * 1024;
-/// A line longer than this without a newline is emitted as-is so a binary or
-/// runaway writer cannot grow the pending buffer without bound.
 const MAX_PENDING_LINE: usize = 64 * 1024;
 
 /// What changed about the followed file during one poll, besides new lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TailNotice {
-    /// The file was opened for the first time (or reappeared after missing).
     Opened,
-    /// The file shrank below the last read offset; reading restarted at 0.
     Truncated,
-    /// The path now names a different file; reading restarted at 0.
     Rotated,
-    /// The file does not exist (or vanished since the last poll).
     Missing,
 }
 
@@ -56,7 +35,6 @@ impl TailUpdate {
     }
 }
 
-/// Identity of the file behind the path, used to detect rotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileId {
     dev: u64,
@@ -81,11 +59,8 @@ fn file_id(metadata: &fs::Metadata) -> FileId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TailState {
-    /// Never polled.
     Fresh,
-    /// Last poll found no file.
     Missing,
-    /// Following an open file.
     Open,
 }
 
@@ -138,9 +113,6 @@ impl LogTailer {
     }
 
     /// Read whatever was appended since the last poll.
-    ///
-    /// IO errors other than "not found" are returned; the tailer stays usable
-    /// and simply retries on the next poll.
     pub fn poll(&mut self) -> io::Result<TailUpdate> {
         let mut update = TailUpdate::default();
 
@@ -220,7 +192,6 @@ impl LogTailer {
         Ok(())
     }
 
-    /// Advance `offset` past the next `\n` (bounded by `len`).
     fn skip_partial_line(&mut self, len: u64) -> io::Result<()> {
         let Some(file) = self.file.as_mut() else {
             return Ok(());
@@ -373,7 +344,6 @@ mod tests {
         let mut tailer = LogTailer::new(&path);
         tailer.poll().unwrap();
 
-        // Same inode, shorter content: what `File::create` does on reconnect.
         let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(0).unwrap();
         drop(file);
@@ -395,7 +365,6 @@ mod tests {
         append(&path, "last of old");
 
         fs::rename(&path, dir.join("gpclient.log.1")).unwrap();
-        // Longer than the old file, so a size check alone would miss it.
         append(&path, "first of the rotated replacement file\n");
 
         let update = tailer.poll().unwrap();

@@ -1,12 +1,5 @@
 //! OS-facing ports and adapters for the shared core.
 //!
-//! The modules in this tree keep Linux distribution details out of the
-//! connection, client and engine logic. Core code talks to the small,
-//! object-safe traits declared here; [`linux`] contains the native Linux
-//! implementations (procfs, `getifaddrs`, signals, and external CLI helpers).
-//!
-//! Capability probing happens at runtime (tool lookup, service bus probe)
-//! rather than by sniffing distributions or package managers.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -36,9 +29,6 @@ pub use linux::service::{
 pub use linux::tools::LinuxToolLocator;
 
 /// Snapshot of environment variables.
-///
-/// Platform adapters accept a snapshot instead of reading or mutating the
-/// process environment so tests can inject variables without global locks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvSnapshot {
     vars: BTreeMap<OsString, OsString>,
@@ -117,10 +107,6 @@ impl EnvSnapshot {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tool location
-// ---------------------------------------------------------------------------
-
 /// External programs the platform layer can resolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ToolId {
@@ -195,11 +181,8 @@ impl ToolId {
 /// Where a resolved executable was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
-    /// Explicit `GP_TUI_TOOL_*` override.
     Override,
-    /// A directory from `PATH`.
     Path,
-    /// A well-known fallback directory.
     CommonDir,
 }
 
@@ -230,17 +213,11 @@ pub struct ResolvedTool {
 /// Why a tool could not be resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnavailableReason {
-    /// No candidate existed in any searched directory.
     NotFound { searched: Vec<PathBuf> },
-    /// A candidate existed but was not a regular executable file.
     NotExecutable { path: PathBuf, detail: String },
-    /// An explicit `GP_TUI_TOOL_*` override was present but invalid.
     InvalidOverride { value: String, detail: String },
-    /// The platform does not support this tool/feature.
     Unsupported { detail: String },
-    /// A candidate or directory could not be inspected due to permissions.
     PermissionDenied { path: PathBuf, detail: String },
-    /// An I/O error occurred while checking a candidate.
     Io { path: PathBuf, detail: String },
 }
 
@@ -315,16 +292,9 @@ impl fmt::Display for Unavailable {
 impl std::error::Error for Unavailable {}
 
 /// Locates external tools on the host.
-///
-/// Resolution order is explicit `GP_TUI_TOOL_*` override (validated as an
-/// absolute executable file), then `PATH` directories, then common fallback
-/// directories (with extra tool-specific directories such as
-/// `/opt/paloaltonetworks/globalprotect`). Implementations should cache
-/// results; the environment is treated as immutable after construction.
 pub trait ToolLocator: Send + Sync {
     fn resolve(&self, tool: ToolId) -> Result<ResolvedTool, Unavailable>;
 
-    /// Convenience wrapper returning `None` when unavailable.
     fn locate(&self, tool: ToolId) -> Option<ResolvedTool> {
         self.resolve(tool).ok()
     }
@@ -334,26 +304,16 @@ pub trait ToolLocator: Send + Sync {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Command execution
-// ---------------------------------------------------------------------------
-
 /// Standard stream configuration for [`CommandSpec::stdin`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StdioConfig {
     #[default]
     Null,
-    /// Pipe input from [`CommandSpec::input`]; the write end is closed when the
-    /// input is written.
     Piped,
     Inherit,
 }
 
 /// Specification for a bounded, captured command run.
-///
-/// `run` always captures stdout and stderr. `LC_ALL=C` is added unless the
-/// caller overrides it in `env`. The child runs in its own process group so a
-/// timeout can stop descendants as well.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     pub program: PathBuf,
@@ -391,8 +351,7 @@ impl CommandSpec {
     /// Default deadline used by [`Self::new`].
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-    /// Start building a command with inherited environment, null stdin and a
-    /// 30-second deadline.
+    /// Start building a command with inherited environment, null stdin and a 30-second deadline.
     pub fn new(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
@@ -460,14 +419,11 @@ pub enum SpawnStdio {
     Null,
     Piped,
     Inherit,
-    /// Redirect to an open file (for example a log file). The handle is
-    /// duplicated when spawning, so the caller keeps ownership of this one.
     File(File),
 }
 
 impl SpawnStdio {
-    /// Convert to a `std::process::Stdio`, duplicating a file descriptor when a
-    /// file target is configured.
+    /// Convert to a `std::process::Stdio`, duplicating a file descriptor when a file target is configured.
     pub fn to_stdio(&self) -> io::Result<Stdio> {
         match self {
             Self::Null => Ok(Stdio::null()),
@@ -680,7 +636,6 @@ pub enum CommandError {
     Timeout {
         program: PathBuf,
         timeout: Duration,
-        /// Output captured before the deadline (possibly partial).
         stdout: Vec<u8>,
         stderr: Vec<u8>,
     },
@@ -780,11 +735,6 @@ impl fmt::Display for CommandError {
 impl std::error::Error for CommandError {}
 
 /// A spawned child with explicit lifecycle control.
-///
-/// Dropping an implementation should terminate and reap the process (and its
-/// group when grouped) so a tunnel cannot be orphaned. Use
-/// [`Self::take_stdout`]/[`Self::take_stderr`]/[`Self::take_stdin`] before
-/// waiting if pipes are configured.
 pub trait ManagedChild: Send {
     fn pid(&self) -> u32;
 
@@ -798,13 +748,10 @@ pub trait ManagedChild: Send {
 
     fn wait(&mut self) -> io::Result<ExitStatus>;
 
-    /// Stop the child (and its process group when grouped): TERM, a grace
-    /// period, then KILL, followed by reaping the direct child.
     fn terminate(&mut self) -> io::Result<Option<ExitStatus>>;
 
     fn is_grouped(&self) -> bool;
 
-    /// Write bytes to piped stdin and close it.
     fn write_stdin(&mut self, data: &[u8]) -> io::Result<()> {
         let Some(mut stdin) = self.take_stdin() else {
             return Err(io::Error::new(
@@ -813,11 +760,9 @@ pub trait ManagedChild: Send {
             ));
         };
         stdin.write_all(data)?;
-        // Dropping stdin closes the pipe so the child observes EOF.
         Ok(())
     }
 
-    /// Poll for an early exit until `grace` elapses.
     fn wait_grace(&mut self, grace: Duration) -> io::Result<Option<ExitStatus>> {
         let deadline = Instant::now() + grace;
         loop {
@@ -834,17 +779,10 @@ pub trait ManagedChild: Send {
 
 /// Runs and spawns external commands without a shell.
 pub trait CommandRunner: Send + Sync {
-    /// Run a command with a Rust-enforced deadline, capturing stdout/stderr.
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, CommandError>;
 
-    /// Spawn a long-lived child. Stdio handles are taken from the returned
-    /// [`ManagedChild`] when piped.
     fn spawn(&self, spec: &SpawnSpec) -> Result<Box<dyn ManagedChild>, CommandError>;
 }
-
-// ---------------------------------------------------------------------------
-// Process inspection and control
-// ---------------------------------------------------------------------------
 
 /// Parsed state from `/proc/<pid>/stat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -886,11 +824,7 @@ pub struct ProcessInfo {
     pub argv: Vec<String>,
 }
 
-/// Process-tree relationships plus a stable start-time identity for one
-/// process (Linux: fields of `/proc/<pid>/stat`).
-///
-/// `start_ticks` together with `pid` identifies one process instance, so a
-/// recycled PID never matches an older process.
+/// Process-tree relationships plus a stable start-time identity for one process (Linux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessLineage {
     pub pid: u32,
@@ -952,32 +886,20 @@ impl std::error::Error for ProcessError {}
 pub trait ProcessInspector: Send + Sync {
     fn inspect(&self, pid: u32) -> Result<ProcessInfo, ProcessError>;
 
-    /// Inspect every readable process whose `comm` equals `name`.
     fn list_named(&self, name: &str) -> Result<Vec<ProcessInfo>, ProcessError>;
 
-    /// Effective UID of the current process.
     fn current_uid(&self) -> u32;
 
-    /// Process start-time ticks for stable identity comparisons.
-    ///
-    /// `Ok(None)` means this inspector implementation does not expose start
-    /// times; `Err(NotFound)` means the process is gone.
     fn start_ticks(&self, _pid: u32) -> Result<Option<u64>, ProcessError> {
         Ok(None)
     }
 
-    /// Parent, process group, session and start time of one process.
-    ///
-    /// Implementations that cannot expose process-tree relationships return
-    /// [`ProcessError::Unsupported`] (the default).
     fn lineage(&self, _pid: u32) -> Result<ProcessLineage, ProcessError> {
         Err(ProcessError::Unsupported {
             detail: "process lineage is not exposed by this inspector".to_string(),
         })
     }
 
-    /// Lineage of every readable process, used to discover the descendants of
-    /// an owned process tree. Unreadable entries are skipped.
     fn list_lineage(&self) -> Result<Vec<ProcessLineage>, ProcessError> {
         Err(ProcessError::Unsupported {
             detail: "process table enumeration is not exposed by this inspector".to_string(),
@@ -1041,17 +963,10 @@ impl std::error::Error for SignalError {}
 
 /// Native process signalling (no external `kill` command).
 pub trait ProcessControl: Send + Sync {
-    /// Send `signal` to one process. `pid <= 1` is refused; ESRCH is benign.
     fn signal_pid(&self, pid: u32, signal: Signal) -> Result<(), SignalError>;
 
-    /// Send `signal` to a process group. `pgid <= 1` is refused; ESRCH is
-    /// benign.
     fn signal_group(&self, pgid: u32, signal: Signal) -> Result<(), SignalError>;
 }
-
-// ---------------------------------------------------------------------------
-// Network probing
-// ---------------------------------------------------------------------------
 
 /// IPv4 address on a `tun<digits>` interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1096,23 +1011,16 @@ impl std::error::Error for NetworkError {}
 
 /// Network interface probe (Linux: `getifaddrs`; no `ip` binary required).
 pub trait NetworkProbe: Send + Sync {
-    /// All matching tunnel interfaces in interface enumeration order.
     fn list_tunnel_addresses(&self) -> Result<Vec<TunnelAddress>, NetworkError>;
 
-    /// First tunnel address, if any.
     fn tunnel_address(&self) -> Result<Option<TunnelAddress>, NetworkError> {
         Ok(self.list_tunnel_addresses()?.into_iter().next())
     }
 
-    /// First tunnel IPv4 address, if any.
     fn tunnel_ipv4(&self) -> Result<Option<std::net::Ipv4Addr>, NetworkError> {
         Ok(self.tunnel_address()?.map(|address| address.address))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Privilege elevation
-// ---------------------------------------------------------------------------
 
 /// Privilege broker implementation family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1142,13 +1050,9 @@ impl fmt::Display for PrivilegeKind {
 /// Typed failure from privilege elevation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivilegeError {
-    /// The helper needs credentials (e.g. `sudo -n` refused with "password is
-    /// required").
     CredentialsRequired {
         message: String,
     },
-    /// The selected broker cannot perform this operation (doas password cache,
-    /// no broker installed, unsupported service).
     Unsupported {
         message: String,
     },
@@ -1159,11 +1063,9 @@ pub enum PrivilegeError {
         message: String,
         exit_code: Option<i32>,
     },
-    /// Helper executable could not be resolved or launched.
     Unavailable {
         message: String,
     },
-    /// The target command path was not an absolute path.
     InvalidCommand {
         message: String,
     },
@@ -1201,33 +1103,15 @@ impl fmt::Display for PrivilegeError {
 impl std::error::Error for PrivilegeError {}
 
 /// Elevation adapter used by the free backend.
-///
-/// `program` arguments passed to these methods must be resolved absolute paths
-/// (for example `/usr/bin/gpclient`) so narrow sudoers rules match even when
-/// `sudo`'s secure `PATH` differs from the user's `PATH`. The helpers run in
-/// non-interactive mode (`sudo -n`, `doas -n`); only `authenticate` supplies a
-/// password on stdin and never logs it.
 pub trait PrivilegeBroker: Send + Sync {
     fn kind(&self) -> PrivilegeKind;
 
-    /// Resolved helper executable, if any.
     fn executable(&self) -> Option<&Path>;
 
-    /// True when [`Self::authenticate`] can validate and cache a password.
     fn supports_password_auth(&self) -> bool;
 
-    /// Validate a password and refresh the helper's credential cache.
-    ///
-    /// `password` is written verbatim plus a newline to the helper's stdin.
-    /// Callers own and zero the slice afterwards; implementations must not log
-    /// or include it in error messages.
     fn authenticate(&self, password: &[u8]) -> Result<(), PrivilegeError>;
 
-    /// Run `program args` elevated non-interactively with a deadline.
-    ///
-    /// A successful exit returns the captured output. A nonzero exit is
-    /// classified with [`Self::classify_failure`] (for example
-    /// [`PrivilegeError::CredentialsRequired`]).
     fn run_privileged(
         &self,
         timeout: Duration,
@@ -1235,7 +1119,6 @@ pub trait PrivilegeBroker: Send + Sync {
         args: &[String],
     ) -> Result<CommandOutput, PrivilegeError>;
 
-    /// Spawn `program args` elevated non-interactively as a long-lived child.
     fn spawn_privileged(
         &self,
         program: &Path,
@@ -1243,38 +1126,26 @@ pub trait PrivilegeBroker: Send + Sync {
         options: SpawnOptions,
     ) -> Result<Box<dyn ManagedChild>, PrivilegeError>;
 
-    /// Build the non-interactive command spec (helper + `program args`, with
-    /// `LC_ALL=C`) without running it. Useful for logging, probing or custom
-    /// stdio handling.
     fn prepare_command(
         &self,
         program: &Path,
         args: &[String],
     ) -> Result<CommandSpec, PrivilegeError>;
 
-    /// Classify a nonzero helper exit/output. Never returns a success variant.
     fn classify_failure(&self, output: &CommandOutput) -> PrivilegeError;
 
-    /// Human-readable command line for logs (never includes passwords).
     fn describe(&self, program: &Path, args: &[String]) -> String;
 
-    /// Probe whether an elevated invocation can run without prompting.
     fn probe_ready(&self, program: &Path, args: &[String]) -> bool {
         self.run_privileged(Duration::from_secs(10), program, args)
             .is_ok()
     }
 }
 
-// ---------------------------------------------------------------------------
-// Services
-// ---------------------------------------------------------------------------
-
 /// Service managed by a platform service manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Service {
-    /// User-level gpclient helper (`gpa.service`).
     Gpa,
-    /// System-level official GlobalProtect daemon (`gpd.service`).
     Gpd,
 }
 
@@ -1307,7 +1178,6 @@ pub enum ServiceState {
     Active,
     Inactive,
     Unknown,
-    /// The backend cannot manage or observe this service.
     Unavailable,
 }
 
@@ -1383,19 +1253,11 @@ impl fmt::Display for ServiceError {
 impl std::error::Error for ServiceError {}
 
 /// Platform service manager adapter.
-///
-/// `status` returns `Ok(ServiceState::Unavailable)` when the selected backend
-/// cannot manage that service (for example the user `gpa.service` on OpenRC or
-/// runit) or when no service manager is selected. Operation errors such as a
-/// missing helper binary, timeout or failed command are returned as typed
-/// [`ServiceError`] values.
 pub trait ServiceManager: Send + Sync {
     fn backend(&self) -> ServiceBackendKind;
 
-    /// Whether this backend can attempt to manage `service`.
     fn supports(&self, service: Service) -> bool;
 
-    /// Short availability probe (binary + bus/manager check where relevant).
     fn is_usable(&self) -> bool;
 
     fn status(&self, service: Service) -> Result<ServiceState, ServiceError>;
@@ -1405,19 +1267,11 @@ pub trait ServiceManager: Send + Sync {
     fn stop(&self, service: Service) -> Result<(), ServiceError>;
 }
 
-// ---------------------------------------------------------------------------
-// System power/network events
-// ---------------------------------------------------------------------------
-
 /// Host event relevant to keeping a VPN session alive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemEvent {
-    /// The machine is about to suspend (logind `PrepareForSleep(true)`).
     Suspending,
-    /// The machine resumed (logind `PrepareForSleep(false)`).
     Resumed,
-    /// Global network connectivity became available again (NetworkManager
-    /// `StateChanged` to `CONNECTED_GLOBAL`).
     NetworkUp,
 }
 
@@ -1472,10 +1326,6 @@ impl Drop for SystemEventWatch {
 }
 
 /// Suspend/resume and network-availability notifications.
-///
-/// Implementations must degrade gracefully: when no event bus is reachable
-/// they return [`SystemEventsUnavailable`] and the caller simply runs without
-/// network/resume reconnects.
 pub trait SystemEventSource: Send + Sync {
     fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable>;
 }

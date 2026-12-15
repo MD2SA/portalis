@@ -1,9 +1,5 @@
 //! Service manager adapters for systemd, OpenRC and runit.
 //!
-//! Selection is runtime-only: `GP_TUI_SERVICE_MANAGER` override, then a usable
-//! systemd (binary + short user-bus probe), then OpenRC (`rc-service`), then
-//! runit (`sv`), then [`NoServiceManager`]. No distro or package-manager files
-//! are inspected.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -29,8 +25,7 @@ pub struct SystemdServiceManager {
 }
 
 impl SystemdServiceManager {
-    /// Create a systemd adapter using a resolved `systemctl` path. The bus
-    /// probe runs lazily on the first [`Self::is_usable`] call and is cached.
+    /// Create a systemd adapter using a resolved `systemctl` path.
     pub fn new(runner: Arc<dyn CommandRunner>, systemctl: PathBuf) -> Self {
         Self {
             runner,
@@ -44,8 +39,7 @@ impl SystemdServiceManager {
         &self.systemctl
     }
 
-    /// Probe the user manager bus once and cache the result. Uses
-    /// `systemctl --user show-environment` with a short deadline.
+    /// Probe the user manager bus once and cache the result.
     pub fn is_usable(&self) -> bool {
         *self.usable.get_or_init(|| self.probe_bus())
     }
@@ -163,7 +157,6 @@ impl ServiceManager for SystemdServiceManager {
 }
 
 /// OpenRC adapter for system services (`rc-service gpd status/start/stop`).
-/// The user `gpa.service` is not supported on OpenRC.
 pub struct OpenRcServiceManager {
     runner: Arc<dyn CommandRunner>,
     rc_service: PathBuf,
@@ -254,8 +247,7 @@ impl OpenRcServiceManager {
     }
 }
 
-/// runit adapter for system services (`sv status/start/stop gpd`). The user
-/// `gpa.service` is not supported on runit.
+/// runit adapter for system services (`sv status/start/stop gpd`).
 pub struct RunitServiceManager {
     runner: Arc<dyn CommandRunner>,
     sv: PathBuf,
@@ -406,8 +398,7 @@ impl ServiceManager for NoServiceManager {
     }
 }
 
-/// Select a service manager based on `GP_TUI_SERVICE_MANAGER` and runtime
-/// probes.
+/// Select a service manager based on `GP_TUI_SERVICE_MANAGER` and runtime probes.
 pub fn detect_service_manager(
     env: &EnvSnapshot,
     locator: &dyn ToolLocator,
@@ -521,8 +512,7 @@ fn select_runit(
     }
 }
 
-/// Parse `systemctl is-active` output. Returns `None` for empty/unrecognized
-/// output so callers never mistake failure text for `Active`.
+/// Parse `systemctl is-active` output.
 pub fn parse_systemctl_is_active(text: &str) -> Option<ServiceState> {
     let first = text.lines().next()?.trim().to_ascii_lowercase();
     match first.as_str() {
@@ -948,20 +938,17 @@ mod tests {
         assert_eq!(broker.backend(), ServiceBackendKind::Systemd);
         assert!(broker.is_usable());
 
-        // Systemd binary present but bus unavailable -> OpenRC fallback.
         let failing_runner: Arc<dyn CommandRunner> = probe_runner(false);
         let broker = detect_service_manager(&EnvSnapshot::new(), &loc, failing_runner);
         assert_eq!(broker.backend(), ServiceBackendKind::OpenRc);
         assert!(broker.is_usable());
 
-        // Only runit binary present.
         let only_sv = TempDir::new("service-select-sv");
         write_fake_executable(only_sv.path(), "sv");
         let runner: Arc<dyn CommandRunner> = probe_runner(false);
         let broker = detect_service_manager(&EnvSnapshot::new(), &locator(only_sv.path()), runner);
         assert_eq!(broker.backend(), ServiceBackendKind::Runit);
 
-        // No binaries -> NoServiceManager.
         let empty = TempDir::new("service-select-empty");
         let runner: Arc<dyn CommandRunner> = probe_runner(false);
         let broker = detect_service_manager(&EnvSnapshot::new(), &locator(empty.path()), runner);
@@ -976,7 +963,6 @@ mod tests {
             Err(ServiceError::Unsupported { .. })
         ));
 
-        // Explicit overrides.
         let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "none");
         let runner: Arc<dyn CommandRunner> = probe_runner(true);
         let broker = detect_service_manager(&env, &loc, runner);
@@ -992,13 +978,11 @@ mod tests {
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::Runit);
 
-        // Forced systemd with a failing probe does not fall back to OpenRC.
         let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "systemd");
         let runner: Arc<dyn CommandRunner> = probe_runner(false);
         let broker = detect_service_manager(&env, &loc, runner);
         assert_eq!(broker.backend(), ServiceBackendKind::None);
 
-        // Unknown override falls back to automatic selection.
         let env = EnvSnapshot::new().with("GP_TUI_SERVICE_MANAGER", "bogus");
         let runner: Arc<dyn CommandRunner> = probe_runner(true);
         let broker = detect_service_manager(&env, &loc, runner);

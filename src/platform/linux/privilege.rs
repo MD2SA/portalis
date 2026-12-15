@@ -1,12 +1,5 @@
 //! Privilege elevation adapters (`sudo`, `doas`, and an explicit no-op).
 //!
-//! Selection order: `GP_TUI_PRIVILEGE=sudo|doas|none` override, then resolved
-//! `sudo`, then resolved `doas`, then [`NoPrivilegeBroker`]. Invalid override
-//! values fall back to automatic selection.
-//!
-//! Non-interactive invocations pass the resolved absolute target path to the
-//! helper (`sudo -n /usr/bin/gpclient ...`) so narrow sudoers rules work even
-//! when the helper's secure `PATH` differs from the user's `PATH`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -23,7 +16,6 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
 const RUN_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `sudo` adapter preserving `-S -p "" -v` authentication and `-n`
-/// non-interactive execution.
 pub struct SudoPrivilegeBroker {
     runner: Arc<dyn CommandRunner>,
     sudo: PathBuf,
@@ -151,8 +143,7 @@ impl PrivilegeBroker for SudoPrivilegeBroker {
     }
 }
 
-/// `doas -n` adapter. doas has no in-app password cache validation, so
-/// `supports_password_auth` is false and `authenticate` returns Unsupported.
+/// `doas -n` adapter.
 pub struct DoasPrivilegeBroker {
     runner: Arc<dyn CommandRunner>,
     doas: PathBuf,
@@ -262,8 +253,6 @@ impl PrivilegeBroker for DoasPrivilegeBroker {
 }
 
 /// Fallback when no privilege helper is available (or explicitly disabled).
-/// All elevation operations return [`PrivilegeError::Unsupported`] with
-/// guidance.
 pub struct NoPrivilegeBroker {
     guidance: String,
 }
@@ -349,8 +338,7 @@ impl PrivilegeBroker for NoPrivilegeBroker {
     }
 }
 
-/// Select the privilege broker based on `GP_TUI_PRIVILEGE`, resolved `sudo`,
-/// resolved `doas`, then [`NoPrivilegeBroker`].
+/// Select the privilege broker based on `GP_TUI_PRIVILEGE`, resolved `sudo`, resolved `doas`, then [`NoPrivilegeBroker`].
 pub fn detect_privilege_broker(
     env: &EnvSnapshot,
     locator: &dyn ToolLocator,
@@ -579,7 +567,6 @@ mod tests {
         let bin = TempDir::new("privilege-select");
         let runner: Arc<dyn CommandRunner> = unused_runner();
 
-        // Only doas.
         let doas_path = write_fake_executable(bin.path(), "doas");
         let broker =
             detect_privilege_broker(&EnvSnapshot::new(), &locator(bin.path()), runner.clone());
@@ -588,7 +575,6 @@ mod tests {
         assert!(!broker.supports_password_auth());
         assert!(!broker.probe_ready(Path::new("/bin/true"), &[]));
 
-        // Both: sudo wins.
         let sudo_path = write_fake_executable(bin.path(), "sudo");
         let broker =
             detect_privilege_broker(&EnvSnapshot::new(), &locator(bin.path()), runner.clone());
@@ -596,7 +582,6 @@ mod tests {
         assert_eq!(broker.executable(), Some(sudo_path.as_path()));
         assert!(broker.supports_password_auth());
 
-        // Overrides.
         let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "doas");
         let broker = detect_privilege_broker(&env, &locator(bin.path()), runner.clone());
         assert_eq!(broker.kind(), PrivilegeKind::Doas);
@@ -607,12 +592,10 @@ mod tests {
         assert_eq!(broker.executable(), None);
         assert!(!broker.supports_password_auth());
 
-        // Unknown override falls back to automatic selection.
         let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "bogus");
         let broker = detect_privilege_broker(&env, &locator(bin.path()), runner.clone());
         assert_eq!(broker.kind(), PrivilegeKind::Sudo);
 
-        // An explicit override does not fall back to the other helper.
         let empty = TempDir::new("privilege-select-empty");
         write_fake_executable(empty.path(), "doas");
         let env = EnvSnapshot::new().with("GP_TUI_PRIVILEGE", "sudo");
@@ -849,7 +832,6 @@ mod tests {
 
     #[test]
     fn spawn_privileged_builds_elevated_spec_and_uses_real_runner() {
-        // Fake runner records the spawned argv (its spawn itself fails).
         let fake = FakeRunner::new(|_| Ok(fake_output(0, "", "")));
         let broker = SudoPrivilegeBroker::new(fake.clone(), PathBuf::from("/usr/bin/sudo"));
         let result = broker.spawn_privileged(

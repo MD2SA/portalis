@@ -34,11 +34,8 @@ pub fn normalize_server(value: &str) -> String {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectMode {
-    /// Authenticate at the portal, then let gpclient discover gateways.
     #[default]
     Portal,
-    /// Authenticate directly at the gateway (one SAML login on servers that
-    /// reject the portal cookie at the gateway).
     Gateway,
 }
 
@@ -93,8 +90,7 @@ impl ClientOs {
     }
 }
 
-/// The resolved target for one free-backend connection. Kept separate from
-/// `Profile` so a CLI override cannot be mistaken for a saved config change.
+/// The resolved target for one free-backend connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectTarget {
     pub mode: ConnectMode,
@@ -225,7 +221,6 @@ pub struct Config {
     legacy_username: String,
     #[serde(default, rename = "backend", skip_serializing_if = "String::is_empty")]
     legacy_backend: String,
-    /// Path this config was loaded from, so saves go back to the same file.
     #[serde(skip)]
     source: Option<PathBuf>,
 }
@@ -381,9 +376,6 @@ impl Config {
         }
     }
 
-    /// Follow symlinks so saving updates the link target rather than replacing
-    /// the link itself (stow/dotfiles setups). If a symlink target is missing we
-    /// still return it, which lets the first save create the target.
     fn resolve_destination(path: &Path) -> PathBuf {
         let mut current = path.to_path_buf();
         for _ in 0..MAX_SYMLINK_DEPTH {
@@ -433,9 +425,6 @@ impl Config {
         Self::write_atomic(&destination, contents.as_bytes())
     }
 
-    /// Replace `path` atomically without ever exposing partially written
-    /// contents. The temporary file is created with `create_new` in the same
-    /// directory, starts owner-only, and is removed on any failure.
     fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
         let directory = path
             .parent()
@@ -616,9 +605,7 @@ impl Config {
             .find(|profile| profile.name == self.active)
     }
 
-    /// True when connection settings come from the ad-hoc manual connection
-    /// rather than a saved profile. Fresh, legacy-empty and corrupt configs all
-    /// behave as no-profile.
+    /// True when connection settings come from the ad-hoc manual connection rather than a saved profile.
     pub fn is_no_profile(&self) -> bool {
         self.no_profile || self.active_profile().is_none()
     }
@@ -733,7 +720,6 @@ impl Config {
     }
 
     /// Remember gateways reported by the backend on the current connection.
-    /// Returns whether the config changed.
     pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> bool {
         let mut options = self.options();
         if !options.remember_gateways(gateways) {
@@ -743,8 +729,7 @@ impl Config {
         true
     }
 
-    /// Turn the ad-hoc "No profile" connection into a new saved profile and
-    /// activate it. The manual settings stay in place for later use.
+    /// Turn the ad-hoc "No profile" connection into a new saved profile and activate it.
     pub fn save_manual_as_profile(&mut self, name: &str) -> Result<(), String> {
         let manual = self.manual.clone().unwrap_or_default();
         self.add_profile(name.to_string(), String::new())?;
@@ -753,8 +738,7 @@ impl Config {
         Ok(())
     }
 
-    /// A free profile name for "Save as profile": the ad-hoc connection's
-    /// host when set, otherwise `server-N`.
+    /// A free profile name for "Save as profile".
     pub fn suggested_profile_name(&self) -> String {
         let host = self
             .manual
@@ -785,8 +769,7 @@ impl Config {
         override_mode.unwrap_or_else(|| self.mode())
     }
 
-    /// Gateway to use in direct mode. An empty gateway means "use the portal
-    /// host", which is the common case for single-host deployments.
+    /// Gateway to use in direct mode.
     pub fn effective_gateway(&self, override_gateway: Option<&str>) -> String {
         if let Some(host) = override_gateway {
             let host = normalize_server(host);
@@ -1440,7 +1423,6 @@ backend = "auto"
         let target = loaded.connect_target(ConnectMode::Portal, None).unwrap();
         assert_eq!(target.options, options);
 
-        // Options are per profile.
         let mut other = loaded.clone();
         other
             .add_profile("home".to_string(), "vpn.home.example".to_string())
@@ -1504,7 +1486,6 @@ key_password = "secret"
         assert_eq!(profile.username, "alice");
         assert_eq!(profile.mode, ConnectMode::Gateway);
         assert!(profile.options.no_dtls);
-        // The ad-hoc connection stays available.
         assert_eq!(config.manual.as_ref().unwrap().portal, "vpn.example.com");
 
         assert!(config.save_manual_as_profile("office").is_err());

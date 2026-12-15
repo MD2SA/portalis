@@ -1,7 +1,5 @@
 //! Native Linux network probing via `libc::getifaddrs`.
 //!
-//! The `ip` binary is not required; a pure parser for `ip -brief addr` output
-//! is available as a fallback for tests or diagnostics.
 
 use std::ffi::CStr;
 use std::net::Ipv4Addr;
@@ -9,8 +7,7 @@ use std::ptr;
 
 use crate::platform::{NetworkError, NetworkProbe, TunnelAddress};
 
-/// True for interface names matching `tun` followed by one or more ASCII
-/// digits (`tun0`, `tun12`; not `tunnel0` or `tun`).
+/// True for interface names matching `tun` followed by one or more ASCII digits (`tun0`, `tun12`; not `tunnel0` or `tun`).
 pub fn is_tun_interface(name: &str) -> bool {
     let Some(suffix) = name.strip_prefix("tun") else {
         return false;
@@ -94,8 +91,7 @@ impl NetworkProbe for LinuxNetworkProbe {
     }
 }
 
-/// Fallback parser for `ip -brief addr` output: returns the first IPv4
-/// address on a `tun<digits>` interface, without `/prefix`.
+/// Fallback parser for `ip -brief addr` output.
 pub fn parse_tun_ip(text: &str) -> Option<String> {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
@@ -166,7 +162,6 @@ mod tests {
         for address in addresses {
             assert!(is_tun_interface(&address.interface));
         }
-        // Safe smoke check that the default methods work too.
         probe.tunnel_address().expect("probe does not panic");
         probe.tunnel_ipv4().expect("tunnel_ipv4 does not panic");
     }

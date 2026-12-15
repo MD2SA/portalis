@@ -1,8 +1,5 @@
 //! Pure Linux path resolution for config, cache, logs and gpclient lock files.
 //!
-//! No directories or files are created here. Paths follow the XDG base
-//! directory specification with the same `~/.config/gp-tui` and
-//! `~/.cache/gp-tui` layout the terminal UI used.
 
 use std::path::PathBuf;
 
@@ -12,10 +9,7 @@ const APP_DIR: &str = "gp-tui";
 const CONFIG_FILE: &str = "config.toml";
 const GPCLIENT_LOG_FILE: &str = "gpclient.log";
 const DIAGNOSTICS_FILE: &str = "diagnostics.txt";
-/// Application id gpauth (globalprotect-openconnect) uses for its data dirs.
 const GPAUTH_APP_ID: &str = "com.yuezk.gpauth";
-/// Per-user directory where the official GlobalProtect agent (PanGPA) writes
-/// its logs.
 const OFFICIAL_LOG_DIR: &str = ".GlobalProtect";
 const OFFICIAL_LOG_FILES: &[&str] = &["PanGPA.log"];
 const DEFAULT_LOCK_PATHS: &[&str] = &["/run/gpclient.lock", "/var/run/gpclient.lock"];
@@ -32,8 +26,7 @@ impl PlatformPaths {
         Self { env }
     }
 
-    /// Resolve paths using the current process environment, falling back to
-    /// the user database (`dirs::home_dir`) when `HOME` is unset.
+    /// Resolve paths using the current process environment, falling back to the user database (`dirs::home_dir`) when `HOME` is unset.
     pub fn from_env() -> Self {
         let mut env = EnvSnapshot::from_process();
         if env.get_nonempty("HOME").is_none() {
@@ -77,7 +70,6 @@ impl PlatformPaths {
     }
 
     /// gpauth's embedded-browser profile (cookies, local storage):
-    /// `$XDG_DATA_HOME/com.yuezk.gpauth`.
     pub fn gpauth_data_dir(&self) -> Option<PathBuf> {
         self.data_home().map(|home| home.join(GPAUTH_APP_ID))
     }
@@ -88,7 +80,6 @@ impl PlatformPaths {
     }
 
     /// gpclient's remembered portal cookie for this user:
-    /// `$XDG_CONFIG_HOME/gpclient/cookie.json`.
     pub fn gpclient_cookie_cache_file(&self) -> Option<PathBuf> {
         self.config_home()
             .map(|home| home.join("gpclient").join("cookie.json"))
@@ -119,9 +110,7 @@ impl PlatformPaths {
         self.cache_dir().map(|dir| dir.join(DIAGNOSTICS_FILE))
     }
 
-    /// User-readable logs of the official GlobalProtect agent
-    /// (`~/.GlobalProtect/PanGPA.log`). The service log lives in a root-owned
-    /// directory and is reached through `collect-log` instead.
+    /// User-readable logs of the official GlobalProtect agent (`~/.GlobalProtect/PanGPA.log`).
     pub fn official_log_files(&self) -> Vec<PathBuf> {
         self.home_dir()
             .map(|home| {
@@ -134,10 +123,6 @@ impl PlatformPaths {
     }
 
     /// Where exported files go when no save dialog is available:
-    /// `$XDG_DOWNLOAD_DIR`, then `~/Downloads`, then `$HOME`.
-    ///
-    /// `XDG_DOWNLOAD_DIR` is normally defined in `user-dirs.dirs`; callers that
-    /// want that file honoured should pass it through [`Self::download_dir_with`].
     pub fn download_dir(&self) -> Option<PathBuf> {
         let user_dirs = self
             .config_home()
@@ -146,7 +131,6 @@ impl PlatformPaths {
     }
 
     /// Pure variant of [`Self::download_dir`] with the `user-dirs.dirs`
-    /// content injected.
     pub fn download_dir_with(&self, user_dirs: Option<&str>) -> Option<PathBuf> {
         if let Some(path) = self.xdg_dir("XDG_DOWNLOAD_DIR") {
             return Some(path);
@@ -160,8 +144,7 @@ impl PlatformPaths {
         Some(home.join("Downloads"))
     }
 
-    /// Explicit lock file override from `GP_TUI_GPCLIENT_LOCK`, if set and
-    /// non-empty.
+    /// Explicit lock file override from `GP_TUI_GPCLIENT_LOCK`, if set and non-empty.
     pub fn gpclient_lock_override(&self) -> Option<PathBuf> {
         self.env
             .get_nonempty("GP_TUI_GPCLIENT_LOCK")
@@ -169,7 +152,6 @@ impl PlatformPaths {
     }
 
     /// Candidate gpclient lock files in lookup order, deduplicated:
-    /// override, `/run/gpclient.lock`, `/var/run/gpclient.lock`.
     pub fn gpclient_lock_candidates(&self) -> Vec<PathBuf> {
         let mut candidates = Vec::new();
         if let Some(override_path) = self.gpclient_lock_override() {
@@ -184,8 +166,7 @@ impl PlatformPaths {
         candidates
     }
 
-    /// First lock candidate (the override when set, otherwise
-    /// `/run/gpclient.lock`).
+    /// First lock candidate (the override when set, otherwise `/run/gpclient.lock`).
     pub fn primary_gpclient_lock(&self) -> Option<PathBuf> {
         self.gpclient_lock_candidates().into_iter().next()
     }
@@ -197,7 +178,6 @@ impl Default for PlatformPaths {
     }
 }
 
-/// Parse one `KEY="$HOME/dir"` entry of `user-dirs.dirs`.
 fn parse_user_dir(text: &str, key: &str, home: &std::path::Path) -> Option<PathBuf> {
     text.lines().find_map(|line| {
         let line = line.trim();

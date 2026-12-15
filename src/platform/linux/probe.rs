@@ -172,10 +172,6 @@ impl fmt::Display for CapabilityReport {
 }
 
 /// Platform facade bundling the selected OS adapters.
-///
-/// Bridge/domain code should depend on the traits held here instead of calling
-/// external programs directly. `capabilities()` caches its report; tool
-/// resolution and the systemd bus probe are cached inside their adapters too.
 pub struct Platform {
     pub env: EnvSnapshot,
     pub tools: Arc<dyn ToolLocator>,
@@ -200,16 +196,11 @@ impl fmt::Debug for Platform {
 
 impl Platform {
     /// Detect runtime capabilities on Linux and build the platform facade.
-    ///
-    /// Only tool resolution and the short systemd bus probe are performed
-    /// here; process/network probes remain lazy and no service command is
-    /// started.
     pub fn detect_linux() -> Self {
         Self::detect_linux_with_env(EnvSnapshot::from_process())
     }
 
-    /// Like [`Self::detect_linux`] but with an injected environment snapshot
-    /// (avoids reading process-global environment in tests/embedding).
+    /// Like [`Self::detect_linux`] but with an injected environment snapshot (avoids reading process-global environment in tests/embedding).
     pub fn detect_linux_with_env(env: EnvSnapshot) -> Self {
         let path_dirs = env.path_dirs();
         let tools: Arc<dyn ToolLocator> = Arc::new(LinuxToolLocator::new(env.clone(), path_dirs));
@@ -231,8 +222,7 @@ impl Platform {
         }
     }
 
-    /// Build a platform facade from explicitly injected adapters (tests and
-    /// embedding). Production code should prefer [`Self::detect_linux`].
+    /// Build a platform facade from explicitly injected adapters (tests and embedding).
     #[allow(clippy::too_many_arguments)]
     pub fn from_parts(
         env: EnvSnapshot,
@@ -341,7 +331,6 @@ mod tests {
         assert!(rendered.contains("lock_candidates:"));
         assert!(!rendered.is_empty());
 
-        // The report is cached: repeated calls return the same allocation.
         let second = platform.capabilities();
         assert!(std::ptr::eq(report, second));
         assert_eq!(platform.capability_report(), *report);

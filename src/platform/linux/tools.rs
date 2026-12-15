@@ -23,8 +23,7 @@ pub const COMMON_TOOL_DIRS: &[&str] = &[
 /// Tool-specific directories for the vendor GlobalProtect CLI.
 pub const GLOBALPROTECT_TOOL_DIRS: &[&str] = &["/opt/paloaltonetworks/globalprotect"];
 
-/// Linux [`ToolLocator`] with injectable environment, `PATH` directories and
-/// cached resolutions. The environment snapshot is never mutated.
+/// Linux [`ToolLocator`] with injectable environment, `PATH` directories and cached resolutions.
 pub struct LinuxToolLocator {
     env: EnvSnapshot,
     path_dirs: Vec<PathBuf>,
@@ -34,8 +33,7 @@ pub struct LinuxToolLocator {
 }
 
 impl LinuxToolLocator {
-    /// Create a locator from an injected environment snapshot and `PATH`-ordered
-    /// directories. Common fallback directories are the standard Linux paths.
+    /// Create a locator from an injected environment snapshot and `PATH`-ordered directories.
     pub fn new(env: EnvSnapshot, path_dirs: Vec<PathBuf>) -> Self {
         Self {
             env,
@@ -53,8 +51,7 @@ impl LinuxToolLocator {
         Self::new(env, path_dirs)
     }
 
-    /// Replace the common fallback directories (useful for tests or unusual
-    /// layouts).
+    /// Replace the common fallback directories (useful for tests or unusual layouts).
     pub fn with_common_dirs<I, P>(mut self, dirs: I) -> Self
     where
         I: IntoIterator<Item = P>,
@@ -87,9 +84,7 @@ impl LinuxToolLocator {
         &self.env
     }
 
-    /// Ordered `(directory, source)` search list for `tool`, deduplicated
-    /// (symlinked directories such as `/bin` and `/usr/bin` count once).
-    /// Relative `PATH` entries are ignored so resolved paths are absolute.
+    /// Ordered `(directory, source)` search list for `tool`, deduplicated (symlinked directories such as `/bin` and `/usr/bin` count once).
     pub fn candidate_dirs(&self, tool: ToolId) -> Vec<(PathBuf, ToolSource)> {
         let mut dirs = Vec::new();
         let mut seen = Vec::new();
@@ -345,7 +340,6 @@ mod tests {
         let resolved = locator.resolve(ToolId::Globalprotect).unwrap();
         assert_eq!(resolved.path, fake);
         assert_eq!(resolved.source, ToolSource::CommonDir);
-        // Other tools do not search the GlobalProtect-specific directory.
         extra_dir.write_script("gpclient", "exit 0");
         assert!(matches!(
             locator.resolve(ToolId::Gpclient),
@@ -484,8 +478,6 @@ mod tests {
     #[test]
     fn from_env_uses_process_environment_without_mutating_it() {
         let locator = LinuxToolLocator::from_env();
-        // At minimum the standard common directories are searched for a tool
-        // that is certainly absent on a test host; resolution must not panic.
         let _ = locator.resolve(ToolId::Globalprotect);
         let candidates = locator.candidate_dirs(ToolId::Ip);
         assert!(!candidates.is_empty());

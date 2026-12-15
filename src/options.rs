@@ -1,13 +1,5 @@
 //! Per-profile connection options for the free (gpclient/gpauth) backend.
 //!
-//! Every field has a serde default and is skipped when it holds its default,
-//! so configs written before these options existed load unchanged and a
-//! profile without options serializes exactly as before.
-//!
-//! Secrets are deliberately absent: gpclient and gpauth only accept a private
-//! key passphrase as a command-line argument (`--key-password`), which other
-//! local users can read from `/proc`. Encrypted keys are therefore not
-//! supported; see [`ConnectionOptions::validate`].
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -17,8 +9,6 @@ pub const MTU_RANGE: (u32, u32) = (576, 9000);
 pub const DPD_RANGE: (u32, u32) = (1, 3600);
 pub const RECONNECT_RANGE: (u32, u32) = (1, 86_400);
 
-/// Flags the connect flow owns. Passing them again through "extra arguments"
-/// would break the cookie handoff, the tunnel lifecycle or gateway selection.
 const RESERVED_ARGS: &[&str] = &[
     "--cookie-on-stdin",
     "--passwd-on-stdin",
@@ -47,8 +37,7 @@ const RESERVED_ARGS: &[&str] = &[
     "--help",
 ];
 
-/// A gateway the backend reported for a portal, remembered per profile so the
-/// user can pick it on the next connect.
+/// A gateway the backend reported for a portal, remembered per profile so the user can pick it on the next connect.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KnownGateway {
@@ -71,8 +60,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Options stored per saved profile (and for the ad-hoc "No profile"
-/// connection). Empty strings and `None` mean "use the backend default".
+/// Options stored per saved profile (and for the ad-hoc "No profile" connection).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ConnectionOptions {
@@ -106,8 +94,7 @@ pub struct ConnectionOptions {
     /// Disable DTLS and ESP (`--no-dtls`).
     #[serde(skip_serializing_if = "is_false")]
     pub no_dtls: bool,
-    /// Extra `gpclient connect` arguments, passed verbatim as argv entries
-    /// (never through a shell). Each must start with `-`.
+    /// Extra `gpclient connect` arguments, passed verbatim as argv entries (never through a shell).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<String>,
     /// Gateway chosen in portal mode (`--gateway`); empty means auto select.
@@ -188,8 +175,7 @@ fn check_range(
     Ok(())
 }
 
-/// Split the single-line "extra arguments" field into argv entries. No shell
-/// quoting is interpreted: values containing spaces are not supported.
+/// Split the single-line "extra arguments" field into argv entries.
 pub fn split_extra_args(value: &str) -> Vec<String> {
     value.split_whitespace().map(str::to_string).collect()
 }
@@ -208,8 +194,7 @@ impl ConnectionOptions {
         self == &Self::default()
     }
 
-    /// Options that change the connection and that the official
-    /// GlobalProtect CLI cannot apply. Used to warn instead of ignoring them.
+    /// Options that change the connection and that the official GlobalProtect CLI cannot apply.
     pub fn unsupported_by_official(&self) -> Vec<&'static str> {
         let mut names = Vec::new();
         if self.hip {
@@ -245,8 +230,7 @@ impl ConnectionOptions {
         names
     }
 
-    /// Validate values that do not depend on the filesystem. Run before every
-    /// connect so a hand-edited config cannot inject unsafe arguments.
+    /// Validate values that do not depend on the filesystem.
     pub fn validate(&self) -> Result<(), OptionError> {
         if let Some(mtu) = self.mtu {
             check_range(mtu, MTU_RANGE, OptionField::Mtu, "MTU")?;
@@ -327,7 +311,6 @@ impl ConnectionOptions {
     }
 
     /// [`validate`](Self::validate) plus checks that configured files exist.
-    /// Used by the settings editor before saving.
     pub fn validate_with_files(&self) -> Result<(), OptionError> {
         self.validate()?;
         if self.hip && !self.hip_script.trim().is_empty() {
@@ -357,8 +340,7 @@ impl ConnectionOptions {
         Ok(())
     }
 
-    /// Record gateways reported by the backend. Returns whether anything new
-    /// was added; existing entries keep their order.
+    /// Record gateways reported by the backend.
     pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> bool {
         let mut changed = false;
         for gateway in gateways {
@@ -390,8 +372,7 @@ impl ConnectionOptions {
     }
 }
 
-/// Expand a leading `~/` so paths typed in the editor work for root gpclient,
-/// which would otherwise resolve `~` against root's home.
+/// Expand a leading `~/` so paths typed in the editor work for root gpclient, which would otherwise resolve `~` against root's home.
 pub fn expand_home(path: &str) -> String {
     match path.strip_prefix("~/") {
         Some(rest) => match dirs::home_dir() {

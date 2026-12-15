@@ -1,8 +1,5 @@
 //! Native Linux implementations of the platform ports.
 //!
-//! No distribution or package-manager detection is performed here; each
-//! adapter probes runtime capabilities (resolved tools, procfs, `getifaddrs`,
-//! service bus) and returns typed availability errors.
 
 pub mod command;
 pub mod events;

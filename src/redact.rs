@@ -1,21 +1,9 @@
 //! Best-effort secret redaction for log text that leaves the app (export,
 //! Copy all).
-//!
-//! GlobalProtect logs can contain the values that let someone resume a
-//! session: `prelogin-cookie`, `portal-userauthcookie`, `authcookie`, SAML
-//! responses, passwords and HTTP `Authorization` / `Cookie` headers. The
-//! redactor replaces the *value* after any key whose name looks sensitive and
-//! keeps the key, so the exported log still shows that the field was present.
-//!
-//! It is deliberately dependency-free and conservative: when in doubt it
-//! over-redacts a value rather than leaking it.
 
 /// Replacement for every redacted value.
 pub const REDACTED: &str = "[REDACTED]";
 
-/// Substrings that mark a key as sensitive (matched case-insensitively against
-/// the whole key token, so `portal-userauthcookie`, `user_password` and
-/// `X-Auth-Token` are all covered).
 const SENSITIVE_KEY_PARTS: &[&str] = &[
     "cookie",
     "password",
@@ -36,8 +24,6 @@ const SENSITIVE_KEY_PARTS: &[&str] = &[
     "private-key",
 ];
 
-/// Header-style keys whose unquoted value runs to the end of the line
-/// (`Authorization: Bearer abc`, `Cookie: a=1; b=2`).
 const LINE_VALUE_KEYS: &[&str] = &[
     "authorization",
     "proxy-authorization",
@@ -72,12 +58,6 @@ fn is_line_value_key(key: &str) -> bool {
 }
 
 /// Redact one line. Recognised shapes, for any sensitive key `k`:
-///
-/// * `k=value`, `k: value`, `"k":"value"`, `'k': 'value'` (JSON, query
-///   strings, form bodies, `key=value` logs);
-/// * `--k value` / `--k=value` command-line flags;
-/// * `Authorization: ...` / `Cookie: ...` header lines (rest of line);
-/// * a bare `Bearer <token>` / `Basic <token>` credential.
 pub fn redact_line(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());

@@ -1,16 +1,5 @@
 //! Suspend/resume and network-availability events over the system D-Bus.
 //!
-//! Uses `gdbus monitor` (shipped with GLib on practically every desktop) so
-//! no D-Bus crate is needed:
-//!
-//! - logind `org.freedesktop.login1.Manager.PrepareForSleep(bool)` gives
-//!   [`SystemEvent::Suspending`] / [`SystemEvent::Resumed`];
-//! - NetworkManager `StateChanged(uint32)` entering `CONNECTED_GLOBAL` (70)
-//!   gives [`SystemEvent::NetworkUp`].
-//!
-//! Either service may be missing (no NetworkManager, no logind); a monitor
-//! for an absent name simply never reports. Without `gdbus` the watcher is
-//! unavailable and callers keep running without these reconnects.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -23,7 +12,6 @@ use crate::platform::{
 };
 
 const GDBUS: &str = "gdbus";
-/// NetworkManager `NM_STATE_CONNECTED_GLOBAL`.
 const NM_STATE_CONNECTED_GLOBAL: u32 = 70;
 
 struct Monitor {
@@ -127,11 +115,6 @@ impl SystemEventSource for LinuxSystemEvents {
 }
 
 /// Line parser for `gdbus monitor` signal output, e.g.
-///
-/// ```text
-/// /org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)
-/// /org/freedesktop/NetworkManager: org.freedesktop.NetworkManager.StateChanged (uint32 70,)
-/// ```
 #[derive(Debug, Default)]
 pub struct SignalParser {
     network_state: Option<u32>,

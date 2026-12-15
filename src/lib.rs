@@ -1,7 +1,5 @@
 //! Shared core library for the GPUI desktop app.
 //!
-//! The package keeps the historical `gp-tui` name for now; a later wave will
-//! extract these modules into a `gp-core` crate.
 
 /// Version of the `gp-tui` package, shared with the GPUI shell.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

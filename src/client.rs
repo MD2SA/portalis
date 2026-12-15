@@ -174,6 +174,7 @@ mod tests {
             host: host.to_string(),
             username: String::new(),
             client_os,
+            options: Default::default(),
         }
     }
 

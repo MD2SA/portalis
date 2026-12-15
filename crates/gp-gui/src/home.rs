@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use gp_tui::config::{normalize_server, ConnectMode};
+use gp_tui::config::{normalize_server, ConnectMode, KnownGateway};
 use gp_tui::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use gp_tui::model::VpnState;
 use gpui::prelude::*;
@@ -564,6 +564,9 @@ fn effective_gateway_for(snapshot: &EngineSnapshot) -> String {
 
 fn gateway_label_for(snapshot: &EngineSnapshot) -> String {
     match snapshot.mode {
+        ConnectMode::Portal if !snapshot.selected_gateway.trim().is_empty() => {
+            snapshot.selected_gateway.trim().to_string()
+        }
         ConnectMode::Portal => "Auto select".to_string(),
         ConnectMode::Gateway => {
             let gateway = effective_gateway_for(snapshot);
@@ -1053,6 +1056,7 @@ impl HomeView {
             })
         });
         let was_editing = self.editing_enabled();
+        self.remember_reported_gateways(&snapshot.details.gateways, cx);
         self.snapshot = snapshot;
         let prompt_open = self.events.prompt.is_some();
         let prompt_owns_error = latest_error_event.as_deref().is_some_and(|message| {
@@ -1078,6 +1082,55 @@ impl HomeView {
             self.address.sync(address);
         }
         change
+    }
+
+    /// Persist gateways the backend reported so Settings can offer them in the
+    /// gateway picker. Only writes when a gateway is new for this connection.
+    fn remember_reported_gateways(&mut self, gateways: &[KnownGateway], cx: &mut Context<Self>) {
+        let all_known = {
+            let known = self.store.read(cx).known_gateways();
+            gateways.iter().all(|gateway| {
+                known
+                    .iter()
+                    .any(|known| known.address.eq_ignore_ascii_case(&gateway.address))
+            })
+        };
+        if all_known {
+            return;
+        }
+        self.store.update(cx, |store, cx| {
+            if let Ok(true) = store.remember_gateways(gateways) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Save the ad-hoc "No profile" connection as a new saved profile named
+    /// after its host. It can be renamed in Manage profiles.
+    fn save_no_profile_as_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_address(cx) {
+            return;
+        }
+        let result = self.store.update(cx, |store, cx| {
+            let name = store.config().suggested_profile_name();
+            let result = store.save_manual_as_profile(&name);
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(()) => {
+                let store = self.store.clone();
+                self.apply_config(&store, cx);
+                self.sync_address_from_store(cx);
+                self.profile_popover_open = false;
+                self.profile_popover_error = None;
+                window.focus(&self.root_focus, cx);
+            }
+            Err(error) => self.profile_popover_error = Some(error),
+        }
+        cx.notify();
     }
 
     /// Send the action behind the primary button; the enabled flag and command
@@ -3662,6 +3715,28 @@ impl HomeView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(list)
+            .when(no_profile, |this| {
+                this.child(
+                    div()
+                        .id("home-profile-save-as")
+                        .h(px(28.0))
+                        .px(px(8.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .rounded(px(7.0))
+                        .text_size(px(10.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::accent())
+                        .cursor_pointer()
+                        .hover(|this| this.bg(theme::accent_soft()))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.save_no_profile_as_profile(window, cx);
+                        }))
+                        .child(ui::icon("icons/check.svg", 12.0, theme::accent()))
+                        .child("Save as profile"),
+                )
+            })
             .when_some(error, |this, error| {
                 this.child(
                     div()
@@ -3797,6 +3872,7 @@ mod tests {
             portal: "vpn.example.com".to_string(),
             mode: ConnectMode::Gateway,
             gateway: "gw.example.com".to_string(),
+            selected_gateway: String::new(),
             client_os: ClientOs::Linux,
             username: "alice".to_string(),
             details: Details {
@@ -3805,6 +3881,7 @@ mod tests {
                 gateway_ip: "203.0.113.10".to_string(),
                 protocol: "ESP".to_string(),
                 uptime: "00:12:34".to_string(),
+                ..Details::default()
             },
             gpa_active: false,
             error: Some("gateway refused the session".to_string()),
@@ -3821,6 +3898,7 @@ mod tests {
             mode,
             client_os: ClientOs::Linux,
             backend: BackendPreference::Auto,
+            options: Default::default(),
         }
     }
 

@@ -10,7 +10,13 @@
 use std::sync::Arc;
 
 use gp_tui::client::BackendPreference;
-use gp_tui::config::{normalize_server, ClientOs, Config, ConnectMode, ManualConnection};
+use gp_tui::config::{
+    normalize_server, ClientOs, Config, ConnectMode, ConnectionOptions, KnownGateway,
+    ManualConnection, OptionError, OptionField,
+};
+use gp_tui::options::{
+    parse_optional_number, split_extra_args, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE,
+};
 
 /// Refusal shared by [`ConfigStore::delete_profile`] and the Servers window, so
 /// the pre-check and the store cannot drift apart.
@@ -42,6 +48,81 @@ pub(crate) struct ConnectionDraft {
     pub mode: ConnectMode,
     pub client_os: ClientOs,
     pub backend: BackendPreference,
+    pub options: OptionsDraft,
+}
+
+/// Per-profile gpclient options as typed in the Settings form. Numbers and the
+/// extra arguments stay text until validation so invalid input is kept and
+/// highlighted instead of silently dropped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OptionsDraft {
+    pub hip: bool,
+    pub hip_script: String,
+    pub certificate: String,
+    pub ssl_key: String,
+    pub ignore_tls_errors: bool,
+    pub client_version: String,
+    pub mtu: String,
+    pub dpd_interval: String,
+    pub reconnect_timeout: String,
+    pub no_dtls: bool,
+    pub extra_args: String,
+    pub selected_gateway: String,
+}
+
+fn number_text(value: Option<u32>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+impl OptionsDraft {
+    pub fn from_options(options: &ConnectionOptions) -> Self {
+        Self {
+            hip: options.hip,
+            hip_script: options.hip_script.clone(),
+            certificate: options.certificate.clone(),
+            ssl_key: options.ssl_key.clone(),
+            ignore_tls_errors: options.ignore_tls_errors,
+            client_version: options.client_version.clone(),
+            mtu: number_text(options.mtu),
+            dpd_interval: number_text(options.dpd_interval),
+            reconnect_timeout: number_text(options.reconnect_timeout),
+            no_dtls: options.no_dtls,
+            extra_args: options.extra_args.join(" "),
+            selected_gateway: options.selected_gateway.clone(),
+        }
+    }
+
+    /// Parse the draft onto `base`, keeping fields the form does not edit
+    /// (the remembered gateway list).
+    pub fn to_options(&self, base: &ConnectionOptions) -> Result<ConnectionOptions, OptionError> {
+        let options = ConnectionOptions {
+            hip: self.hip,
+            hip_script: self.hip_script.trim().to_string(),
+            certificate: self.certificate.trim().to_string(),
+            ssl_key: self.ssl_key.trim().to_string(),
+            ignore_tls_errors: self.ignore_tls_errors,
+            client_version: self.client_version.trim().to_string(),
+            mtu: parse_optional_number(&self.mtu, MTU_RANGE, OptionField::Mtu, "MTU")?,
+            dpd_interval: parse_optional_number(
+                &self.dpd_interval,
+                DPD_RANGE,
+                OptionField::DpdInterval,
+                "DPD interval",
+            )?,
+            reconnect_timeout: parse_optional_number(
+                &self.reconnect_timeout,
+                RECONNECT_RANGE,
+                OptionField::ReconnectTimeout,
+                "Reconnect timeout",
+            )?,
+            no_dtls: self.no_dtls,
+            extra_args: split_extra_args(&self.extra_args),
+            selected_gateway: self.selected_gateway.trim().to_string(),
+            known_gateways: base.known_gateways.clone(),
+        };
+        options.validate()?;
+        Ok(options)
+    }
 }
 
 /// The field a connection validation error belongs to, so the Settings view can
@@ -50,6 +131,16 @@ pub(crate) struct ConnectionDraft {
 pub(crate) enum ConnectionField {
     Portal,
     Gateway,
+    Option(OptionField),
+}
+
+impl From<OptionError> for ConnectionValidationError {
+    fn from(error: OptionError) -> Self {
+        Self {
+            field: ConnectionField::Option(error.field),
+            message: error.message,
+        }
+    }
 }
 
 /// A rejected connection draft with the field that caused it.
@@ -77,8 +168,22 @@ impl ConnectionDraft {
                         .to_string(),
                 })
             }
-            _ => Ok(()),
+            _ => {
+                self.options.to_options(&ConnectionOptions::default())?;
+                Ok(())
+            }
         }
+    }
+
+    /// [`Self::validate`] plus checks that configured certificate, key and HIP
+    /// script files exist. Settings runs this before saving; Home edits only
+    /// touch the address and skip the filesystem.
+    pub fn validate_with_files(&self) -> Result<(), ConnectionValidationError> {
+        self.validate()?;
+        self.options
+            .to_options(&ConnectionOptions::default())?
+            .validate_with_files()?;
+        Ok(())
     }
 }
 
@@ -117,7 +222,13 @@ impl ConfigView {
             mode: self.config.mode(),
             client_os: self.config.client_os(),
             backend: BackendPreference::parse(&self.backend),
+            options: OptionsDraft::from_options(&self.config.options()),
         }
+    }
+
+    /// Gateways remembered for the current connection.
+    pub fn known_gateways(&self) -> Vec<KnownGateway> {
+        self.config.options().known_gateways
     }
 
     /// Load warning from the last read, if any. Kept on successful saves so a
@@ -203,6 +314,11 @@ impl ConfigStore {
 
     pub fn is_no_profile(&self) -> bool {
         self.view.no_profile
+    }
+
+    /// Gateways remembered for the current connection.
+    pub fn known_gateways(&self) -> Vec<KnownGateway> {
+        self.view.known_gateways()
     }
 
     /// Connection fields of the current connection, ready for the Settings
@@ -336,6 +452,31 @@ impl ConfigStore {
         self.commit(next)
     }
 
+    /// Turn the ad-hoc "No profile" connection into a saved profile and make
+    /// it active. Nothing changes when the name is invalid or the save fails.
+    pub fn save_manual_as_profile(&mut self, name: &str) -> Result<(), String> {
+        if !self.view.config().is_no_profile() {
+            return Err("Only the No profile connection can be saved as a new server.".to_string());
+        }
+        let mut next = self.view.config().clone();
+        next.save_manual_as_profile(name).map_err(profile_error)?;
+        self.commit(next)
+    }
+
+    /// Remember gateways the backend reported for the current connection.
+    /// Writes (and bumps the revision) only when a new gateway was seen.
+    pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> Result<bool, String> {
+        if gateways.is_empty() {
+            return Ok(false);
+        }
+        let mut next = self.view.config().clone();
+        if !next.remember_gateways(gateways) {
+            return Ok(false);
+        }
+        self.commit(next)?;
+        Ok(true)
+    }
+
     /// Re-read the TUI config from disk, replacing any uncommitted form state.
     pub fn reload(&mut self) {
         let (config, notice) = self.backend.load();
@@ -385,6 +526,11 @@ fn write_connection(config: &mut Config, draft: &ConnectionDraft) {
     config.set_mode(draft.mode);
     config.set_client_os(draft.client_os);
     config.set_backend(draft.backend.as_str().to_string());
+    // `validate` already parsed the options; a failure here cannot happen for
+    // a validated draft, so keep the stored options in that case.
+    if let Ok(options) = draft.options.to_options(&config.options()) {
+        config.set_options(options);
+    }
 }
 
 /// Present a core profile validation error as a sentence in the GUI.
@@ -434,6 +580,7 @@ mod tests {
             mode: ConnectMode::Gateway,
             client_os: ClientOs::Windows,
             backend: BackendPreference::Gpclient,
+            options: OptionsDraft::default(),
         }
     }
 
@@ -633,6 +780,136 @@ mod tests {
         assert_eq!(profile.client_os, ClientOs::Windows);
         assert_eq!(profile.backend, "gpclient");
         assert_eq!(backend.saves(), 1);
+    }
+
+    #[test]
+    fn profile_options_save_through_the_draft_and_keep_known_gateways() {
+        let mut config = profile_config();
+        let gateway = KnownGateway {
+            name: "East".to_string(),
+            address: "gw1.example.com".to_string(),
+        };
+        config.remember_gateways(std::slice::from_ref(&gateway));
+        let (mut store, backend) = store(config);
+
+        let mut next = draft("vpn.example.com");
+        next.options = OptionsDraft {
+            hip: true,
+            ignore_tls_errors: true,
+            client_version: " 6.2.4-49 ".to_string(),
+            mtu: "1400".to_string(),
+            dpd_interval: "".to_string(),
+            reconnect_timeout: "60".to_string(),
+            no_dtls: true,
+            extra_args: " --disable-ipv6   -v ".to_string(),
+            selected_gateway: "gw1.example.com".to_string(),
+            ..OptionsDraft::default()
+        };
+        store.save_connection(&next).unwrap();
+
+        let saved = backend.config().options();
+        assert!(saved.hip && saved.ignore_tls_errors && saved.no_dtls);
+        assert_eq!(saved.client_version, "6.2.4-49");
+        assert_eq!(saved.mtu, Some(1400));
+        assert_eq!(saved.dpd_interval, None);
+        assert_eq!(saved.reconnect_timeout, Some(60));
+        assert_eq!(saved.extra_args, vec!["--disable-ipv6", "-v"]);
+        assert_eq!(saved.selected_gateway, "gw1.example.com");
+        assert_eq!(saved.known_gateways, vec![gateway]);
+
+        // The reloaded draft is normalized, so the form is clean after a save.
+        let reloaded = store.connection();
+        assert_eq!(reloaded.options.extra_args, "--disable-ipv6 -v");
+        assert_eq!(reloaded.options.mtu, "1400");
+        assert!(!store.connection_is_dirty(&reloaded));
+    }
+
+    #[test]
+    fn invalid_options_are_rejected_with_their_field_and_nothing_is_written() {
+        let (mut store, backend) = store(profile_config());
+        for (options, field) in [
+            (
+                OptionsDraft {
+                    mtu: "big".to_string(),
+                    ..OptionsDraft::default()
+                },
+                OptionField::Mtu,
+            ),
+            (
+                OptionsDraft {
+                    reconnect_timeout: "0".to_string(),
+                    ..OptionsDraft::default()
+                },
+                OptionField::ReconnectTimeout,
+            ),
+            (
+                OptionsDraft {
+                    extra_args: "--no-dtls evil.example".to_string(),
+                    ..OptionsDraft::default()
+                },
+                OptionField::ExtraArgs,
+            ),
+            (
+                OptionsDraft {
+                    certificate: "cert.pem".to_string(),
+                    ..OptionsDraft::default()
+                },
+                OptionField::Certificate,
+            ),
+        ] {
+            let mut next = draft("vpn.example.com");
+            next.options = options;
+            let error = next.validate().unwrap_err();
+            assert_eq!(error.field, ConnectionField::Option(field));
+            assert!(store.save_connection(&next).is_err());
+        }
+        assert_eq!(backend.saves(), 0);
+        assert_eq!(store.revision(), 0);
+
+        // File checks only run for the Settings save path.
+        let mut next = draft("vpn.example.com");
+        next.options.certificate = "/nonexistent/gp-tui/cert.pem".to_string();
+        assert!(next.validate().is_ok());
+        assert_eq!(
+            next.validate_with_files().unwrap_err().field,
+            ConnectionField::Option(OptionField::Certificate)
+        );
+    }
+
+    #[test]
+    fn save_manual_as_profile_creates_and_activates_a_profile() {
+        let (mut store, backend) = store(Config::default());
+        let mut manual = draft("vpn.example.com");
+        manual.mode = ConnectMode::Portal;
+        manual.options.no_dtls = true;
+        store.save_connection(&manual).unwrap();
+        assert!(store.is_no_profile());
+
+        store.save_manual_as_profile("office").unwrap();
+        assert!(!store.is_no_profile());
+        assert_eq!(store.profile_display(), "office");
+        let saved = backend.config();
+        let profile = saved.active_profile().unwrap();
+        assert_eq!(profile.portal, "vpn.example.com");
+        assert!(profile.options.no_dtls);
+
+        let revision = store.revision();
+        assert!(store.save_manual_as_profile("other").is_err());
+        assert_eq!(store.revision(), revision);
+    }
+
+    #[test]
+    fn remember_gateways_writes_only_new_gateways() {
+        let (mut store, backend) = store(profile_config());
+        let gateways = vec![KnownGateway {
+            name: "East".to_string(),
+            address: "gw1.example.com".to_string(),
+        }];
+        assert_eq!(store.remember_gateways(&[]), Ok(false));
+        assert_eq!(store.remember_gateways(&gateways), Ok(true));
+        assert_eq!(store.remember_gateways(&gateways), Ok(false));
+        assert_eq!(backend.saves(), 1);
+        assert_eq!(store.known_gateways(), gateways);
     }
 
     #[test]
@@ -986,6 +1263,7 @@ mod tests {
             mode: ConnectMode::Portal,
             client_os: ClientOs::Linux,
             backend: BackendPreference::Auto,
+            options: Default::default(),
         };
         store.save_home_connection(&edit).unwrap();
 
@@ -1034,6 +1312,7 @@ mod tests {
             mode: ConnectMode::Portal,
             client_os: ClientOs::Mac,
             backend: BackendPreference::Official,
+            options: Default::default(),
         };
         store.save_home_connection(&second).unwrap();
 
@@ -1106,6 +1385,7 @@ mod tests {
             client_os: ClientOs::Windows,
             username: "manual-user".to_string(),
             backend: "gpclient".to_string(),
+            ..ManualConnection::default()
         };
         config.manual = Some(custom.clone());
         let (mut store, backend) = store(config);
@@ -1145,6 +1425,7 @@ mod tests {
             mode: ConnectMode::Portal,
             client_os: ClientOs::Linux,
             backend: BackendPreference::Gpclient,
+            options: Default::default(),
         };
         store.save_home_connection(&edit).unwrap();
         assert_eq!(store.revision(), 1);
@@ -1353,6 +1634,7 @@ mod tests {
             mode: ConnectMode::Gateway,
             client_os: ClientOs::Windows,
             backend: BackendPreference::Gpclient,
+            options: Default::default(),
         };
 
         store.save_connection(&draft).unwrap();

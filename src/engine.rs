@@ -40,6 +40,8 @@ pub struct EngineSnapshot {
     pub portal: String,
     pub mode: ConnectMode,
     pub gateway: String,
+    /// Gateway chosen for portal mode; empty means auto select.
+    pub selected_gateway: String,
     pub client_os: ClientOs,
     pub username: String,
     pub details: Details,
@@ -76,6 +78,7 @@ impl EngineSnapshot {
             portal: config.portal().to_string(),
             mode: config.mode(),
             gateway: config.gateway().to_string(),
+            selected_gateway: config.options().selected_gateway,
             client_os: config.client_os(),
             username: config.username().to_string(),
             details: Details::default(),
@@ -102,6 +105,7 @@ impl EngineSnapshot {
             portal: config.portal().to_string(),
             mode: config.mode(),
             gateway: config.gateway().to_string(),
+            selected_gateway: config.options().selected_gateway,
             client_os: config.client_os(),
             username: config.username().to_string(),
             details: snapshot.details.clone(),
@@ -516,6 +520,13 @@ impl Engine {
         }
         if self.config.username().trim().is_empty() {
             self.push_log("warning: username is empty; the client may ask for one");
+        }
+        let unsupported = self.config.options().unsupported_by_official();
+        if !unsupported.is_empty() {
+            self.push_log(format!(
+                "warning: not supported by the official backend, ignored: {}",
+                unsupported.join(", ")
+            ));
         }
 
         self.clear_error();
@@ -1075,6 +1086,7 @@ mod tests {
                 gateway_ip: "203.0.113.9".to_string(),
                 protocol: "ESP".to_string(),
                 uptime: "01:02:03".to_string(),
+                ..Details::default()
             },
             gpa_active: true,
             error: None,
@@ -1918,6 +1930,27 @@ mod tests {
             ]
         );
         assert!(gpclient.calls().is_empty());
+    }
+
+    #[test]
+    fn official_connect_warns_about_unsupported_profile_options() {
+        let (mut engine, official, _gpclient) = test_engine_with_fakes(Backend::Official);
+        official.set_connect_result(Ok(Vec::new()));
+        let mut config = engine.config.clone();
+        config.set_options(crate::config::ConnectionOptions {
+            hip: true,
+            mtu: Some(1300),
+            ..Default::default()
+        });
+        engine.config = config;
+
+        engine.connect();
+        let events = wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        });
+        assert!(events.contains(&EngineEvent::Log(
+            "warning: not supported by the official backend, ignored: HIP report, MTU".to_string()
+        )));
     }
 
     #[test]

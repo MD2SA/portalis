@@ -98,6 +98,8 @@ pub struct Details {
     pub gateway_ip: String,
     pub protocol: String,
     pub uptime: String,
+    /// Gateways the backend reported for the current portal (gpclient only).
+    pub gateways: Vec<crate::config::KnownGateway>,
 }
 
 /// Polled backend state.
@@ -966,6 +968,7 @@ mod tests {
             host: "vpn.example.com".to_string(),
             username: String::new(),
             client_os: ClientOs::Linux,
+            options: Default::default(),
         };
         assert!(gpclient::gpclient_connect_args(&target).contains(&"connect".to_string()));
     }

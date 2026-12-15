@@ -31,6 +31,8 @@ impl SettingsView {
                     cx,
                     |this, cx| {
                         this.clear_confirm = false;
+                        this.store
+                            .update(cx, |store, _| store.request_credential_clear());
                         this.feedback = Some(match gpclient_clear() {
                             Ok(summary) => Feedback::success(format!("Credentials: {summary}")),
                             Err(error) => Feedback::error(format!("Clear credentials: {error}")),

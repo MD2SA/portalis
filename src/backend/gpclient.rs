@@ -327,7 +327,7 @@ impl GpclientBackend {
 
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = clean_output(&String::from_utf8_lossy(&output.stderr));
-        let logs = lines(&stderr);
+        let mut logs = lines(&stderr);
 
         if !output.status.success() {
             let message = stderr.trim();
@@ -349,7 +349,15 @@ impl GpclientBackend {
         if control.is_cancelled() {
             return Err(BackendError::Cancelled);
         }
-        let sudo_ready = self.sudo_connect_ready();
+        let ignore_tls = target.options.ignore_tls_errors;
+        let sudo_ready = self.sudo_connect_ready_for(ignore_tls);
+        if !sudo_ready && ignore_tls {
+            logs.push(
+                "passwordless sudo not available for `gpclient --ignore-tls-errors connect`; \
+                 a sudoers rule must allow `gpclient --ignore-tls-errors connect *`"
+                    .to_string(),
+            );
+        }
         if control.is_cancelled() {
             return Err(BackendError::Cancelled);
         }
@@ -361,10 +369,15 @@ impl GpclientBackend {
     }
 
     pub fn sudo_connect_ready(&self) -> bool {
+        self.sudo_connect_ready_for(false)
+    }
+
+    /// Probe sudo with the same argv shape the real connect will use.
+    pub fn sudo_connect_ready_for(&self, ignore_tls_errors: bool) -> bool {
         let Ok(binary) = self.resolve_gpclient() else {
             return false;
         };
-        let args = vec!["connect".to_string(), "--help".to_string()];
+        let args = sudo_probe_args(ignore_tls_errors);
         self.platform.privileges.probe_ready(&binary, &args)
     }
 
@@ -824,6 +837,17 @@ fn current_username() -> Option<String> {
             .ok()
             .map(str::to_string)
     }
+}
+
+/// Probe argv matching the real connect: the top-level flag precedes `connect`.
+fn sudo_probe_args(ignore_tls_errors: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    if ignore_tls_errors {
+        args.push("--ignore-tls-errors".to_string());
+    }
+    args.push("connect".to_string());
+    args.push("--help".to_string());
+    args
 }
 
 /// gpclient arguments without the program name.
@@ -1760,6 +1784,15 @@ mod tests {
                 program: gpclient_path,
                 args: vec!["connect".to_string(), "--help".to_string()],
             }]
+        );
+    }
+
+    #[test]
+    fn sudo_probe_args_match_connect_shape() {
+        assert_eq!(sudo_probe_args(false), ["connect", "--help"]);
+        assert_eq!(
+            sudo_probe_args(true),
+            ["--ignore-tls-errors", "connect", "--help"]
         );
     }
 

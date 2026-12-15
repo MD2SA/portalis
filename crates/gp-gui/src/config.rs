@@ -272,6 +272,8 @@ impl ConfigBackend for DiskConfig {
 pub struct ConfigStore {
     view: ConfigView,
     revision: u64,
+    /// Bumped when Settings clears credentials; Home forwards it to the engine.
+    credential_clears: u64,
     backend: Arc<dyn ConfigBackend>,
 }
 
@@ -286,8 +288,18 @@ impl ConfigStore {
         Self {
             view: ConfigView::from_owned_config(config, notice),
             revision: 0,
+            credential_clears: 0,
             backend,
         }
+    }
+
+    pub fn credential_clears(&self) -> u64 {
+        self.credential_clears
+    }
+
+    /// Ask Home's engine to drop its in-memory cookie too.
+    pub fn request_credential_clear(&mut self) {
+        self.credential_clears += 1;
     }
 
     /// Monotonic version of the in-memory config snapshot.

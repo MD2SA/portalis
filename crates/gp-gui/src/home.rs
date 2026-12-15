@@ -756,6 +756,7 @@ pub struct HomeView {
     logs: Entity<LogStore>,
     /// Store revision currently loaded into the worker.
     config_revision: u64,
+    credential_clears: u64,
     worker: WorkerHandle,
     snapshot: EngineSnapshot,
     events: HomeEvents,
@@ -812,6 +813,7 @@ impl HomeView {
         let engine = Engine::new(config);
         let snapshot = engine.snapshot().clone();
         let worker = WorkerHandle::spawn(engine);
+        let credential_clears = store.read(cx).credential_clears();
         let root_focus = cx.focus_handle();
         let sudo_focus = cx.focus_handle();
         let address_focus = cx.focus_handle();
@@ -819,6 +821,11 @@ impl HomeView {
         // Settings writes notify this entity. Only a new revision touches the
         // worker, so unrelated repaints cannot reset a live connection.
         let config_subscription = cx.observe(&store, |this, store, cx| {
+            let clears = store.read(cx).credential_clears();
+            if clears != this.credential_clears {
+                this.credential_clears = clears;
+                this.worker.clear_credentials(false);
+            }
             this.apply_config(&store, cx);
         });
         let logs_subscription = cx.observe(&logs, |_, _, cx| cx.notify());
@@ -882,6 +889,7 @@ impl HomeView {
             store,
             logs,
             config_revision,
+            credential_clears,
             worker,
             snapshot,
             events: HomeEvents::default(),

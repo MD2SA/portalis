@@ -761,6 +761,8 @@ pub struct LogsView {
     scroll: UniformListScrollHandle,
     root_focus: FocusHandle,
     search_focus: FocusHandle,
+    /// Cursor position in the search text, in chars.
+    query_cursor: usize,
     filter: LogFilter,
     view: Option<FilteredView>,
     /// Sequence number of the row shown in full in the detail strip.
@@ -769,6 +771,36 @@ pub struct LogsView {
     exporting: bool,
     /// Dropping the subscription stops repaints when the shared buffer changes.
     _store_subscription: Subscription,
+}
+
+fn byte_index(text: &str, cursor: usize) -> usize {
+    text.char_indices()
+        .nth(cursor)
+        .map_or(text.len(), |(index, _)| index)
+}
+
+/// Insert at a char cursor; returns the new cursor.
+fn insert_at(text: &mut String, cursor: usize, insert: &str) -> usize {
+    let cursor = cursor.min(text.chars().count());
+    text.insert_str(byte_index(text, cursor), insert);
+    cursor + insert.chars().count()
+}
+
+/// Delete the char before the cursor; returns the new cursor.
+fn backspace_at(text: &mut String, cursor: usize) -> usize {
+    let cursor = cursor.min(text.chars().count());
+    if cursor == 0 {
+        return 0;
+    }
+    text.remove(byte_index(text, cursor - 1));
+    cursor - 1
+}
+
+/// Delete the char at the cursor.
+fn delete_at(text: &mut String, cursor: usize) {
+    if cursor < text.chars().count() {
+        text.remove(byte_index(text, cursor));
+    }
 }
 
 impl LogsView {
@@ -781,6 +813,7 @@ impl LogsView {
             scroll: UniformListScrollHandle::new(),
             root_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
+            query_cursor: 0,
             filter: LogFilter::default(),
             view: None,
             selected: None,
@@ -833,12 +866,13 @@ impl LogsView {
             if keystroke.key.eq_ignore_ascii_case("v") {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                    self.filter.query.push_str(&text);
+                    self.insert_query(&text);
                     cx.notify();
                 }
                 cx.stop_propagation();
             } else if keystroke.key == "backspace" {
                 self.filter.query.clear();
+                self.query_cursor = 0;
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -853,12 +887,40 @@ impl LogsView {
                     window.focus(&self.root_focus, cx);
                 } else {
                     self.filter.query.clear();
+                    self.query_cursor = 0;
                 }
                 cx.stop_propagation();
                 cx.notify();
             }
             "backspace" => {
-                self.filter.query.pop();
+                self.query_cursor = backspace_at(&mut self.filter.query, self.query_cursor);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "delete" => {
+                delete_at(&mut self.filter.query, self.query_cursor);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "left" => {
+                let cursor = self.query_cursor.min(self.filter.query.chars().count());
+                self.query_cursor = cursor.saturating_sub(1);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "right" => {
+                let len = self.filter.query.chars().count();
+                self.query_cursor = (self.query_cursor + 1).min(len);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "home" => {
+                self.query_cursor = 0;
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "end" => {
+                self.query_cursor = self.filter.query.chars().count();
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -875,11 +937,15 @@ impl LogsView {
                 if text.is_empty() {
                     return;
                 }
-                self.filter.query.push_str(&text);
+                self.insert_query(&text);
                 cx.stop_propagation();
                 cx.notify();
             }
         }
+    }
+
+    fn insert_query(&mut self, text: &str) {
+        self.query_cursor = insert_at(&mut self.filter.query, self.query_cursor, text);
     }
 
     fn toggle_follow(&mut self, cx: &mut Context<Self>) {
@@ -1126,6 +1192,8 @@ impl LogsView {
         let focused = self.search_focus.is_focused(window);
         let query = self.filter.query.clone();
         let empty = query.is_empty();
+        let split = byte_index(&query, self.query_cursor);
+        let (before, after) = (query[..split].to_string(), query[split..].to_string());
 
         div()
             .id("logs-search")
@@ -1164,11 +1232,12 @@ impl LogsView {
                     .child(if empty && !focused {
                         "Search logs (Ctrl+F)".to_string()
                     } else {
-                        query
+                        before
                     })
                     .when(focused, |this| {
                         this.child(div().w(px(1.5)).h(px(13.0)).bg(theme::accent()))
-                    }),
+                    })
+                    .when(!after.is_empty(), |this| this.child(after)),
             )
             .when(!empty, |this| {
                 this.child(
@@ -1179,6 +1248,7 @@ impl LogsView {
                         .child(ui::icon("icons/x.svg", 11.0, theme::muted()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.filter.query.clear();
+                            this.query_cursor = 0;
                             cx.stop_propagation();
                             cx.notify();
                         })),
@@ -1355,8 +1425,7 @@ impl LogsView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
+                    .whitespace_nowrap()
                     .text_size(px(11.0))
                     .text_color(entry.level.color())
                     .child(entry.text.clone()),
@@ -1366,6 +1435,12 @@ impl LogsView {
     fn list(&self, entries: Rc<Vec<LogEntry>>, cx: &mut Context<Self>) -> Div {
         let selected = self.selected;
         let count = entries.len();
+        // Long lines scroll horizontally; size the list from the widest row.
+        let widest = entries
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, entry)| entry.text.chars().count())
+            .map(|(index, _)| index);
         let list = uniform_list(
             "logs-list",
             count,
@@ -1389,6 +1464,8 @@ impl LogsView {
             }),
         )
         .track_scroll(&self.scroll)
+        .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(widest)
         .size_full()
         .py(px(4.0));
 
@@ -1838,6 +1915,21 @@ mod tests {
         buffer.push_engine_now(LogLevel::Info, "State → Connecting");
         let levels: Vec<LogLevel> = buffer.entries().iter().map(|entry| entry.level).collect();
         assert_eq!(levels, vec![LogLevel::Error, LogLevel::Info]);
+    }
+
+    #[test]
+    fn search_cursor_editing() {
+        let mut text = "abd".to_string();
+        let cursor = insert_at(&mut text, 2, "c");
+        assert_eq!((text.as_str(), cursor), ("abcd", 3));
+        assert_eq!(backspace_at(&mut text, 1), 0);
+        assert_eq!(text, "bcd");
+        delete_at(&mut text, 1);
+        assert_eq!(text, "bd");
+        assert_eq!(backspace_at(&mut text, 0), 0);
+        let mut text = "é".to_string();
+        assert_eq!(insert_at(&mut text, 9, "x"), 2);
+        assert_eq!(text, "éx");
     }
 
     #[test]

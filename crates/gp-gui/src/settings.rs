@@ -18,6 +18,8 @@ use crate::config::{ConfigStore, ConnectionDraft, ConnectionField, OptionsDraft}
 use crate::theme;
 use crate::ui;
 
+mod session_card;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
@@ -570,6 +572,8 @@ pub struct SettingsView {
     pending: Option<PendingAction>,
     /// Field highlighted after a validation failure.
     field_error: Option<Field>,
+    /// Clear credentials waits for an explicit second click.
+    clear_confirm: bool,
 }
 
 impl SettingsView {
@@ -593,6 +597,7 @@ impl SettingsView {
             feedback: None,
             pending: None,
             field_error: None,
+            clear_confirm: false,
         }
     }
 
@@ -2507,7 +2512,7 @@ impl SettingsView {
 
     fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match self.section {
-            Section::General => self.general_page(),
+            Section::General => self.general_page().child(self.session_card(cx)),
             Section::Connection => self.connection_page(window, cx),
             Section::Hip => self.hip_page(window, cx),
             Section::Authentication => self.authentication_page(window, cx),

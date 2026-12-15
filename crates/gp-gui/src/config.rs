@@ -480,7 +480,6 @@ impl ConfigStore {
 
     /// Persist the global session recovery preferences (`[session]`). An
     /// unchanged value is a no-op with no write or revision bump.
-    #[allow(dead_code)] // Settings > Session page not wired yet.
     pub fn save_session(&mut self, settings: SessionSettings) -> Result<(), String> {
         if self.view.config().session == settings {
             return Ok(());

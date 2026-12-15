@@ -1472,6 +1472,44 @@ impl HomeView {
                 ))
             };
         }
+        let live = self.snapshot.details.gateway.trim().to_string();
+        let gateways: Vec<_> = if self.snapshot.can_switch_gateway && idle {
+            self.snapshot
+                .known_gateways
+                .iter()
+                .filter(|gateway| gateway.host != live && gateway.name != live)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let switch =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .children(gateways.into_iter().enumerate().map(|(index, gateway)| {
+                    let host = gateway.host.clone();
+                    div()
+                        .id(gpui::ElementId::named_usize("recovery-gateway", index))
+                        .h(px(24.0))
+                        .px(px(8.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(theme::border())
+                        .bg(theme::surface_raised())
+                        .text_size(px(9.5))
+                        .text_color(theme::text())
+                        .cursor_pointer()
+                        .hover(|this| this.border_color(theme::accent_line()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.worker.switch_gateway(host.clone());
+                            cx.notify();
+                        }))
+                        .child(format!("Switch to {}", gateway.name))
+                }));
         if self.snapshot.reconnect.is_some() {
             row = row.child(Self::action_button(
                 "recovery-stop",
@@ -1492,6 +1530,7 @@ impl HomeView {
                     .child(status),
             )
             .child(row)
+            .child(switch)
     }
 
     fn copy_logs(&mut self, cx: &mut Context<Self>) {
@@ -2840,6 +2879,16 @@ impl HomeView {
                                         .items_center()
                                         .justify_end()
                                         .gap(px(6.0))
+                                        .child(Self::action_button(
+                                            "home-notification-retry",
+                                            "Retry",
+                                            !self.state().is_busy() && self.snapshot.installed,
+                                            |this, cx| {
+                                                this.dismiss_notification(cx);
+                                                this.worker.retry();
+                                            },
+                                            cx,
+                                        ))
                                         .child(Self::copy_button(
                                             "home-notification-copy",
                                             copy_label,

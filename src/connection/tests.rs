@@ -1013,7 +1013,7 @@ fn spawn_stubborn_tree(tag: &str) -> (Child, u32) {
     let path = std::env::temp_dir().join(format!("gp-tui-char-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let script = format!(
-        "setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
+        "setsid sh -c 'echo $$ > {}; trap \"\" TERM; exec sleep 30' & wait",
         path.display()
     );
     let child = Command::new("sh")
@@ -1223,9 +1223,8 @@ fn protected_processes_in_the_tree_are_never_signalled() {
             "protected {name} was killed"
         );
         // Test cleanup only.
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &descendant.to_string()])
-            .status();
+        // SAFETY: plain kill(2) on a pid this test spawned.
+        unsafe { libc::kill(descendant as libc::pid_t, libc::SIGKILL) };
         assert!(stopped(descendant));
     }
 }

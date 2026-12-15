@@ -29,8 +29,6 @@ const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
 /// How long "Disconnect and quit" waits for the worker to report a clean
 /// shutdown before returning to the confirmation instead of dropping a tunnel.
 const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Long gateway names must not push the fixed-width status chip out of Home.
-const CHIP_MAX_WIDTH: f32 = 300.0;
 /// Home's editable address card is as wide as the 360px window content.
 const ADDRESS_CARD_WIDTH: f32 = 320.0;
 const ADDRESS_CARD_HEIGHT: f32 = 44.0;
@@ -306,6 +304,101 @@ pub enum PromptChange {
     Closed,
 }
 
+/// Visual severity for the floating Home failure notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationTone {
+    Error,
+    Warning,
+}
+
+impl NotificationTone {
+    fn color(self) -> Hsla {
+        match self {
+            NotificationTone::Error => theme::error(),
+            NotificationTone::Warning => theme::warning(),
+        }
+    }
+}
+
+/// Compact, dismissible failure notice shown over Home content instead of
+/// taking permanent layout height inline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeNotification {
+    pub tone: NotificationTone,
+    pub title: &'static str,
+    pub message: String,
+}
+
+impl HomeNotification {
+    fn from_error(state: VpnState, message: impl Into<String>) -> Self {
+        let tone = if state == VpnState::Error {
+            NotificationTone::Error
+        } else {
+            NotificationTone::Warning
+        };
+        let title = match tone {
+            NotificationTone::Error => "Connection failed",
+            NotificationTone::Warning => "Alert",
+        };
+        Self {
+            tone,
+            title,
+            message: message.into(),
+        }
+    }
+
+    fn tone_color(&self) -> Hsla {
+        self.tone.color()
+    }
+}
+
+/// Reconcile the floating failure notification with one worker update.
+///
+/// New `EngineEvent::Error` text always shows (or replaces) the notice. Polls
+/// that repeat the same `snapshot.error` do not reopen a dismissed notice, and
+/// a cleared error resets the tracker so a later failure shows again. Sudo
+/// failures stay in the prompt modal instead of surfacing as a toast.
+fn reconcile_notification(
+    notification: &mut Option<HomeNotification>,
+    last_error: &mut Option<String>,
+    state: VpnState,
+    snapshot_error: Option<&str>,
+    error_event: Option<&str>,
+    prompt_open: bool,
+    prompt_owns_error: bool,
+) {
+    if let Some(message) = error_event {
+        if prompt_owns_error {
+            // The sudo modal shows this error itself; remember it so closing
+            // the prompt cannot surface the same lockout as a stale toast.
+            *last_error = Some(snapshot_error.unwrap_or(message).to_string());
+        } else {
+            *notification = Some(HomeNotification::from_error(state, message));
+            *last_error = Some(message.to_string());
+        }
+    }
+
+    match snapshot_error {
+        Some(error) => {
+            if last_error.as_deref() != Some(error) {
+                if prompt_open {
+                    *last_error = Some(error.to_string());
+                } else {
+                    *notification = Some(HomeNotification::from_error(state, error));
+                    *last_error = Some(error.to_string());
+                }
+            }
+        }
+        None if error_event.is_none() => {
+            // Error cleared: drop any stale notice and allow a future failure
+            // with the same text to notify again.
+            *notification = None;
+            *last_error = None;
+        }
+        None => {}
+    }
+}
+
 /// Reducer for engine events that do not belong in the immutable snapshot:
 /// the sudo prompt. Every engine log line and local status transition is
 /// appended to the shared [`LogBuffer`] so Home Details and the Logs window
@@ -516,6 +609,11 @@ pub struct HomeView {
     mode_modal_error: Option<String>,
     profile_popover_open: bool,
     profile_popover_error: Option<String>,
+    /// Floating failure notice triggered by engine errors.
+    notification: Option<HomeNotification>,
+    /// Last engine error already accounted for, to avoid reopening a dismissed
+    /// notice on every poll of the same persistent error.
+    last_engine_error: Option<String>,
     /// Close guard state: the platform close hook or menu Quit opens this
     /// overlay, then either waits for Disconnect or quits immediately.
     quit_prompt: bool,
@@ -625,6 +723,8 @@ impl HomeView {
             mode_modal_error: None,
             profile_popover_open: false,
             profile_popover_error: None,
+            notification: None,
+            last_engine_error: None,
             quit_prompt: false,
             quit_pending: None,
             quit_error: None,
@@ -822,6 +922,10 @@ impl HomeView {
             sudo_purpose,
             events,
         } = update;
+        let latest_error_event = events.iter().rev().find_map(|event| match event {
+            EngineEvent::Error(message) => Some(message.clone()),
+            _ => None,
+        });
         let home_events = &mut self.events;
         let change = self.logs.update(cx, |store, cx| {
             store.mutate(cx, |logs| {
@@ -830,6 +934,23 @@ impl HomeView {
         });
         let was_editing = self.editing_enabled();
         self.snapshot = snapshot;
+        let prompt_open = self.events.prompt.is_some();
+        let prompt_owns_error = latest_error_event.as_deref().is_some_and(|message| {
+            self.events
+                .prompt
+                .as_ref()
+                .and_then(|prompt| prompt.error.as_deref())
+                == Some(message)
+        });
+        reconcile_notification(
+            &mut self.notification,
+            &mut self.last_engine_error,
+            self.snapshot.state,
+            self.snapshot.error.as_deref(),
+            latest_error_event.as_deref(),
+            prompt_open,
+            prompt_owns_error,
+        );
         if was_editing && !self.editing_enabled() {
             let address = displayed_address(&self.store.read(cx).connection());
             self.address.sync(address);
@@ -876,7 +997,7 @@ impl HomeView {
         )
     }
 
-    /// Open the full details sheet from the error notice or the overflow menu.
+    /// Open the full details sheet from the notification or the overflow menu.
     fn open_details(&mut self, cx: &mut Context<Self>) {
         self.close_overlays();
         self.details_open = true;
@@ -1920,73 +2041,12 @@ impl HomeView {
         };
 
         div()
-            .mt(px(11.0))
+            .mt(px(14.0))
             .text_size(px(21.0))
             .line_height(px(26.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color)
             .child(state_title_label(state, self.snapshot.auth_cancelling))
-    }
-
-    fn chip_label(&self) -> String {
-        match self.state() {
-            VpnState::Connected if !self.snapshot.details.uptime.is_empty() => {
-                format!("Active for {}", self.snapshot.details.uptime)
-            }
-            VpnState::Connected => "Tunnel established".to_string(),
-            VpnState::WaitingBrowser if self.snapshot.auth_cancelling => {
-                "Stopping sign-in".to_string()
-            }
-            VpnState::WaitingBrowser => "Complete SSO/MFA in your browser".to_string(),
-            VpnState::WaitingSudo => "Enter your sudo password".to_string(),
-            VpnState::Connecting => "Starting the tunnel".to_string(),
-            VpnState::Disconnecting => "Stopping the tunnel".to_string(),
-            VpnState::Error => "Connection error".to_string(),
-            VpnState::NoBackend => "No backend installed".to_string(),
-            VpnState::Unknown => "Status unavailable".to_string(),
-            VpnState::Disconnected => self.gateway_label(),
-        }
-    }
-
-    fn state_chip(&self) -> Div {
-        let state = self.state();
-        let neutral = matches!(state, VpnState::Disconnected | VpnState::Unknown);
-        let tone = state_tone(state);
-        let background = if neutral {
-            theme::surface()
-        } else {
-            tone.alpha(0.10)
-        };
-        let border = if neutral {
-            theme::border()
-        } else {
-            tone.alpha(0.30)
-        };
-
-        div()
-            .mt(px(6.0))
-            .h(px(27.0))
-            .max_w(px(CHIP_MAX_WIDTH))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(7.0))
-            .overflow_hidden()
-            .rounded_full()
-            .border_1()
-            .border_color(border)
-            .bg(background)
-            .text_size(px(11.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(if neutral { theme::muted() } else { tone })
-            .child(ui::dot(5.0, if neutral { theme::muted() } else { tone }))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .max_w(px(CHIP_MAX_WIDTH - 34.0))
-                    .truncate()
-                    .child(self.chip_label()),
-            )
     }
 
     fn mode_pill(&self, mode: ConnectMode, editing: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -2319,52 +2379,121 @@ impl HomeView {
         compact_backend_label_for(self.snapshot.installed, self.snapshot.backend_label)
     }
 
-    fn error_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let error = self.snapshot.error.clone()?;
-        let tone = if self.state() == VpnState::Error {
-            theme::error()
-        } else {
-            theme::warning()
-        };
+    /// Floating failure notice anchored below the header. It is a sibling of
+    /// the base content so it never consumes layout height or moves the
+    /// Connect button/footer, and later modal layers paint above it.
+    fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let notification = self.notification.clone()?;
+        let tone = notification.tone_color();
 
-        // Keep the compact inline form to at most two wrapped lines; the
-        // details sheet has the untruncated text and the copy action.
         Some(
             div()
-                .id("home-error-details")
-                .mt(px(5.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .p(px(7.0))
-                .rounded(px(7.0))
+                .id("home-notification")
+                .absolute()
+                .top(px(50.0))
+                .left(px(20.0))
+                .right(px(20.0))
+                .occlude()
+                .overflow_hidden()
+                .rounded(px(10.0))
                 .border_1()
-                .border_color(tone.alpha(0.25))
-                .bg(tone.alpha(0.07))
-                .text_size(px(9.5))
-                .line_height(px(13.0))
-                .text_color(tone)
-                .cursor_pointer()
-                .hover(move |this| this.bg(tone.alpha(0.13)))
-                .on_click(cx.listener(|this, _, _, cx| this.open_details(cx)))
-                .child(ui::icon("icons/info.svg", 10.0, tone))
+                .border_color(tone.alpha(0.38))
+                .bg(theme::surface())
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), px(14.0), theme::shadow_soft()).blur_radius(px(28.0)),
+                    BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                ])
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .line_height(px(13.0))
-                        .line_clamp(2)
-                        .child(error),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(9.0))
-                        .text_color(theme::muted())
-                        .child("Details"),
+                        .flex()
+                        .items_stretch()
+                        .child(div().w(px(3.0)).flex_none().bg(tone))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .p(px(10.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(ui::icon("icons/info.svg", 14.0, tone))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .text_size(px(11.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme::text())
+                                                .child(notification.title),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("home-notification-dismiss")
+                                                .size(px(22.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(5.0))
+                                                .cursor_pointer()
+                                                .hover(|this| this.bg(theme::surface_raised()))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.dismiss_notification(cx);
+                                                }))
+                                                .child(ui::icon(
+                                                    "icons/x.svg",
+                                                    12.0,
+                                                    theme::muted(),
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .line_height(px(14.0))
+                                        .text_color(theme::muted())
+                                        .line_clamp(2)
+                                        .child(notification.message),
+                                )
+                                .child(
+                                    div().flex().justify_end().child(
+                                        div()
+                                            .id("home-notification-details")
+                                            .h(px(24.0))
+                                            .px(px(9.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(6.0))
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .bg(theme::surface_raised())
+                                            .text_size(px(9.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(theme::text())
+                                            .cursor_pointer()
+                                            .hover(|this| this.border_color(theme::accent_line()))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.open_details(cx);
+                                            }))
+                                            .child("Details"),
+                                    ),
+                                ),
+                        ),
                 ),
         )
+    }
+
+    fn dismiss_notification(&mut self, cx: &mut Context<Self>) {
+        if self.notification.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn primary_button(&self, cx: &mut Context<Self>) -> Div {
@@ -2404,7 +2533,7 @@ impl HomeView {
             theme::border().alpha(0.55)
         };
 
-        div().mt(px(7.0)).w_full().child(
+        div().mt(px(10.0)).w_full().child(
             div()
                 .id("home-primary")
                 .h(px(44.0))
@@ -3420,13 +3549,11 @@ impl HomeView {
             .flex_col()
             .flex_1()
             .items_center()
-            .pt(px(4.0))
+            .pt(px(14.0))
             .child(self.status_orb())
             .child(self.state_title())
-            .child(self.state_chip())
             .child(div().flex_1())
             .child(self.server_block(window, cx))
-            .when_some(self.error_notice(cx), |this, notice| this.child(notice))
             .child(self.primary_button(cx))
             .child(self.footer(cx).mt(px(5.0)))
     }
@@ -3438,6 +3565,7 @@ impl Render for HomeView {
             self.menu_open || self.help_open || self.details_open || self.profile_popover_open;
         let sudo_open = self.events.prompt.is_some();
         let sudo_modal = self.sudo_modal(window, cx);
+        let notification = self.notification(cx);
         let quit_open = self.quit_prompt;
 
         div()
@@ -3461,6 +3589,7 @@ impl Render for HomeView {
                     .child(self.header(cx))
                     .child(self.body(window, cx)),
             )
+            .when_some(notification, |this, notification| this.child(notification))
             .when(overlays_open, |this| this.child(self.overlay(cx)))
             .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
             .when(self.help_open, |this| this.child(self.help_card(cx)))
@@ -3608,6 +3737,191 @@ mod tests {
         assert_eq!(
             state_title_label(VpnState::Connecting, true),
             VpnState::Connecting.label()
+        );
+    }
+
+    #[test]
+    fn error_events_create_and_replace_the_notification() {
+        let mut notification = None;
+        let mut last_error = None;
+
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("gateway refused the session"),
+            Some("gateway refused the session"),
+            false,
+            false,
+        );
+        let shown = notification.as_ref().unwrap();
+        assert_eq!(shown.tone, NotificationTone::Error);
+        assert_eq!(shown.title, "Connection failed");
+        assert_eq!(shown.message, "gateway refused the session");
+
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::WaitingBrowser,
+            Some("authentication timed out"),
+            Some("authentication timed out"),
+            false,
+            false,
+        );
+        let shown = notification.as_ref().unwrap();
+        assert_eq!(shown.tone, NotificationTone::Warning);
+        assert_eq!(shown.title, "Alert");
+        assert_eq!(shown.message, "authentication timed out");
+    }
+
+    #[test]
+    fn dismissed_notification_stays_hidden_for_a_persistent_error() {
+        let mut notification = None;
+        let mut last_error = None;
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("connect failed"),
+            Some("connect failed"),
+            false,
+            false,
+        );
+        assert!(notification.is_some());
+
+        // Dismissing hides the notice; later polls for the same error and
+        // without a fresh error event must not reopen it.
+        notification = None;
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("connect failed"),
+            None,
+            false,
+            false,
+        );
+        assert!(notification.is_none());
+
+        // Clearing the error after dismissal does nothing but resets tracking.
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Disconnected,
+            None,
+            None,
+            false,
+            false,
+        );
+        assert!(notification.is_none());
+        assert!(last_error.is_none());
+
+        // The same failure after a clear is a new error and shows again.
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("connect failed"),
+            None,
+            false,
+            false,
+        );
+        assert_eq!(
+            notification.as_ref().map(|notice| notice.message.as_str()),
+            Some("connect failed")
+        );
+
+        // A new error event reopens a dismissed notice even with the same text.
+        notification = None;
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("connect failed"),
+            None,
+            false,
+            false,
+        );
+        assert!(notification.is_none());
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("connect failed"),
+            Some("connect failed"),
+            false,
+            false,
+        );
+        assert!(notification.is_some());
+    }
+
+    #[test]
+    fn cleared_error_hides_the_visible_notification() {
+        let mut notification = None;
+        let mut last_error = None;
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("ip timed out"),
+            Some("ip timed out"),
+            false,
+            false,
+        );
+        assert!(notification.is_some());
+
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Disconnected,
+            None,
+            None,
+            false,
+            false,
+        );
+        assert!(notification.is_none());
+    }
+
+    #[test]
+    fn sudo_errors_stay_in_the_prompt_notification() {
+        let mut notification = None;
+        let mut last_error = None;
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::WaitingSudo,
+            Some("incorrect password"),
+            Some("incorrect password"),
+            true,
+            true,
+        );
+        assert!(notification.is_none());
+
+        // Closing the prompt while the snapshot still carries the local error
+        // must not surface it later as a stale toast.
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::WaitingSudo,
+            Some("incorrect password"),
+            None,
+            false,
+            false,
+        );
+        assert!(notification.is_none());
+
+        reconcile_notification(
+            &mut notification,
+            &mut last_error,
+            VpnState::Error,
+            Some("next failure"),
+            Some("next failure"),
+            false,
+            false,
+        );
+        assert_eq!(
+            notification.as_ref().map(|notice| notice.message.as_str()),
+            Some("next failure")
         );
     }
 

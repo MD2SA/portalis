@@ -19,6 +19,9 @@ Never include cookies, passwords, tokens or private portal data in test output.
 
 ## Automated tests
 
+Distribution coverage (Debian, Ubuntu, Fedora, openSUSE, Alpine) is tracked in
+[`PORTABILITY.md`](PORTABILITY.md); rerun it with `scripts/portability/run.sh`.
+
 Run the shared library checks from the repository root:
 
 ```bash

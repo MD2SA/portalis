@@ -75,8 +75,7 @@ impl CommandRunner for LinuxCommandRunner {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command.process_group(0);
 
-        let raw_child = command
-            .spawn()
+        let raw_child = spawn_retrying_text_busy(&mut command)
             .map_err(|error| map_spawn_error(&spec.program, error))?;
         let mut child = LinuxChild::new(raw_child, true, self.term_grace);
 
@@ -173,8 +172,7 @@ impl CommandRunner for LinuxCommandRunner {
             command.process_group(0);
         }
 
-        let child = command
-            .spawn()
+        let child = spawn_retrying_text_busy(&mut command)
             .map_err(|error| map_spawn_error(&spec.program, error))?;
         Ok(Box::new(LinuxChild::new(
             child,
@@ -386,6 +384,28 @@ fn build_command(
     command
 }
 
+/// Spawn `command`, retrying briefly on `ETXTBSY` ("Text file busy").
+///
+/// Linux refuses to `exec` a file that any process still has open for writing.
+/// When a helper script was just written (package install, wrapper generation,
+/// tests) and another thread forks concurrently, the forked child inherits the
+/// write descriptor until its own `exec` closes it, so the first attempt can
+/// fail spuriously. The condition clears within milliseconds.
+fn spawn_retrying_text_busy(command: &mut Command) -> io::Result<Child> {
+    const ETXTBSY: i32 = 26;
+    const ATTEMPTS: u32 = 20;
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Err(error) if error.raw_os_error() == Some(ETXTBSY) && attempt < ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(5 * u64::from(attempt)));
+            }
+            result => return result,
+        }
+    }
+}
+
 fn map_spawn_error(program: &Path, error: io::Error) -> CommandError {
     match error.kind() {
         io::ErrorKind::NotFound => CommandError::NotFound {
@@ -561,6 +581,35 @@ mod tests {
             )
             .unwrap();
         assert_eq!(overridden.stdout_lossy(), "C.UTF-8");
+    }
+
+    /// Freshly written scripts must be runnable while other threads fork:
+    /// the forked children briefly inherit the write descriptor, which makes
+    /// `exec` fail with ETXTBSY unless the spawn path retries.
+    #[test]
+    fn run_survives_concurrent_fresh_script_writes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("command-etxtbsy");
+        let handles: Vec<_> = (0..8)
+            .map(|worker| {
+                let base = dir.path().to_path_buf();
+                thread::spawn(move || {
+                    let runner = LinuxCommandRunner::new();
+                    for round in 0..25 {
+                        let script = base.join(format!("script-{worker}-{round}"));
+                        fs::write(&script, b"#!/bin/sh\nexit 0\n").unwrap();
+                        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+                        let output = runner
+                            .run(&CommandSpec::new(&script).timeout(Duration::from_secs(5)))
+                            .unwrap_or_else(|error| panic!("{}: {error:?}", script.display()));
+                        assert!(output.success());
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
     }
 
     #[test]

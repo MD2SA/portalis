@@ -5,7 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::platform::{
-    ProcessControl, ProcessError, ProcessInfo, ProcessInspector, ProcessState, Signal, SignalError,
+    ProcessControl, ProcessError, ProcessInfo, ProcessInspector, ProcessLineage, ProcessState,
+    Signal, SignalError,
 };
 
 /// Procfs-backed [`ProcessInspector`].
@@ -34,6 +35,37 @@ impl LinuxProcessInspector {
     /// Configured procfs root directory.
     pub fn proc_root(&self) -> &Path {
         &self.proc_root
+    }
+
+    fn read_proc_dir(&self) -> Result<fs::ReadDir, ProcessError> {
+        fs::read_dir(&self.proc_root).map_err(|error| {
+            let path = self.proc_root.clone();
+            match error.kind() {
+                io::ErrorKind::NotFound => ProcessError::Unsupported {
+                    detail: format!("procfs is not mounted at {}", path.display()),
+                },
+                io::ErrorKind::PermissionDenied => ProcessError::PermissionDenied {
+                    pid: None,
+                    path,
+                    detail: error.to_string(),
+                },
+                _ => ProcessError::Io {
+                    pid: None,
+                    path,
+                    detail: error.to_string(),
+                },
+            }
+        })
+    }
+
+    fn lineage_at(&self, pid: u32) -> Result<ProcessLineage, ProcessError> {
+        let stat_path = self.proc_root.join(pid.to_string()).join("stat");
+        let stat = read_proc_string(&stat_path, pid)?;
+        parse_stat_lineage(pid, &stat).ok_or_else(|| ProcessError::Io {
+            pid: Some(pid),
+            path: stat_path,
+            detail: "malformed process stat".to_string(),
+        })
     }
 
     fn inspect_at(&self, pid: u32) -> Result<ProcessInfo, ProcessError> {
@@ -90,24 +122,7 @@ impl ProcessInspector for LinuxProcessInspector {
     }
 
     fn list_named(&self, name: &str) -> Result<Vec<ProcessInfo>, ProcessError> {
-        let entries = fs::read_dir(&self.proc_root).map_err(|error| {
-            let path = self.proc_root.clone();
-            match error.kind() {
-                io::ErrorKind::NotFound => ProcessError::Unsupported {
-                    detail: format!("procfs is not mounted at {}", path.display()),
-                },
-                io::ErrorKind::PermissionDenied => ProcessError::PermissionDenied {
-                    pid: None,
-                    path,
-                    detail: error.to_string(),
-                },
-                _ => ProcessError::Io {
-                    pid: None,
-                    path,
-                    detail: error.to_string(),
-                },
-            }
-        })?;
+        let entries = self.read_proc_dir()?;
 
         let mut matches = Vec::new();
         for entry in entries {
@@ -146,6 +161,25 @@ impl ProcessInspector for LinuxProcessInspector {
             Err(ProcessError::NotFound { pid }) => Err(ProcessError::NotFound { pid }),
             Err(error) => Err(error),
         }
+    }
+
+    fn lineage(&self, pid: u32) -> Result<ProcessLineage, ProcessError> {
+        self.lineage_at(pid)
+    }
+
+    fn list_lineage(&self) -> Result<Vec<ProcessLineage>, ProcessError> {
+        let entries = self.read_proc_dir()?;
+        let mut lineages: Vec<ProcessLineage> = entries
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+                // Processes exit or are hidden (hidepid) while scanning; skip
+                // anything unreadable rather than failing the whole scan.
+                self.lineage_at(pid).ok()
+            })
+            .collect();
+        lineages.sort_by_key(|lineage| lineage.pid);
+        Ok(lineages)
     }
 }
 
@@ -199,6 +233,25 @@ pub fn parse_stat_start_ticks(text: &str) -> Option<u64> {
     let _pgrp = fields.next()?;
     let _session = fields.next()?;
     fields.nth(15)?.parse().ok()
+}
+
+/// Parse parent, process group, session and start time from procfs `stat`.
+pub fn parse_stat_lineage(pid: u32, text: &str) -> Option<ProcessLineage> {
+    let (_, rest) = text.rsplit_once(')')?;
+    let mut fields = rest.split_whitespace();
+    let _state = fields.next()?;
+    let ppid = fields.next()?.parse().ok()?;
+    let pgrp = fields.next()?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    // tty_nr (7) through itrealvalue (21) precede starttime (22).
+    let start_ticks = fields.nth(15)?.parse().ok()?;
+    Some(ProcessLineage {
+        pid,
+        ppid,
+        pgrp,
+        session,
+        start_ticks,
+    })
 }
 
 /// Parse `/proc/<pid>/cmdline` NUL-separated arguments (lossy UTF-8).
@@ -381,6 +434,88 @@ mod tests {
             inspector.start_ticks(999),
             Err(ProcessError::NotFound { pid: 999 })
         );
+    }
+
+    #[test]
+    fn parses_stat_lineage_including_awkward_comm() {
+        let stat = "55 (a) b) c) S 11 22 33 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 777\n";
+        assert_eq!(
+            parse_stat_lineage(55, stat),
+            Some(ProcessLineage {
+                pid: 55,
+                ppid: 11,
+                pgrp: 22,
+                session: 33,
+                start_ticks: 777,
+            })
+        );
+        assert_eq!(parse_stat_lineage(55, "55 (x) S 1 2"), None);
+        assert_eq!(parse_stat_lineage(55, "garbage"), None);
+    }
+
+    fn write_stat(
+        root: &TempDir,
+        pid: u32,
+        state: char,
+        ppid: u32,
+        pgrp: u32,
+        sid: u32,
+        ticks: u64,
+    ) {
+        let base = root.join(format!("proc/{pid}"));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(
+            base.join("stat"),
+            format!("{pid} (proc) {state} {ppid} {pgrp} {sid} 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 {ticks}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn lineage_and_list_lineage_read_a_synthetic_procfs() {
+        let root = TempDir::new("procfs-lineage");
+        write_stat(&root, 200, 'S', 1, 200, 200, 5000);
+        write_stat(&root, 201, 'S', 200, 200, 200, 5001);
+        write_stat(&root, 300, 'Z', 201, 300, 300, 6000);
+        // Non-numeric and malformed entries are skipped by the scan.
+        fs::create_dir_all(root.join("proc/self")).unwrap();
+        fs::create_dir_all(root.join("proc/400")).unwrap();
+        fs::write(root.join("proc/400/stat"), "400 (broken) S\n").unwrap();
+
+        let inspector = LinuxProcessInspector::with_proc_root(root.join("proc"));
+        assert_eq!(
+            inspector.lineage(201),
+            Ok(ProcessLineage {
+                pid: 201,
+                ppid: 200,
+                pgrp: 200,
+                session: 200,
+                start_ticks: 5001,
+            })
+        );
+        assert_eq!(
+            inspector.lineage(999),
+            Err(ProcessError::NotFound { pid: 999 })
+        );
+        assert!(matches!(
+            inspector.lineage(400),
+            Err(ProcessError::Io { pid: Some(400), .. })
+        ));
+
+        let all = inspector.list_lineage().unwrap();
+        assert_eq!(
+            all.iter().map(|entry| entry.pid).collect::<Vec<_>>(),
+            vec![200, 201, 300]
+        );
+        assert_eq!(all[2].ppid, 201);
+        assert_eq!(all[2].start_ticks, 6000);
+
+        let missing_root = TempDir::new("procfs-lineage-missing");
+        let missing = LinuxProcessInspector::with_proc_root(missing_root.join("no-proc"));
+        assert!(matches!(
+            missing.list_lineage(),
+            Err(ProcessError::Unsupported { .. })
+        ));
     }
 
     #[test]

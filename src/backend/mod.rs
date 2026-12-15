@@ -21,7 +21,7 @@ use crate::platform::{EnvSnapshot, ManagedChild, Platform, ToolId};
 use std::fmt;
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -148,14 +148,27 @@ pub struct AuthResult {
 }
 
 /// Result of launching the background tunnel.
-#[derive(Debug)]
 pub enum GpclientStart {
     /// The child survived the startup grace period and is considered running.
-    Running(Child),
+    /// It stays a platform [`ManagedChild`] end-to-end.
+    Running(Box<dyn ManagedChild>),
     /// The child exited immediately. The cookie has already been consumed from
     /// stdin, so the caller still owns the original cookie and can retry it
     /// after refreshing sudo credentials.
     EarlyExit(GpclientEarlyExit),
+}
+
+impl fmt::Debug for GpclientStart {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Running(child) => formatter
+                .debug_struct("Running")
+                .field("pid", &child.pid())
+                .field("grouped", &child.is_grouped())
+                .finish(),
+            Self::EarlyExit(exit) => formatter.debug_tuple("EarlyExit").field(exit).finish(),
+        }
+    }
 }
 
 /// Details of an immediate tunnel startup exit.
@@ -402,6 +415,76 @@ impl BackendCatalog {
             Backend::None => Snapshot::not_installed(preference),
         }
     }
+}
+
+/// The two environment backends an engine drives, behind the [`VpnBackend`]
+/// port so a frontend or test can inject any implementation (for example
+/// [`FakeBackend`]) without touching the host.
+///
+/// Detection asks each backend whether it [`VpnBackend::is_installed`]; no
+/// distro or package-manager knowledge is involved.
+#[derive(Clone)]
+pub struct BackendSet {
+    official: Arc<dyn VpnBackend>,
+    gpclient: Arc<dyn VpnBackend>,
+}
+
+impl BackendSet {
+    /// Pairs an official-CLI backend with a gpclient backend.
+    pub fn new(official: Arc<dyn VpnBackend>, gpclient: Arc<dyn VpnBackend>) -> Self {
+        Self { official, gpclient }
+    }
+
+    /// Real adapters running on top of `platform`.
+    pub fn from_platform(platform: Arc<Platform>) -> Self {
+        Self::new(
+            Arc::new(OfficialBackend::new(Arc::clone(&platform))),
+            Arc::new(GpclientBackend::new(platform)),
+        )
+    }
+
+    /// Real adapters on the process-wide detected platform.
+    pub fn system() -> Self {
+        Self::from_platform(default_platform())
+    }
+
+    pub fn official(&self) -> &Arc<dyn VpnBackend> {
+        &self.official
+    }
+
+    pub fn gpclient(&self) -> &Arc<dyn VpnBackend> {
+        &self.gpclient
+    }
+
+    /// Select a backend: `Auto` prefers official, then gpclient; explicit
+    /// preferences only select their own backend.
+    pub fn detect(&self, preference: BackendPreference) -> Backend {
+        let official = self.official.is_installed();
+        let gpclient = self.gpclient.is_installed();
+        match preference {
+            BackendPreference::Auto if official => Backend::Official,
+            BackendPreference::Auto if gpclient => Backend::Gpclient,
+            BackendPreference::Official if official => Backend::Official,
+            BackendPreference::Gpclient if gpclient => Backend::Gpclient,
+            _ => Backend::None,
+        }
+    }
+
+    /// Poll the backend selected for `preference`.
+    pub fn snapshot(&self, preference: BackendPreference) -> Snapshot {
+        match self.detect(preference) {
+            Backend::Official => self.official.snapshot(),
+            Backend::Gpclient => self.gpclient.snapshot(),
+            Backend::None => Snapshot::not_installed(preference),
+        }
+    }
+}
+
+/// True when a privilege helper refused because credentials are required.
+pub fn sudo_needs_password(message: &str) -> bool {
+    message
+        .to_ascii_lowercase()
+        .contains("password is required")
 }
 
 /// Lazily detected process-wide platform shared by the compatibility facade.

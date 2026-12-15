@@ -1,13 +1,15 @@
 //! State and connection engine shared by the GPUI app and future frontends.
 //!
 //! The engine owns a [`Config`], resolves the backend preference exactly like
-//! the TUI, polls a fresh [`client::Snapshot`] into a UI-friendly
+//! the TUI, polls a fresh [`Snapshot`] into a UI-friendly
 //! [`EngineSnapshot`] and drives the same `gpauth`/`gpclient`/sudo actions in
 //! worker threads. Results are fed back through queued [`EngineEvent`]s that a
 //! frontend drains with [`Engine::take_events`]; no GPUI (or terminal) type
 //! appears in this module.
 
-use crate::client::{self, Backend, BackendPreference, Details};
+use crate::backend::{
+    self, AuthResult, Backend, BackendPreference, BackendSet, Details, GpclientStart, Snapshot,
+};
 use crate::config::{ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::{AuthCancelReason, ChildGuard, Connection, ReconcileOutcome, SudoAction};
 use crate::model::VpnState;
@@ -89,7 +91,7 @@ impl EngineSnapshot {
     pub fn from_client_snapshot(
         config: &Config,
         preference: BackendPreference,
-        snapshot: &client::Snapshot,
+        snapshot: &Snapshot,
     ) -> Self {
         Self {
             state: VpnState::from_snapshot(&snapshot.status),
@@ -162,7 +164,7 @@ pub enum EngineEvent {
 }
 
 enum WorkerMessage {
-    GpclientAuth(u64, Result<client::AuthResult, String>),
+    GpclientAuth(u64, Result<AuthResult, String>),
     SudoAuth(u64, Result<(), String>),
     GpclientDisconnected(u64, Result<(), String>),
     OfficialConnect(u64, Result<Vec<String>, String>),
@@ -179,6 +181,7 @@ pub struct Engine {
     config: Config,
     preference: BackendPreference,
     backend: Backend,
+    backends: BackendSet,
     snapshot: EngineSnapshot,
     connection: Connection,
     pending_connect_target: Option<ConnectTarget>,
@@ -214,8 +217,17 @@ impl Engine {
     /// Load the config and detect the backend. No backend command is run until
     /// [`Engine::refresh`] or one of the connection actions is called.
     pub fn new(config: Config) -> Self {
+        Self::with_backends(config, BackendSet::system())
+    }
+
+    /// Like [`Engine::new`] with explicit backends. Tests and alternative
+    /// frontends inject [`backend::FakeBackend`]s or other [`VpnBackend`]
+    /// implementations here.
+    ///
+    /// [`VpnBackend`]: backend::VpnBackend
+    pub fn with_backends(config: Config, backends: BackendSet) -> Self {
         let preference = BackendPreference::parse(config.backend());
-        let backend = client::detect_backend(preference);
+        let backend = backends.detect(preference);
         let snapshot = EngineSnapshot::from_config(&config, preference, backend);
         let connection = Connection::new(snapshot.state);
         let (worker_tx, worker_rx) = mpsc::channel();
@@ -223,6 +235,7 @@ impl Engine {
             config,
             preference,
             backend,
+            backends,
             snapshot,
             connection,
             pending_connect_target: None,
@@ -239,7 +252,7 @@ impl Engine {
     /// `Connecting` or `Disconnecting`.
     pub fn refresh(&mut self) {
         self.pump();
-        let snapshot = client::snapshot(self.preference);
+        let snapshot = self.backends.snapshot(self.preference);
         self.apply_client_snapshot(snapshot);
     }
 
@@ -412,8 +425,12 @@ impl Engine {
         self.sudo_inflight = Some(epoch);
         self.push_log("authenticating sudo...");
         let tx = self.worker_tx.clone();
+        let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = client::sudo_authenticate(&password);
+            let result = backends
+                .gpclient()
+                .sudo_authenticate(&password)
+                .map_err(|error| error.to_string());
             password.fill(0);
             let _ = tx.send(WorkerMessage::SudoAuth(epoch, result));
         });
@@ -438,7 +455,7 @@ impl Engine {
         let active = self.connection.is_active() || self.connection.has_child();
         self.config = config;
         self.preference = BackendPreference::parse(self.config.backend());
-        self.backend = client::detect_backend(self.preference);
+        self.backend = self.backends.detect(self.preference);
 
         let mut snapshot = EngineSnapshot::from_config(&self.config, self.preference, self.backend);
         if active {
@@ -471,14 +488,21 @@ impl Engine {
         self.clear_error();
         let (epoch, control) = self.connection.begin_auth();
         self.pending_connect_target = Some(target.clone());
-        self.push_log(format!("> {}", client::describe_gpauth(&target)));
+        self.push_log(format!(
+            "> {}",
+            self.backends.gpclient().describe_gpauth(&target)
+        ));
         self.push_log("browser will open; complete SSO/MFA");
         self.events.push_back(EngineEvent::AuthStarted);
         self.sync_state();
 
         let tx = self.worker_tx.clone();
+        let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = client::gpclient_auth(&target, control);
+            let result = backends
+                .gpclient()
+                .gpclient_auth(&target, control)
+                .map_err(|error| error.to_string());
             let _ = tx.send(WorkerMessage::GpclientAuth(epoch, result));
         });
     }
@@ -513,8 +537,12 @@ impl Engine {
         self.sync_state();
 
         let tx = self.worker_tx.clone();
+        let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = client::connect(&portal, &username, control);
+            let result = backends
+                .official()
+                .connect(&portal, &username, control)
+                .map_err(|error| error.to_string());
             let _ = tx.send(WorkerMessage::OfficialConnect(epoch, result));
         });
     }
@@ -526,8 +554,12 @@ impl Engine {
         self.sync_state();
 
         let tx = self.worker_tx.clone();
+        let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = client::gpclient_disconnect();
+            let result = backends
+                .gpclient()
+                .gpclient_disconnect()
+                .map_err(|error| error.to_string());
             let _ = tx.send(WorkerMessage::GpclientDisconnected(epoch, result));
         });
     }
@@ -539,8 +571,12 @@ impl Engine {
         self.sync_state();
 
         let tx = self.worker_tx.clone();
+        let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = client::disconnect();
+            let result = backends
+                .official()
+                .disconnect()
+                .map_err(|error| error.to_string());
             let _ = tx.send(WorkerMessage::OfficialDisconnect(epoch, result));
         });
     }
@@ -565,21 +601,29 @@ impl Engine {
             self.set_error(error);
             return;
         };
-        self.push_log(format!("> {}", client::describe_gpclient(&target)));
+        self.push_log(format!(
+            "> {}",
+            self.backends.gpclient().describe_gpclient(&target)
+        ));
 
-        match client::gpclient_start(&cookie, &target) {
-            Ok(client::GpclientStart::Running(child)) => {
+        let started = self
+            .backends
+            .gpclient()
+            .gpclient_start(&cookie, &target)
+            .map_err(|error| error.to_string());
+        match started {
+            Ok(GpclientStart::Running(child)) => {
                 self.connection.start_gpclient(ChildGuard::new_group(child));
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
                 self.push_log("gpclient started in the background");
-                if let Some(path) = client::gpclient_log_path() {
+                if let Some(path) = self.backends.gpclient().gpclient_log_path() {
                     self.push_log(format!("gpclient log: {}", path.display()));
                 }
                 self.sync_state();
             }
-            Ok(client::GpclientStart::EarlyExit(exit)) => {
-                let log_path = client::gpclient_log_path();
+            Ok(GpclientStart::EarlyExit(exit)) => {
+                let log_path = self.backends.gpclient().gpclient_log_path();
                 for line in &exit.log {
                     self.push_log(format!("gpclient: {line}"));
                 }
@@ -662,7 +706,7 @@ impl Engine {
                             self.begin_sudo_connect(auth.cookie);
                         }
                     }
-                    Err(error) if error == client::AUTH_CANCELLED => {
+                    Err(error) if error == backend::AUTH_CANCELLED => {
                         let reason = self.complete_cancellation();
                         self.pending_connect_target = None;
                         self.sync_state();
@@ -706,7 +750,7 @@ impl Engine {
                         self.sync_state();
                         self.push_log("gpclient: disconnected");
                     }
-                    Err(error) if client::sudo_needs_password(&error) => {
+                    Err(error) if backend::sudo_needs_password(&error) => {
                         self.connection
                             .begin_waiting_sudo(SudoAction::Disconnect, None);
                         self.sudo_inflight = None;
@@ -742,7 +786,7 @@ impl Engine {
                         self.connection.connected();
                         self.sync_state();
                     }
-                    Err(error) if error == client::AUTH_CANCELLED => {
+                    Err(error) if error == backend::AUTH_CANCELLED => {
                         let reason = self.complete_cancellation();
                         self.sync_state();
                         self.report_auth_cancelled(reason, false);
@@ -778,7 +822,7 @@ impl Engine {
         }
     }
 
-    fn apply_client_snapshot(&mut self, snapshot: client::Snapshot) {
+    fn apply_client_snapshot(&mut self, snapshot: Snapshot) {
         let previous_state = self.connection.state();
         let previous_error = self.snapshot.error.clone();
         let previous_poll_error = self.connection.poll_error().map(str::to_string);
@@ -853,7 +897,10 @@ impl Engine {
         };
         self.push_log(format!("gpclient exited: {status}"));
         if !status.success() {
-            let log = client::gpclient_log_path()
+            let log = self
+                .backends
+                .gpclient()
+                .gpclient_log_path()
                 .map(|path| format!("; see {}", path.display()))
                 .unwrap_or_default();
             self.set_error(format!("gpclient exited with {status}{log}"));
@@ -968,19 +1015,40 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::fake::FakeCall;
+    use crate::backend::{BackendError, FakeBackend};
     use crate::connection::{ChildGuard, ProcessIdentity, SudoAction};
-    use std::path::Path;
-    use std::process::Command;
+    use crate::platform::{
+        CommandRunner, LinuxCommandRunner, LinuxProcessInspector, ManagedChild, ProcessInspector,
+        ProcessState, SpawnSpec,
+    };
+    use std::sync::Arc;
 
-    fn exited(pid: u32) -> bool {
-        !Path::new(&format!("/proc/{pid}")).exists()
+    /// Spawns a real child through the platform command runner.
+    fn spawn_child(spec: SpawnSpec) -> Box<dyn ManagedChild> {
+        LinuxCommandRunner::new()
+            .spawn(&spec)
+            .expect("spawn test child")
     }
 
-    fn sleeper() -> std::process::Child {
-        Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .expect("spawn test child")
+    fn sleeper() -> Box<dyn ManagedChild> {
+        spawn_child(SpawnSpec::new("sleep").arg("30"))
+    }
+
+    /// True once the process is gone or no longer runs user code (zombie or
+    /// dead), observed through the platform inspector.
+    fn stopped_process(pid: u32) -> bool {
+        let inspector = LinuxProcessInspector::new();
+        for _ in 0..200 {
+            let alive = inspector
+                .inspect(pid)
+                .is_ok_and(|info| info.state != ProcessState::Zombie && info.state.is_alive());
+            if !alive {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     fn config_with(backend: &str) -> Config {
@@ -996,8 +1064,8 @@ mod tests {
         config
     }
 
-    fn snapshot() -> client::Snapshot {
-        client::Snapshot {
+    fn snapshot() -> Snapshot {
+        Snapshot {
             backend: Backend::Gpclient,
             installed: true,
             status: "Connected".to_string(),
@@ -1014,14 +1082,27 @@ mod tests {
         }
     }
 
-    fn test_engine(backend: Backend) -> Engine {
+    /// Fake official/gpclient pair where only `installed` is detected.
+    fn fake_backends(installed: Backend) -> (BackendSet, Arc<FakeBackend>, Arc<FakeBackend>) {
+        let official = Arc::new(
+            FakeBackend::new(Backend::Official).with_installed(installed == Backend::Official),
+        );
+        let gpclient = Arc::new(
+            FakeBackend::new(Backend::Gpclient).with_installed(installed == Backend::Gpclient),
+        );
+        let set = BackendSet::new(official.clone(), gpclient.clone());
+        (set, official, gpclient)
+    }
+
+    fn test_engine_with_fakes(backend: Backend) -> (Engine, Arc<FakeBackend>, Arc<FakeBackend>) {
         let preference = match backend {
             Backend::Official => "official",
             Backend::Gpclient => "gpclient",
             Backend::None => "auto",
         };
-        let mut engine = Engine::new(config_with(preference));
-        engine.backend = backend;
+        let (set, official, gpclient) = fake_backends(backend);
+        let mut engine = Engine::with_backends(config_with(preference), set);
+        assert_eq!(engine.backend, backend);
         engine.connection.reset(match backend {
             Backend::None => VpnState::NoBackend,
             _ => VpnState::Disconnected,
@@ -1029,11 +1110,31 @@ mod tests {
         engine.snapshot = EngineSnapshot::from_config(&engine.config, engine.preference, backend);
         engine.snapshot.state = engine.connection.state();
         engine.events.clear();
-        engine
+        (engine, official, gpclient)
     }
 
-    fn client_snapshot(status: &str, error: Option<&str>) -> client::Snapshot {
-        client::Snapshot {
+    fn test_engine(backend: Backend) -> Engine {
+        test_engine_with_fakes(backend).0
+    }
+
+    /// Pump worker results until `done` holds for the drained events.
+    fn wait_for_events(
+        engine: &mut Engine,
+        done: impl Fn(&[EngineEvent]) -> bool,
+    ) -> Vec<EngineEvent> {
+        let mut seen = Vec::new();
+        for _ in 0..500 {
+            seen.extend(engine.take_events());
+            if done(&seen) {
+                return seen;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out waiting for engine events: {seen:?}");
+    }
+
+    fn client_snapshot(status: &str, error: Option<&str>) -> Snapshot {
+        Snapshot {
             backend: Backend::Gpclient,
             installed: true,
             status: status.to_string(),
@@ -1047,29 +1148,10 @@ mod tests {
     fn client_snapshot_with_tunnel(
         status: &str,
         tunnel_process: Option<ProcessIdentity>,
-    ) -> client::Snapshot {
+    ) -> Snapshot {
         let mut snapshot = client_snapshot(status, None);
         snapshot.tunnel_process = tunnel_process;
         snapshot
-    }
-
-    fn stopped_process(pid: u32) -> bool {
-        for _ in 0..200 {
-            if !Path::new(&format!("/proc/{pid}")).exists() {
-                return true;
-            }
-            let state = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|stat| {
-                    stat.rsplit_once(')')
-                        .and_then(|(_, rest)| rest.trim_start().chars().next())
-                });
-            if !matches!(state, Some('R' | 'S' | 'D' | 'T')) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
     }
 
     #[test]
@@ -1141,7 +1223,7 @@ mod tests {
 
     #[test]
     fn engine_exposes_and_replaces_config_without_commands() {
-        let mut engine = Engine::new(config_with("gpclient"));
+        let mut engine = test_engine(Backend::Gpclient);
         assert_eq!(engine.preference(), BackendPreference::Gpclient);
         assert_eq!(engine.snapshot().active_profile, "work");
         assert_eq!(engine.snapshot().portal, "vpn.example.com");
@@ -1240,7 +1322,7 @@ mod tests {
 
         engine.handle_worker(WorkerMessage::GpclientAuth(
             epoch,
-            Ok(client::AuthResult {
+            Ok(AuthResult {
                 cookie: "cookie".to_string(),
                 logs: vec!["gpauth log".to_string()],
                 sudo_ready: false,
@@ -1397,7 +1479,7 @@ mod tests {
         // A late result from the superseded auth worker is ignored.
         engine.handle_worker(WorkerMessage::GpclientAuth(
             epoch,
-            Err(client::AUTH_CANCELLED.to_string()),
+            Err(backend::AUTH_CANCELLED.to_string()),
         ));
         assert_eq!(engine.snapshot().state, VpnState::Disconnected);
         assert!(!engine.snapshot().auth_cancelling);
@@ -1441,7 +1523,7 @@ mod tests {
 
         engine.handle_worker(WorkerMessage::GpclientAuth(
             epoch,
-            Err(client::AUTH_CANCELLED.to_string()),
+            Err(backend::AUTH_CANCELLED.to_string()),
         ));
 
         assert_eq!(engine.snapshot().state, VpnState::Disconnected);
@@ -1466,7 +1548,7 @@ mod tests {
         engine.pending_connect_target = Some(target);
         engine.sudo_inflight = Some(7);
         let child = sleeper();
-        let pid = child.id();
+        let pid = child.pid();
         engine.connection.start_gpclient(ChildGuard::new(child));
         engine.sync_state();
         engine.take_events();
@@ -1480,7 +1562,7 @@ mod tests {
         assert!(!engine.snapshot().auth_cancelling);
         assert!(!engine.snapshot().has_child);
         assert!(!engine.connection.has_child());
-        assert!(exited(pid));
+        assert!(stopped_process(pid));
         assert!(engine.pending_connect_target.is_none());
         assert!(engine.sudo_inflight.is_none());
         let events = engine.take_events();
@@ -1621,7 +1703,7 @@ mod tests {
         engine.handle_worker(WorkerMessage::GpclientDisconnected(42, Ok(())));
         engine.handle_worker(WorkerMessage::GpclientAuth(
             42,
-            Ok(client::AuthResult {
+            Ok(AuthResult {
                 cookie: "cookie".to_string(),
                 logs: Vec::new(),
                 sudo_ready: true,
@@ -1687,7 +1769,8 @@ mod tests {
 
     #[test]
     fn connecting_requires_a_configured_target_and_runs_nothing() {
-        let mut engine = Engine::new(Config::default());
+        let (set, _official, _gpclient) = fake_backends(Backend::Gpclient);
+        let mut engine = Engine::with_backends(Config::default(), set);
         engine.backend = Backend::Gpclient;
         engine.preference = BackendPreference::Gpclient;
         engine.connection.reset(VpnState::Disconnected);
@@ -1752,9 +1835,7 @@ mod tests {
 
     #[test]
     fn cancelling_owned_connecting_kills_a_new_session_descendant() {
-        use std::os::unix::process::CommandExt;
-
-        let mut engine = test_engine(Backend::Gpclient);
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
         let pid_file = std::env::temp_dir().join(format!(
             "gp-gui-engine-session-descendant-{}",
             std::process::id()
@@ -1764,12 +1845,12 @@ mod tests {
             "setsid sh -c 'echo $$ > {}; trap \"\" TERM; sleep 30' & wait",
             pid_file.display()
         );
-        let child = Command::new("sh")
-            .args(["-c", &script])
-            .process_group(0)
-            .spawn()
-            .expect("spawn fake tunnel wrapper");
-        let leader = child.id();
+        let child = spawn_child(
+            SpawnSpec::new("sh")
+                .args(["-c", &script])
+                .process_group(true),
+        );
+        let leader = child.pid();
         let descendant = loop {
             if let Ok(text) = std::fs::read_to_string(&pid_file) {
                 if let Ok(pid) = text.trim().parse::<u32>() {
@@ -1778,10 +1859,18 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        engine
-            .connection
-            .start_gpclient(ChildGuard::new_group(child));
-        engine.sync_state();
+        // The fake backend hands the engine the platform child exactly like
+        // the real gpclient backend does.
+        gpclient.set_gpclient_start(Ok(GpclientStart::Running(child)));
+        let target = engine
+            .config
+            .connect_target(ConnectMode::Gateway, None)
+            .unwrap();
+        engine.pending_connect_target = Some(target);
+        engine.start_gpclient("cookie".to_string());
+        assert!(gpclient.calls().contains(&FakeCall::GpclientStart {
+            host: "gw.example.com".to_string(),
+        }));
         engine.take_events();
         assert_eq!(engine.snapshot().state, VpnState::Connecting);
         assert!(engine.snapshot().has_child);
@@ -1796,6 +1885,88 @@ mod tests {
         assert!(events.contains(&EngineEvent::Log("Connection cancelled".to_string())));
         assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
         let _ = std::fs::remove_file(&pid_file);
+    }
+
+    #[test]
+    fn official_connect_and_disconnect_run_through_the_injected_backend() {
+        let (mut engine, official, gpclient) = test_engine_with_fakes(Backend::Official);
+        official.set_connect_result(Ok(vec!["fake connected".to_string()]));
+        official.set_disconnect_result(Ok(vec!["fake disconnected".to_string()]));
+
+        engine.connect();
+        let events = wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Connected)
+        });
+        assert!(events.contains(&EngineEvent::AuthStarted));
+        assert!(events.contains(&EngineEvent::Log("fake connected".to_string())));
+        assert_eq!(engine.snapshot().state, VpnState::Connected);
+
+        engine.disconnect();
+        wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Disconnected)
+        });
+        assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+
+        assert_eq!(
+            official.calls(),
+            vec![
+                FakeCall::Connect {
+                    portal: "vpn.example.com".to_string(),
+                    username: "alice".to_string(),
+                },
+                FakeCall::Disconnect,
+            ]
+        );
+        assert!(gpclient.calls().is_empty());
+    }
+
+    #[test]
+    fn gpclient_auth_failure_and_disconnect_use_the_injected_backend() {
+        let (mut engine, official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        gpclient.set_gpclient_auth_result(Err(BackendError::failed("no browser")));
+        gpclient.set_gpclient_disconnect_result(Ok(()));
+
+        engine.connect();
+        let events = wait_for_events(&mut engine, |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_)))
+        });
+        assert!(events.contains(&EngineEvent::Log(
+            "> fake-gpauth gw.example.com".to_string()
+        )));
+        assert!(events.contains(&EngineEvent::Error("no browser".to_string())));
+
+        engine.connection.connected();
+        engine.sync_state();
+        engine.take_events();
+        engine.disconnect();
+        wait_for_events(&mut engine, |events| {
+            events.contains(&EngineEvent::Disconnected)
+        });
+
+        let calls = gpclient.calls();
+        assert!(calls.contains(&FakeCall::GpclientAuth {
+            host: "gw.example.com".to_string(),
+        }));
+        assert!(calls.contains(&FakeCall::GpclientDisconnect));
+        assert!(official.calls().is_empty());
+    }
+
+    #[test]
+    fn refresh_and_detection_use_the_injected_backend() {
+        let (mut engine, official, gpclient) = test_engine_with_fakes(Backend::None);
+        assert_eq!(engine.backend(), Backend::None);
+        assert_eq!(engine.snapshot().state, VpnState::NoBackend);
+        engine.refresh();
+        assert_eq!(engine.snapshot().state, VpnState::NoBackend);
+        assert!(official.calls().is_empty() && gpclient.calls().is_empty());
+
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        gpclient.set_snapshot(client_snapshot("Connected", None));
+        engine.refresh();
+        assert_eq!(engine.snapshot().state, VpnState::Connected);
+        assert_eq!(gpclient.calls(), vec![FakeCall::Snapshot]);
     }
 
     #[test]

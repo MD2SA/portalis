@@ -11,7 +11,6 @@ use crate::platform::{
     ToolId,
 };
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -214,7 +213,7 @@ impl GpclientBackend {
                 pid: info.pid,
                 start_ticks,
             },
-            Ok(None) => match process_identity(info.pid) {
+            Ok(None) => match process_identity(&*self.platform.processes, info.pid) {
                 Some(identity) => identity,
                 // Injected/custom inspectors may not expose procfs start ticks.
                 None => ProcessIdentity {
@@ -388,31 +387,21 @@ impl GpclientBackend {
             .stdout(SpawnStdio::File(log))
             .stderr(SpawnStdio::File(log_err))
             .env("LC_ALL", "C");
-        let managed = self
+        let mut managed = self
             .platform
             .privileges
             .spawn_privileged(&binary, &gpclient_connect_args(target), options)
             .map_err(|error| {
                 BackendError::failed(format!("failed to run sudo gpclient: {error}"))
             })?;
-        let mut child = managed.into_std_child().map_err(|error| {
-            BackendError::unavailable(format!(
-                "privileged tunnel child does not expose a std::process::Child handle: {error}"
-            ))
-        })?;
 
         // If sudo exits before gpclient reads the cookie the write can fail
         // with EPIPE. Keep the error: an early exit is classified below, and a
         // child that is still running without its cookie must not be treated
         // as healthy.
-        let mut write_error = None;
-        if let Some(mut stdin) = child.stdin.take() {
-            if let Err(error) = stdin.write_all(cookie.as_bytes()) {
-                write_error = Some(error);
-            }
-        }
+        let write_error = managed.write_stdin(cookie.as_bytes()).err();
 
-        let mut guard = ChildGuard::new_group(child);
+        let mut guard = ChildGuard::new_group(managed);
         if let Some(status) = wait_for_early_exit(&mut guard, GPCLIENT_START_GRACE) {
             let log = log_tail_from(&log_path, 20);
             // Ask sudo again instead of parsing its (possibly localized)
@@ -809,6 +798,7 @@ mod tests {
         FakePrivilegeBroker, FakeProcessInspector, FakeServiceManager, PrivilegeCall,
     };
     use crate::backend::AUTH_CANCELLED;
+    use crate::connection::managed_std_child;
     use crate::platform::linux::test_support::{write_fake_executable, TempDir};
     use crate::platform::{
         CommandOutput, CommandRunner, EnvSnapshot, LinuxCommandRunner, NetworkError, NetworkProbe,
@@ -1586,7 +1576,7 @@ mod tests {
             .expect("start result")
         {
             GpclientStart::Running(child) => {
-                let pid = child.id();
+                let pid = child.pid();
                 {
                     let mut guard = ChildGuard::new_group(child);
                     let _ = guard.terminate();
@@ -1641,7 +1631,7 @@ mod tests {
             .process_group(0)
             .spawn()
             .expect("spawn early-exit test process");
-        let mut guard = ChildGuard::new_group(child);
+        let mut guard = ChildGuard::new_group(managed_std_child(child, true));
         let member_pid = loop {
             if let Ok(value) = std::fs::read_to_string(&pid_file) {
                 if let Ok(pid) = value.trim().parse::<u32>() {

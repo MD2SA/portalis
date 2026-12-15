@@ -140,6 +140,36 @@ impl FakeBackend {
             .snapshot = snapshot;
     }
 
+    pub fn set_connect_result(&self, result: Result<Vec<String>, BackendError>) {
+        self.update(|state| state.connect = result);
+    }
+
+    pub fn set_disconnect_result(&self, result: Result<Vec<String>, BackendError>) {
+        self.update(|state| state.disconnect = result);
+    }
+
+    pub fn set_gpclient_auth_result(&self, result: Result<AuthResult, BackendError>) {
+        self.update(|state| state.gpclient_auth = result);
+    }
+
+    /// Script the next `gpclient_start` result (consumed by one call).
+    pub fn set_gpclient_start(&self, result: Result<GpclientStart, BackendError>) {
+        self.update(|state| state.gpclient_start = Some(result));
+    }
+
+    pub fn set_gpclient_disconnect_result(&self, result: Result<(), BackendError>) {
+        self.update(|state| state.gpclient_disconnect = result);
+    }
+
+    fn update(&self, change: impl FnOnce(&mut FakeState)) {
+        change(
+            &mut self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+    }
+
     pub fn with_installed(self, installed: bool) -> Self {
         self.with_state(|state| state.installed = installed)
     }

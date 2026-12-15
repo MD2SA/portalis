@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 pub use crate::backend::gpclient::parse_tun_ip;
 pub use crate::backend::{
-    clean_output, parse_details, parse_ssl_only, parse_status, AuthResult, Backend,
-    BackendPreference, Details, GpclientEarlyExit, GpclientStart, Snapshot, AUTH_CANCELLED,
+    clean_output, parse_details, parse_ssl_only, parse_status, sudo_needs_password, AuthResult,
+    Backend, BackendPreference, Details, GpclientEarlyExit, GpclientStart, Snapshot,
+    AUTH_CANCELLED,
 };
 
 fn error_string(error: BackendError) -> String {
@@ -125,13 +126,6 @@ pub fn sudo_authenticate(password: &[u8]) -> Result<(), String> {
         .gpclient()
         .sudo_authenticate(password)
         .map_err(error_string)
-}
-
-/// True when a privilege helper refused because credentials are required.
-pub fn sudo_needs_password(message: &str) -> bool {
-    message
-        .to_ascii_lowercase()
-        .contains("password is required")
 }
 
 /// Start the gpclient tunnel in the background with output redirected to the

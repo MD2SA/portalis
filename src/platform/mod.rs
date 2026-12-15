@@ -802,14 +802,6 @@ pub trait ManagedChild: Send {
 
     fn is_grouped(&self) -> bool;
 
-    /// Compatibility escape hatch for callers that still expect a
-    /// `std::process::Child`. Transfers ownership of the direct child without
-    /// terminating it and disables this handle's drop cleanup. The default
-    /// drops the handle (running its cleanup) and reports unsupported.
-    fn into_std_child(self: Box<Self>) -> Result<std::process::Child, String> {
-        Err("managed child implementation does not expose a std::process::Child".to_string())
-    }
-
     /// Write bytes to piped stdin and close it.
     fn write_stdin(&mut self, data: &[u8]) -> io::Result<()> {
         let Some(mut stdin) = self.take_stdin() else {
@@ -892,6 +884,20 @@ pub struct ProcessInfo {
     pub argv: Vec<String>,
 }
 
+/// Process-tree relationships plus a stable start-time identity for one
+/// process (Linux: fields of `/proc/<pid>/stat`).
+///
+/// `start_ticks` together with `pid` identifies one process instance, so a
+/// recycled PID never matches an older process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessLineage {
+    pub pid: u32,
+    pub ppid: u32,
+    pub pgrp: u32,
+    pub session: u32,
+    pub start_ticks: u64,
+}
+
 /// Typed failure from process inspection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessError {
@@ -956,6 +962,24 @@ pub trait ProcessInspector: Send + Sync {
     /// times; `Err(NotFound)` means the process is gone.
     fn start_ticks(&self, _pid: u32) -> Result<Option<u64>, ProcessError> {
         Ok(None)
+    }
+
+    /// Parent, process group, session and start time of one process.
+    ///
+    /// Implementations that cannot expose process-tree relationships return
+    /// [`ProcessError::Unsupported`] (the default).
+    fn lineage(&self, _pid: u32) -> Result<ProcessLineage, ProcessError> {
+        Err(ProcessError::Unsupported {
+            detail: "process lineage is not exposed by this inspector".to_string(),
+        })
+    }
+
+    /// Lineage of every readable process, used to discover the descendants of
+    /// an owned process tree. Unreadable entries are skipped.
+    fn list_lineage(&self) -> Result<Vec<ProcessLineage>, ProcessError> {
+        Err(ProcessError::Unsupported {
+            detail: "process table enumeration is not exposed by this inspector".to_string(),
+        })
     }
 }
 

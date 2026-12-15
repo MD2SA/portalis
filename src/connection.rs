@@ -1,11 +1,11 @@
 use crate::model::VpnState;
 use crate::platform::{
-    LinuxProcessControl, LinuxProcessInspector, ProcessControl, ProcessInspector, ProcessState,
-    Signal, SignalError,
+    LinuxProcessControl, LinuxProcessInspector, ManagedChild, ProcessControl, ProcessInspector,
+    ProcessLineage, ProcessState, Signal, SignalError,
 };
 use std::collections::HashSet;
 use std::io;
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -40,9 +40,9 @@ pub enum AuthCancelReason {
     Timeout,
 }
 
-/// Stable identity of a process on Linux: its PID plus the start time from
-/// `/proc/<pid>/stat`. Comparing both prevents a recycled PID from matching
-/// an older tunnel process.
+/// Stable identity of a process: its PID plus the start time reported by the
+/// platform inspector (Linux: `/proc/<pid>/stat`). Comparing both prevents a
+/// recycled PID from matching an older tunnel process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessIdentity {
     pub pid: u32,
@@ -113,12 +113,13 @@ impl AuthControl {
     }
 }
 
-/// Owns a spawned tunnel process. `std::process::Child` does not terminate or
-/// reap on drop, so every tunnel child is wrapped in this guard. Dropping the
+/// Owns a spawned tunnel process. The platform [`ManagedChild`] is held
+/// end-to-end (never downgraded to `std::process::Child`), and every tunnel
+/// child is wrapped in this guard. Dropping the
 /// guard kills and waits for the whole owned process tree, which keeps a live
 /// tunnel from being silently orphaned by a phase transition or by quitting.
 pub struct ChildGuard {
-    child: Option<Child>,
+    child: Option<Box<dyn ManagedChild>>,
     grouped: bool,
     /// Process identities discovered while the leader was alive. This keeps
     /// track of descendants even when a wrapper such as sudo puts them in a
@@ -129,7 +130,7 @@ pub struct ChildGuard {
 }
 
 impl ChildGuard {
-    pub fn new(child: Child) -> Self {
+    pub fn new(child: Box<dyn ManagedChild>) -> Self {
         Self::with_process_platform(
             child,
             false,
@@ -139,7 +140,7 @@ impl ChildGuard {
     }
 
     /// Wraps a child that was spawned as the leader of its own process group.
-    pub fn new_group(child: Child) -> Self {
+    pub fn new_group(child: Box<dyn ManagedChild>) -> Self {
         let mut guard = Self::with_process_platform(
             child,
             true,
@@ -155,7 +156,7 @@ impl ChildGuard {
     /// Wraps a child with explicit platform process adapters (useful for tests
     /// and future engine wiring).
     pub fn with_process_platform(
-        child: Child,
+        child: Box<dyn ManagedChild>,
         grouped: bool,
         process_control: Arc<dyn ProcessControl>,
         process_inspector: Arc<dyn ProcessInspector>,
@@ -185,7 +186,7 @@ impl ChildGuard {
         }
         if self.grouped {
             self.refresh_tracked();
-            let pid = self.child.as_ref().map(Child::id).unwrap_or(0);
+            let pid = self.child.as_ref().map(|child| child.pid()).unwrap_or(0);
             let leader_alive =
                 process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive);
             if leader_alive {
@@ -208,7 +209,7 @@ impl ChildGuard {
     }
 
     /// Transfers the process back to the caller without terminating it.
-    pub fn into_child(mut self) -> Option<Child> {
+    pub fn into_child(mut self) -> Option<Box<dyn ManagedChild>> {
         self.child.take()
     }
 
@@ -216,7 +217,7 @@ impl ChildGuard {
         if !self.grouped {
             return;
         }
-        let Some(pid) = self.child.as_ref().map(Child::id) else {
+        let Some(pid) = self.child.as_ref().map(|child| child.pid()) else {
             return;
         };
         self.refresh_tracked_for(pid);
@@ -226,7 +227,7 @@ impl ChildGuard {
         if !self.grouped {
             return;
         }
-        let discovered = discover_tree(leader_pid, true, &self.tracked);
+        let discovered = discover_tree(&*self.process_inspector, leader_pid, true, &self.tracked);
         merge_identities(&mut self.tracked, discovered);
     }
 
@@ -249,10 +250,10 @@ impl ChildGuard {
     /// and any processes that survived termination.
     pub fn terminate_tracked(&mut self) -> Option<TerminationReport> {
         let mut child = self.child.take()?;
-        let pid = child.id();
+        let pid = child.pid();
         if !self.grouped {
-            let _ = child.kill();
-            let status = child.wait().ok();
+            // TERM, grace, KILL and reap through the platform child.
+            let status = child.terminate().ok().flatten();
             return Some(TerminationReport {
                 status,
                 tracked: Vec::new(),
@@ -263,7 +264,7 @@ impl ChildGuard {
         // Capture the tree while the leader is still present. Include any
         // previously discovered descendants so a leader that exits early does
         // not make its reparented children disappear from our view.
-        let discovered = discover_tree(pid, true, &self.tracked);
+        let discovered = discover_tree(&*self.process_inspector, pid, true, &self.tracked);
         merge_identities(&mut self.tracked, discovered);
 
         // Phase 1: polite SIGTERM to the leader's process group (sudo forwards
@@ -391,19 +392,16 @@ impl ChildGuard {
     }
 }
 
-impl From<Child> for ChildGuard {
-    fn from(child: Child) -> Self {
-        Self::new(child)
-    }
-}
-
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         let _ = self.terminate_tracked();
     }
 }
 
-fn reap_with_timeout(mut child: Child, timeout: Duration) -> (Option<ExitStatus>, Option<Child>) {
+fn reap_with_timeout(
+    mut child: Box<dyn ManagedChild>,
+    timeout: Duration,
+) -> (Option<ExitStatus>, Option<Box<dyn ManagedChild>>) {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -418,65 +416,21 @@ fn reap_with_timeout(mut child: Child, timeout: Duration) -> (Option<ExitStatus>
     }
 }
 
-fn parse_proc_stat(pid: u32, text: &str) -> Option<ProcEntry> {
-    let open = text.find('(')?;
-    let close = text.rfind(')')?;
-    if close <= open {
-        return None;
-    }
-    let mut fields = text[close + 1..].split_whitespace();
-    let _state = fields.next()?.chars().next()?;
-    let ppid = fields.next()?.parse().ok()?;
-    let pgrp = fields.next()?.parse().ok()?;
-    let session = fields.next()?.parse().ok()?;
-    // After state/ppid/pgrp/session, starttime is field 22 (19th after state).
-    let start_ticks = fields.nth(15)?.parse().ok()?;
-    Some(ProcEntry {
-        pid,
-        ppid,
-        pgrp,
-        session,
-        start_ticks,
-    })
-}
-
-#[derive(Debug, Clone)]
-struct ProcEntry {
+/// Stable identity of `pid` from the platform inspector (`None` when the
+/// process is gone or the inspector does not expose process lineage).
+pub(crate) fn process_identity(
+    inspector: &dyn ProcessInspector,
     pid: u32,
-    ppid: u32,
-    pgrp: u32,
-    session: u32,
-    start_ticks: u64,
-}
-
-/// Minimal procfs stat read kept for owned-tree tracking only:
-/// `ProcessInfo` does not expose ppid, pgrp, session id or start time, and
-/// there is no platform API to enumerate the whole process table. Everything
-/// else (state, name, argv, signalling) goes through the platform adapters.
-pub(crate) fn process_identity(pid: u32) -> Option<ProcessIdentity> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let entry = parse_proc_stat(pid, &stat)?;
+) -> Option<ProcessIdentity> {
+    let lineage = inspector.lineage(pid).ok()?;
     Some(ProcessIdentity {
         pid,
-        start_ticks: entry.start_ticks,
+        start_ticks: lineage.start_ticks,
     })
-}
-
-fn proc_entries() -> Vec<ProcEntry> {
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    dir.flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            parse_proc_stat(pid, &stat)
-        })
-        .collect()
 }
 
 fn identity_alive(inspector: &dyn ProcessInspector, identity: ProcessIdentity) -> bool {
-    let Some(current) = process_identity(identity.pid) else {
+    let Some(current) = process_identity(inspector, identity.pid) else {
         return false;
     };
     current.start_ticks == identity.start_ticks
@@ -495,11 +449,14 @@ fn merge_identities(
 }
 
 fn discover_tree(
+    inspector: &dyn ProcessInspector,
     leader_pid: u32,
     grouped: bool,
     tracked: &[ProcessIdentity],
 ) -> Vec<ProcessIdentity> {
-    let entries = proc_entries();
+    // An unreadable process table yields no discoveries; the leader itself is
+    // still signalled by pid/group.
+    let entries = inspector.list_lineage().unwrap_or_default();
     select_tree_identities(leader_pid, grouped, tracked, &entries)
 }
 
@@ -507,10 +464,11 @@ fn select_tree_identities(
     leader_pid: u32,
     grouped: bool,
     tracked: &[ProcessIdentity],
-    entries: &[ProcEntry],
+    entries: &[ProcessLineage],
 ) -> Vec<ProcessIdentity> {
     use std::collections::HashMap;
-    let by_pid: HashMap<u32, &ProcEntry> = entries.iter().map(|entry| (entry.pid, entry)).collect();
+    let by_pid: HashMap<u32, &ProcessLineage> =
+        entries.iter().map(|entry| (entry.pid, entry)).collect();
     let leader_session = by_pid
         .get(&leader_pid)
         .map(|entry| entry.session)
@@ -1009,9 +967,9 @@ impl Connection {
         Some(SudoRequest { action, cookie })
     }
 
-    pub fn start_gpclient(&mut self, child: impl Into<ChildGuard>) {
+    pub fn start_gpclient(&mut self, child: ChildGuard) {
         self.terminate_child();
-        let child = child.into().with_platform_from(
+        let child = child.with_platform_from(
             Arc::clone(&self.process_control),
             Arc::clone(&self.process_inspector),
         );
@@ -1286,12 +1244,21 @@ fn reconcile_state(current: VpnState, snapshot: VpnState, gpclient_running: bool
     }
 }
 
+/// Wraps a test-spawned `std::process::Child` as the platform child type.
+#[cfg(test)]
+pub(crate) fn managed_std_child(
+    child: std::process::Child,
+    grouped: bool,
+) -> Box<dyn ManagedChild> {
+    Box::new(crate::platform::LinuxChild::from_std_child(child, grouped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::platform::{ProcessError, ProcessInfo};
     use std::path::Path;
-    use std::process::Command;
+    use std::process::{Child, Command};
     use std::time::Duration;
 
     fn sleeper() -> Child {
@@ -1303,6 +1270,79 @@ mod tests {
 
     fn exited(pid: u32) -> bool {
         !Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    fn fake_tree() -> crate::backend::test_support::FakeProcessInspector {
+        use crate::backend::test_support::{fake_process, FakeProcessInspector};
+        let live =
+            |pid, name, argv: &[&str]| fake_process(pid, name, 1000, ProcessState::Running, argv);
+        FakeProcessInspector::new(1000)
+            // Leader (sudo) with its own group.
+            .with_process(live(5000, "sudo", &["sudo", "gpclient"]), 100)
+            .with_lineage(5000, 1, 5000, 5000)
+            // Monitor in a new session/group, child of the leader.
+            .with_process(live(5001, "sudo", &["sudo"]), 101)
+            .with_lineage(5001, 5000, 5001, 5001)
+            // Real tunnel: child of the monitor in yet another group.
+            .with_process(live(5002, "gpclient", &["gpclient", "connect"]), 102)
+            .with_lineage(5002, 5001, 5002, 5001)
+            // Unrelated bystander.
+            .with_process(live(6000, "sleep", &["sleep", "30"]), 200)
+            .with_lineage(6000, 1, 6000, 6000)
+    }
+
+    #[test]
+    fn discover_tree_walks_descendants_through_the_platform_inspector() {
+        let inspector = fake_tree();
+        let mut pids: Vec<u32> = discover_tree(&inspector, 5000, true, &[])
+            .into_iter()
+            .map(|identity| identity.pid)
+            .collect();
+        pids.sort_unstable();
+        assert_eq!(pids, vec![5000, 5001, 5002]);
+
+        let identities = discover_tree(&inspector, 5000, true, &[]);
+        assert!(identities.contains(&ProcessIdentity {
+            pid: 5002,
+            start_ticks: 102,
+        }));
+    }
+
+    #[test]
+    fn tracked_identity_with_recycled_pid_is_not_adopted() {
+        let inspector = fake_tree();
+        // 6000 was tracked with a different start time (pid recycled): the
+        // stale identity must not pull in the bystander or count as alive.
+        let stale = ProcessIdentity {
+            pid: 6000,
+            start_ticks: 199,
+        };
+        let pids: Vec<u32> = discover_tree(&inspector, 5000, true, &[stale])
+            .into_iter()
+            .map(|identity| identity.pid)
+            .collect();
+        assert!(!pids.contains(&6000));
+        assert!(!identity_alive(&inspector, stale));
+        assert!(identity_alive(
+            &inspector,
+            ProcessIdentity {
+                pid: 6000,
+                start_ticks: 200,
+            }
+        ));
+    }
+
+    #[test]
+    fn discover_tree_is_empty_when_the_inspector_cannot_list_processes() {
+        let inspector = crate::backend::test_support::FakeProcessInspector::new(1000)
+            .with_scan_error(ProcessError::Unsupported {
+                detail: "none".to_string(),
+            });
+        assert!(discover_tree(&inspector, 5000, true, &[]).is_empty());
+        assert_eq!(process_identity(&inspector, 5000), None);
+        // An inspector that exposes no lineage at all behaves the same.
+        assert_eq!(process_identity(&FakeInspector, 10), None);
+        assert!(discover_tree(&FakeInspector, 10, true, &[]).is_empty());
     }
 
     #[test]
@@ -1331,7 +1371,7 @@ mod tests {
     #[test]
     fn sudo_request_retains_cookie_and_restores_disconnect_child() {
         let mut connection = Connection::new(VpnState::Disconnected);
-        connection.start_gpclient(ChildGuard::new(sleeper()));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(sleeper(), false)));
         connection.begin_waiting_sudo(SudoAction::Disconnect, None);
 
         let request = connection.take_sudo_request().expect("sudo request");
@@ -1487,7 +1527,7 @@ mod tests {
         let child = sleeper();
         let pid = child.id();
         {
-            let _guard = ChildGuard::new(child);
+            let _guard = ChildGuard::new(managed_std_child(child, false));
         }
         assert!(exited(pid));
     }
@@ -1503,7 +1543,7 @@ mod tests {
             .expect("spawn test child");
         let pid = child.id();
         {
-            let _guard = ChildGuard::new_group(child);
+            let _guard = ChildGuard::new_group(managed_std_child(child, true));
         }
         assert!(exited(pid));
     }
@@ -1535,7 +1575,7 @@ mod tests {
         }
         let member = member.expect("background group member pid");
 
-        let mut guard = ChildGuard::new_group(child);
+        let mut guard = ChildGuard::new_group(managed_std_child(child, true));
         guard.terminate();
 
         let mut gone = false;
@@ -1578,7 +1618,7 @@ mod tests {
         let member = member.expect("background group member pid");
 
         let mut connection = Connection::new(VpnState::Disconnected);
-        connection.start_gpclient(ChildGuard::new_group(child));
+        connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
         let mut status = None;
         for _ in 0..100 {
             status = connection.reap_child();
@@ -1606,7 +1646,7 @@ mod tests {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = sleeper();
         let pid = child.id();
-        connection.start_gpclient(ChildGuard::new(child));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
         assert_eq!(connection.state(), VpnState::Connecting);
         assert!(connection.has_child());
         let epoch = connection.epoch();
@@ -1630,7 +1670,7 @@ mod tests {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = sleeper();
         let pid = child.id();
-        connection.start_gpclient(ChildGuard::new(child));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
         assert!(connection.cancel_connecting());
         assert!(exited(pid));
 
@@ -1675,7 +1715,7 @@ mod tests {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = sleeper();
         let pid = child.id();
-        connection.start_gpclient(ChildGuard::new(child));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
         connection.failed();
         assert!(connection.has_child());
         assert!(!exited(pid));
@@ -1690,7 +1730,7 @@ mod tests {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = sleeper();
         let pid = child.id();
-        connection.start_gpclient(ChildGuard::new(child));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
         connection.connected();
 
         connection.disconnected();
@@ -1705,7 +1745,7 @@ mod tests {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = sleeper();
         let pid = child.id();
-        connection.start_gpclient(ChildGuard::new(child));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
         connection.reconcile(VpnState::Connected, true);
 
         assert_eq!(connection.state(), VpnState::Connected);
@@ -1721,7 +1761,7 @@ mod tests {
     fn reaping_a_finished_child_updates_connecting_state() {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = Command::new("true").spawn().expect("spawn test child");
-        connection.start_gpclient(ChildGuard::new(child));
+        connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
 
         let mut status = None;
         for _ in 0..100 {
@@ -1789,15 +1829,10 @@ mod tests {
             .expect("spawn grouped test child");
         let leader = child.id();
         let descendant = wait_for_pid_file(&path);
-        let stat =
-            std::fs::read_to_string(format!("/proc/{descendant}/stat")).expect("descendant stat");
-        let after = stat
-            .rsplit_once(')')
-            .map(|(_, rest)| rest)
-            .expect("stat comm");
-        let fields: Vec<&str> = after.split_whitespace().collect();
-        let pgrp: u32 = fields[2].parse().expect("descendant pgrp");
-        let session: u32 = fields[3].parse().expect("descendant session");
+        let lineage = default_process_inspector()
+            .lineage(descendant)
+            .expect("descendant lineage");
+        let (pgrp, session) = (lineage.pgrp, lineage.session);
         assert_ne!(pgrp, leader);
         assert_eq!(session, descendant);
 
@@ -1807,7 +1842,7 @@ mod tests {
             .expect("spawn bystander");
         let bystander_pid = bystander.id();
 
-        let mut guard = ChildGuard::new_group(child);
+        let mut guard = ChildGuard::new_group(managed_std_child(child, true));
         let report = guard.terminate_tracked().expect("termination report");
 
         assert!(
@@ -1850,7 +1885,7 @@ mod tests {
         let leader = child.id();
         let descendant = wait_for_pid_file(&path);
 
-        let mut guard = ChildGuard::new_group(child);
+        let mut guard = ChildGuard::new_group(managed_std_child(child, true));
         let report = guard.terminate_tracked().expect("termination report");
 
         assert!(
@@ -1870,8 +1905,9 @@ mod tests {
     fn stopped_tunnel_identity_is_suppressed_until_clean_or_new_process() {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = grouped_sleeper();
-        let identity = process_identity(child.id()).expect("child identity");
-        connection.start_gpclient(ChildGuard::new_group(child));
+        let identity =
+            process_identity(&*default_process_inspector(), child.id()).expect("child identity");
+        connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
         let report = connection
             .cancel_connecting_with_report()
             .expect("owned cancel report");
@@ -1900,8 +1936,9 @@ mod tests {
     fn persistent_stopped_tunnel_escalates_to_error_instead_of_bouncing() {
         let mut connection = Connection::new(VpnState::Disconnected);
         let child = grouped_sleeper();
-        let identity = process_identity(child.id()).expect("child identity");
-        connection.start_gpclient(ChildGuard::new_group(child));
+        let identity =
+            process_identity(&*default_process_inspector(), child.id()).expect("child identity");
+        connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
         assert!(connection.cancel_connecting());
         connection.backdate_stop_suppression(STOP_CONFIRM_TIMEOUT + Duration::from_millis(50));
 
@@ -2175,7 +2212,7 @@ mod tests {
             .expect("spawn test child");
         let pid = child.id();
         let mut guard = ChildGuard::with_process_platform(
-            child,
+            managed_std_child(child, true),
             true,
             control.clone(),
             default_process_inspector(),
@@ -2207,7 +2244,7 @@ mod tests {
             .spawn()
             .expect("spawn test child");
         let pid = child.id();
-        connection.start_gpclient(ChildGuard::new_group(child));
+        connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
 
         assert!(connection.cancel_connecting());
         assert_eq!(connection.state(), VpnState::Disconnected);

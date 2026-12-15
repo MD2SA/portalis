@@ -5,9 +5,9 @@ use crate::platform::linux::tools::LinuxToolLocator;
 use crate::platform::{
     CommandOutput, CommandRunner, CommandSpec, EnvSnapshot, LinuxProcessControl, ManagedChild,
     NetworkError, NetworkProbe, Platform, PlatformPaths, PrivilegeBroker, PrivilegeError,
-    PrivilegeKind, ProcessControl, ProcessError, ProcessInfo, ProcessInspector, ProcessState,
-    Service, ServiceBackendKind, ServiceError, ServiceManager, ServiceState, SpawnOptions,
-    SpawnStdio, ToolLocator, TunnelAddress,
+    PrivilegeKind, ProcessControl, ProcessError, ProcessInfo, ProcessInspector, ProcessLineage,
+    ProcessState, Service, ServiceBackendKind, ServiceError, ServiceManager, ServiceState,
+    SpawnOptions, SpawnStdio, ToolLocator, TunnelAddress,
 };
 use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
@@ -18,6 +18,9 @@ use std::time::Duration;
 pub struct FakeProcess {
     pub info: ProcessInfo,
     pub start_ticks: u64,
+    pub ppid: u32,
+    pub pgrp: u32,
+    pub session: u32,
 }
 
 pub struct FakeProcessInspector {
@@ -40,7 +43,26 @@ impl FakeProcessInspector {
     }
 
     pub fn with_process(mut self, info: ProcessInfo, start_ticks: u64) -> Self {
-        self.processes.push(FakeProcess { info, start_ticks });
+        self.processes.push(FakeProcess {
+            info,
+            start_ticks,
+            ppid: 0,
+            pgrp: 0,
+            session: 0,
+        });
+        self
+    }
+
+    /// Set parent/group/session ids of an already-added process.
+    pub fn with_lineage(mut self, pid: u32, ppid: u32, pgrp: u32, session: u32) -> Self {
+        let process = self
+            .processes
+            .iter_mut()
+            .find(|process| process.info.pid == pid)
+            .expect("with_lineage requires an existing fake process");
+        process.ppid = ppid;
+        process.pgrp = pgrp;
+        process.session = session;
         self
     }
 
@@ -97,6 +119,45 @@ impl ProcessInspector for FakeProcessInspector {
             .find(|process| process.info.pid == pid)
             .ok_or(ProcessError::NotFound { pid })?;
         Ok(self.expose_start_ticks.then_some(process.start_ticks))
+    }
+
+    fn lineage(&self, pid: u32) -> Result<ProcessLineage, ProcessError> {
+        let process = self
+            .processes
+            .iter()
+            .find(|process| process.info.pid == pid)
+            .ok_or(ProcessError::NotFound { pid })?;
+        self.lineage_of(process)
+    }
+
+    fn list_lineage(&self) -> Result<Vec<ProcessLineage>, ProcessError> {
+        if let Some(error) = &self.scan_error {
+            return Err(error.clone());
+        }
+        let mut lineages = self
+            .processes
+            .iter()
+            .map(|process| self.lineage_of(process))
+            .collect::<Result<Vec<_>, _>>()?;
+        lineages.sort_by_key(|lineage| lineage.pid);
+        Ok(lineages)
+    }
+}
+
+impl FakeProcessInspector {
+    fn lineage_of(&self, process: &FakeProcess) -> Result<ProcessLineage, ProcessError> {
+        if !self.expose_start_ticks {
+            return Err(ProcessError::Unsupported {
+                detail: "fake inspector does not expose lineage".to_string(),
+            });
+        }
+        Ok(ProcessLineage {
+            pid: process.info.pid,
+            ppid: process.ppid,
+            pgrp: process.pgrp,
+            session: process.session,
+            start_ticks: process.start_ticks,
+        })
     }
 }
 

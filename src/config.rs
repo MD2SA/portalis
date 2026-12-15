@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use crate::options::{ConnectionOptions, KnownGateway, OptionError, OptionField};
+
 const NEW_FILE_MODE: u32 = 0o600;
 const MAX_SYMLINK_DEPTH: usize = 32;
 const TEMP_ATTEMPTS: u64 = 64;
@@ -98,6 +100,8 @@ pub struct ConnectTarget {
     pub host: String,
     pub username: String,
     pub client_os: ClientOs,
+    /// Per-profile gpclient/gpauth options.
+    pub options: ConnectionOptions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +120,8 @@ pub struct Profile {
     pub username: String,
     #[serde(default = "default_backend")]
     pub backend: String,
+    #[serde(default, skip_serializing_if = "ConnectionOptions::is_default")]
+    pub options: ConnectionOptions,
 }
 
 impl Profile {
@@ -128,6 +134,7 @@ impl Profile {
             client_os: ClientOs::default(),
             username: String::new(),
             backend: default_backend(),
+            options: ConnectionOptions::default(),
         }
     }
 }
@@ -148,6 +155,8 @@ pub struct ManualConnection {
     pub username: String,
     #[serde(default = "default_backend")]
     pub backend: String,
+    #[serde(default, skip_serializing_if = "ConnectionOptions::is_default")]
+    pub options: ConnectionOptions,
 }
 
 impl Default for ManualConnection {
@@ -159,6 +168,7 @@ impl Default for ManualConnection {
             client_os: ClientOs::default(),
             username: String::new(),
             backend: default_backend(),
+            options: ConnectionOptions::default(),
         }
     }
 }
@@ -172,13 +182,13 @@ impl From<&Profile> for ManualConnection {
             client_os: profile.client_os,
             username: profile.username.clone(),
             backend: profile.backend.clone(),
+            options: profile.options.clone(),
         }
     }
 }
 
 impl ManualConnection {
     /// Copy these connection settings onto `profile`, keeping its name.
-    #[allow(dead_code)]
     pub fn apply_to(&self, profile: &mut Profile) {
         profile.portal = self.portal.clone();
         profile.gateway = self.gateway.clone();
@@ -186,6 +196,7 @@ impl ManualConnection {
         profile.client_os = self.client_os;
         profile.username = self.username.clone();
         profile.backend = self.backend.clone();
+        profile.options = self.options.clone();
     }
 }
 
@@ -529,6 +540,7 @@ impl Config {
                 client_os: ClientOs::default(),
                 username: self.legacy_username.clone(),
                 backend,
+                options: ConnectionOptions::default(),
             });
             self.active = "default".to_string();
             self.no_profile = false;
@@ -695,6 +707,75 @@ impl Config {
         }
     }
 
+    /// Per-profile options of the active profile or the ad-hoc connection.
+    pub fn options(&self) -> ConnectionOptions {
+        if let Some(profile) = self.active_profile() {
+            profile.options.clone()
+        } else {
+            self.manual
+                .as_ref()
+                .map(|manual| manual.options.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    pub fn set_options(&mut self, options: ConnectionOptions) {
+        if self.is_no_profile() {
+            self.manual_mut().options = options;
+        } else {
+            self.ensure_profile().options = options;
+        }
+    }
+
+    /// Remember gateways reported by the backend on the current connection.
+    /// Returns whether the config changed.
+    pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> bool {
+        let mut options = self.options();
+        if !options.remember_gateways(gateways) {
+            return false;
+        }
+        self.set_options(options);
+        true
+    }
+
+    /// Turn the ad-hoc "No profile" connection into a new saved profile and
+    /// activate it. The manual settings stay in place for later use.
+    pub fn save_manual_as_profile(&mut self, name: &str) -> Result<(), String> {
+        let manual = self.manual.clone().unwrap_or_default();
+        self.add_profile(name.to_string(), String::new())?;
+        let profile = self.ensure_profile();
+        manual.apply_to(profile);
+        Ok(())
+    }
+
+    /// A free profile name for "Save as profile": the ad-hoc connection's
+    /// host when set, otherwise `server-N`.
+    pub fn suggested_profile_name(&self) -> String {
+        let host = self
+            .manual
+            .as_ref()
+            .map(|manual| {
+                let gateway = normalize_server(&manual.gateway);
+                if manual.mode == ConnectMode::Gateway && !gateway.is_empty() {
+                    gateway
+                } else {
+                    normalize_server(&manual.portal)
+                }
+            })
+            .unwrap_or_default();
+        if host.is_empty() {
+            return self.unique_profile_name();
+        }
+        let taken = |name: &str| self.profiles.iter().any(|profile| profile.name == name);
+        if !taken(&host) {
+            return host;
+        }
+        (2..)
+            .map(|index| format!("{host}-{index}"))
+            .find(|name| !taken(name))
+            .expect("an unused suffix exists")
+    }
+
     pub fn effective_mode(&self, override_mode: Option<ConnectMode>) -> ConnectMode {
         override_mode.unwrap_or_else(|| self.mode())
     }
@@ -733,11 +814,16 @@ impl Config {
                 }
             });
         }
+        let options = self.options();
+        options
+            .validate()
+            .map_err(|error| format!("invalid connection option: {error}"))?;
         Ok(ConnectTarget {
             mode,
             host,
             username: self.username().to_string(),
             client_os: self.client_os(),
+            options,
         })
     }
 
@@ -826,6 +912,7 @@ impl Config {
             client_os: ClientOs::default(),
             username: String::new(),
             backend: default_backend(),
+            options: ConnectionOptions::default(),
         });
         self.active = name;
         self.no_profile = false;
@@ -1249,6 +1336,7 @@ portal = "vpn.example.com"
                 host: "vpn.example.com".to_string(),
                 username: String::new(),
                 client_os: ClientOs::Linux,
+                options: ConnectionOptions::default(),
             }
         );
     }
@@ -1284,6 +1372,167 @@ portal = "vpn.example.com"
         assert_eq!(target.client_os, ClientOs::Windows);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn configs_without_options_load_unchanged_and_resave_identically() {
+        let original = r#"active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+gateway = ""
+mode = "portal"
+client_os = "linux"
+username = "alice"
+backend = "auto"
+"#;
+        let path = temp_path();
+        std::fs::write(&path, original).unwrap();
+        let (config, warning) = Config::load_from(&path);
+        assert!(warning.is_none(), "{warning:?}");
+        assert!(config.options().is_default());
+        config.save_to(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!backup_path(&path).exists());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn profile_options_roundtrip_and_reach_the_connect_target() {
+        let path = temp_path();
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        let options = ConnectionOptions {
+            hip: true,
+            hip_script: "/opt/hip.sh".to_string(),
+            certificate: "/c.pem".to_string(),
+            ssl_key: "/k.pem".to_string(),
+            ignore_tls_errors: true,
+            client_version: "6.2.4-49".to_string(),
+            mtu: Some(1400),
+            dpd_interval: Some(10),
+            reconnect_timeout: Some(60),
+            no_dtls: true,
+            extra_args: vec!["--disable-ipv6".to_string()],
+            selected_gateway: "gw1.example.com".to_string(),
+            known_gateways: vec![KnownGateway {
+                name: "East".to_string(),
+                address: "gw1.example.com".to_string(),
+            }],
+        };
+        config.set_options(options.clone());
+        config.save_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[profiles.options]"), "{text}");
+        assert!(!text.contains("password"));
+
+        let (loaded, warning) = Config::load_from(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.options(), options);
+        let target = loaded.connect_target(ConnectMode::Portal, None).unwrap();
+        assert_eq!(target.options, options);
+
+        // Options are per profile.
+        let mut other = loaded.clone();
+        other
+            .add_profile("home".to_string(), "vpn.home.example".to_string())
+            .unwrap();
+        assert!(other.options().is_default());
+        assert!(other.select_profile("work"));
+        assert_eq!(other.options(), options);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn invalid_hand_edited_options_block_connect_and_unknown_option_keys_are_rejected() {
+        let config: Config = toml::from_str(
+            r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = ["vpn.attacker.example"]
+"#,
+        )
+        .unwrap();
+        let error = config
+            .connect_target(ConnectMode::Portal, None)
+            .unwrap_err();
+        assert!(error.contains("invalid connection option"), "{error}");
+
+        let error = toml::from_str::<Config>(
+            r#"
+[[profiles]]
+name = "work"
+
+[profiles.options]
+key_password = "secret"
+"#,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn save_manual_as_profile_copies_the_ad_hoc_connection() {
+        let mut config = Config::default();
+        config.set_portal("vpn.example.com".to_string());
+        config.set_username("alice".to_string());
+        config.set_mode(ConnectMode::Gateway);
+        config.set_options(ConnectionOptions {
+            no_dtls: true,
+            ..ConnectionOptions::default()
+        });
+        assert!(config.is_no_profile());
+
+        config.save_manual_as_profile("  office ").unwrap();
+        assert!(!config.is_no_profile());
+        let profile = config.active_profile().unwrap();
+        assert_eq!(profile.name, "office");
+        assert_eq!(profile.portal, "vpn.example.com");
+        assert_eq!(profile.username, "alice");
+        assert_eq!(profile.mode, ConnectMode::Gateway);
+        assert!(profile.options.no_dtls);
+        // The ad-hoc connection stays available.
+        assert_eq!(config.manual.as_ref().unwrap().portal, "vpn.example.com");
+
+        assert!(config.save_manual_as_profile("office").is_err());
+        assert!(config.save_manual_as_profile(" ").is_err());
+    }
+
+    #[test]
+    fn suggested_profile_names_use_the_ad_hoc_host_and_stay_unique() {
+        let mut config = Config::default();
+        assert_eq!(config.suggested_profile_name(), "server-1");
+        config.set_portal("https://vpn.example.com/".to_string());
+        assert_eq!(config.suggested_profile_name(), "vpn.example.com");
+        config.save_manual_as_profile("vpn.example.com").unwrap();
+        config.no_profile = true;
+        assert_eq!(config.suggested_profile_name(), "vpn.example.com-2");
+        config.set_mode(ConnectMode::Gateway);
+        config.set_gateway("gw.example.com".to_string());
+        assert_eq!(config.suggested_profile_name(), "gw.example.com");
+    }
+
+    #[test]
+    fn remember_gateways_updates_the_active_profile_only_when_new() {
+        let mut config = Config::default();
+        config
+            .add_profile("work".to_string(), "vpn.example.com".to_string())
+            .unwrap();
+        let gateway = KnownGateway {
+            name: "East".to_string(),
+            address: "gw1.example.com".to_string(),
+        };
+        assert!(config.remember_gateways(std::slice::from_ref(&gateway)));
+        assert!(!config.remember_gateways(std::slice::from_ref(&gateway)));
+        assert_eq!(config.options().known_gateways, vec![gateway]);
     }
 
     #[test]
@@ -1539,6 +1788,7 @@ mode = "unknown"
                 host: "vpn.example.com".to_string(),
                 username: "alice".to_string(),
                 client_os: ClientOs::Windows,
+                options: ConnectionOptions::default(),
             }
         );
         assert_eq!(
@@ -1595,6 +1845,7 @@ mode = "unknown"
             client_os: ClientOs::Mac,
             username: "manual-user".to_string(),
             backend: "gpclient".to_string(),
+            ..ManualConnection::default()
         });
         assert_eq!(config.portal(), "vpn.example.com");
         assert_eq!(config.gateway(), "");
@@ -1665,6 +1916,7 @@ mode = "unknown"
             client_os: ClientOs::Linux,
             username: "manual-user".to_string(),
             backend: "official".to_string(),
+            ..ManualConnection::default()
         });
         config.no_profile = true;
         assert!(config.is_no_profile());

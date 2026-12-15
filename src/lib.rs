@@ -13,4 +13,5 @@ pub mod config;
 pub mod connection;
 pub mod engine;
 pub mod model;
+pub mod options;
 pub mod platform;

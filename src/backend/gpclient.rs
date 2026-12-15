@@ -4,8 +4,9 @@ use crate::backend::{
     clean_output, lines, plain_command, run_controlled_child, AuthResult, Backend, BackendError,
     ControlledError, GpclientEarlyExit, GpclientStart, Snapshot, VpnBackend,
 };
-use crate::config::{ClientOs, ConnectMode, ConnectTarget};
+use crate::config::{ClientOs, ConnectMode, ConnectTarget, ConnectionOptions, KnownGateway};
 use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
+use crate::options::expand_home;
 use crate::platform::{
     Platform, PrivilegeError, ProcessError, ProcessInfo, SpawnOptions, SpawnSpec, SpawnStdio,
     ToolId,
@@ -20,6 +21,8 @@ use std::time::{Duration, Instant};
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long to watch a freshly spawned tunnel before calling it running.
+/// Log lines scanned for gateway names while a tunnel is up.
+const GATEWAY_LOG_LINES: usize = 400;
 const GPCLIENT_START_GRACE: Duration = Duration::from_millis(500);
 
 /// Linux gpclient/gpauth backend.
@@ -96,6 +99,16 @@ impl GpclientBackend {
             _ => None,
         };
 
+        // The gateway list only comes from our own gpclient log, so only read
+        // it while a verified tunnel process is running.
+        let gateway_log = match &running {
+            RunningProbe::Running(_) => self
+                .gpclient_log_tail(GATEWAY_LOG_LINES)
+                .map(|lines| parse_gateway_log(&lines.join("\n")))
+                .unwrap_or_default(),
+            _ => GatewayLog::default(),
+        };
+
         Snapshot {
             backend: Backend::Gpclient,
             installed: true,
@@ -103,6 +116,12 @@ impl GpclientBackend {
             details: crate::backend::Details {
                 ip: ip.unwrap_or_default(),
                 protocol: "SSL".to_string(),
+                gateway: gateway_log
+                    .current
+                    .as_ref()
+                    .map(KnownGateway::label)
+                    .unwrap_or_default(),
+                gateways: gateway_log.gateways,
                 ..crate::backend::Details::default()
             },
             gpa_active: false,
@@ -698,12 +717,81 @@ pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
         args.push("--os".to_string());
         args.push(target.client_os.as_arg().to_string());
     }
+    push_shared_option_args(&mut args, &target.options);
+    if target.options.ignore_tls_errors {
+        args.push("--ignore-tls-errors".to_string());
+    }
     args
 }
 
+/// Options that `gpauth` and `gpclient connect` both accept. Values use the
+/// `--flag=value` form so a path or value can never be parsed as a separate
+/// argument (or a positional server).
+fn push_shared_option_args(args: &mut Vec<String>, options: &ConnectionOptions) {
+    let version = options.client_version.trim();
+    if !version.is_empty() {
+        args.push(format!("--client-version={version}"));
+    }
+    let certificate = options.certificate.trim();
+    if !certificate.is_empty() {
+        args.push(format!("--certificate={}", expand_home(certificate)));
+        let key = options.ssl_key.trim();
+        if !key.is_empty() {
+            args.push(format!("--sslkey={}", expand_home(key)));
+        }
+    }
+}
+
+/// Name of the invoking user, so a custom HIP script is not run as root.
+fn current_username() -> Option<String> {
+    // SAFETY: getpwuid returns a pointer into static storage or null; the
+    // name is copied before any other passwd call can overwrite it.
+    unsafe {
+        let entry = libc::getpwuid(libc::getuid());
+        if entry.is_null() || (*entry).pw_name.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr((*entry).pw_name)
+            .to_str()
+            .ok()
+            .map(str::to_string)
+    }
+}
+
 /// gpclient arguments without the program name.
+///
+/// `--ignore-tls-errors` is a top-level gpclient option and must come before
+/// the `connect` subcommand; narrow sudoers rules of the form
+/// `gpclient connect *` do not match that command line.
 pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
-    let mut args = vec!["connect".to_string(), "--cookie-on-stdin".to_string()];
+    gpclient_connect_args_for(target, current_username())
+}
+
+fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -> Vec<String> {
+    let options = &target.options;
+    let mut args = Vec::new();
+    if options.ignore_tls_errors {
+        args.push("--ignore-tls-errors".to_string());
+    }
+    args.push("connect".to_string());
+    // Validated by `ConnectionOptions::validate`: every entry is a single
+    // option token, never a positional or a flag the flow manages.
+    args.extend(options.extra_args.iter().cloned());
+    if options.hip {
+        let script = options.hip_script.trim();
+        if script.is_empty() {
+            // `--hip` takes an optional value; the bare form must never be
+            // followed by the positional server, so it is always
+            // followed by `--cookie-on-stdin`.
+            args.push("--hip".to_string());
+        } else {
+            args.push(format!("--hip={}", expand_home(script)));
+            if let Some(user) = hip_user.filter(|user| user != "root") {
+                args.push(format!("--hip-user={user}"));
+            }
+        }
+    }
+    args.push("--cookie-on-stdin".to_string());
     match target.mode {
         ConnectMode::Portal => {
             // Gateways that reject the portal auth cookie trigger a second SAML
@@ -712,9 +800,14 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
             // gpclient opens its own embedded WebKit window with an empty cookie
             // jar and Okta asks for credentials again.
             args.push("--browser=auto".to_string());
-            // Without a gateway selection prompt (stdin carries the cookie),
-            // try gateways in the server-provided priority order.
-            args.push("--auto-gateway".to_string());
+            let gateway = options.selected_gateway.trim();
+            if gateway.is_empty() {
+                // Without a gateway selection prompt (stdin carries the
+                // cookie), try gateways in the server-provided priority order.
+                args.push("--auto-gateway".to_string());
+            } else {
+                args.push(format!("--gateway={gateway}"));
+            }
         }
         ConnectMode::Gateway => {
             // Direct gateway auth produces its own cookie. `--as-gateway`
@@ -727,6 +820,19 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
         args.push("--os".to_string());
         args.push(target.client_os.as_arg().to_string());
     }
+    push_shared_option_args(&mut args, options);
+    if let Some(mtu) = options.mtu {
+        args.push(format!("--mtu={mtu}"));
+    }
+    if let Some(dpd) = options.dpd_interval {
+        args.push(format!("--force-dpd={dpd}"));
+    }
+    if let Some(timeout) = options.reconnect_timeout {
+        args.push(format!("--reconnect-timeout={timeout}"));
+    }
+    if options.no_dtls {
+        args.push("--no-dtls".to_string());
+    }
     if !target.username.trim().is_empty() {
         args.push("--user".to_string());
         args.push(target.username.trim().to_string());
@@ -738,6 +844,85 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
         args.push("--browser".to_string());
     }
     args
+}
+
+/// Gateway information gpclient wrote to its log for the current run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GatewayLog {
+    /// Number of gateways the portal config listed ("Found N gateways").
+    pub portal_count: Option<usize>,
+    /// Every gateway gpclient named, in log order, without duplicates.
+    pub gateways: Vec<KnownGateway>,
+    /// The gateway of the most recent connection attempt.
+    pub current: Option<KnownGateway>,
+}
+
+/// Parse a gateway mention such as `VPN East (gw1.example.com)` or a bare
+/// address.
+fn parse_gateway_mention(text: &str) -> Option<KnownGateway> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(stripped) = text.strip_suffix(')') {
+        if let Some(open) = stripped.rfind(" (") {
+            let name = stripped[..open].trim();
+            let address = stripped[open + 2..].trim();
+            if !address.is_empty() && !address.contains(char::is_whitespace) {
+                return Some(KnownGateway {
+                    name: name.to_string(),
+                    address: address.to_string(),
+                });
+            }
+        }
+    }
+    if text.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(KnownGateway {
+        name: String::new(),
+        address: text.to_string(),
+    })
+}
+
+/// Extract the gateway list gpclient (2.x/3.x) logs while it reads the portal
+/// config and selects a gateway. gpclient does not print the full portal list,
+/// only the count and each gateway it tries, so the result can be partial.
+pub fn parse_gateway_log(text: &str) -> GatewayLog {
+    const MARKERS: &[&str] = &[
+        "Auto-gateway: attempting gateway ",
+        "Connecting to the selected gateway: ",
+        "Connecting to the only available gateway: ",
+    ];
+    let mut log = GatewayLog::default();
+    for line in text.lines() {
+        if let Some(index) = line.find("Found ") {
+            let rest = &line[index + "Found ".len()..];
+            if let Some(count) = rest.strip_suffix(" gateways in portal config") {
+                if let Ok(count) = count.trim().parse() {
+                    log.portal_count = Some(count);
+                }
+                continue;
+            }
+        }
+        for marker in MARKERS {
+            let Some(index) = line.find(marker) else {
+                continue;
+            };
+            if let Some(gateway) = parse_gateway_mention(&line[index + marker.len()..]) {
+                if !log
+                    .gateways
+                    .iter()
+                    .any(|known| known.address.eq_ignore_ascii_case(&gateway.address))
+                {
+                    log.gateways.push(gateway.clone());
+                }
+                log.current = Some(gateway);
+            }
+            break;
+        }
+    }
+    log
 }
 
 /// gpclient arguments including the historical leading program name.
@@ -816,6 +1001,7 @@ mod tests {
             host: host.to_string(),
             username: String::new(),
             client_os,
+            options: Default::default(),
         }
     }
 
@@ -932,6 +1118,143 @@ mod tests {
                 "--browser"
             ]
         );
+    }
+
+    #[test]
+    fn maps_profile_options_onto_gpclient_and_gpauth_args() {
+        let mut portal = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+        portal.username = "alice".to_string();
+        portal.options = ConnectionOptions {
+            hip: true,
+            certificate: "/certs/client.pem".to_string(),
+            ssl_key: "/certs/client.key".to_string(),
+            ignore_tls_errors: true,
+            client_version: "6.2.4-49".to_string(),
+            mtu: Some(1300),
+            dpd_interval: Some(30),
+            reconnect_timeout: Some(120),
+            no_dtls: true,
+            extra_args: vec!["--disable-ipv6".to_string()],
+            selected_gateway: "gw2.example.com".to_string(),
+            ..ConnectionOptions::default()
+        };
+        assert_eq!(
+            gpclient_connect_args_for(&portal, Some("alice".to_string())),
+            vec![
+                "--ignore-tls-errors",
+                "connect",
+                "--disable-ipv6",
+                "--hip",
+                "--cookie-on-stdin",
+                "--browser=auto",
+                "--gateway=gw2.example.com",
+                "--client-version=6.2.4-49",
+                "--certificate=/certs/client.pem",
+                "--sslkey=/certs/client.key",
+                "--mtu=1300",
+                "--force-dpd=30",
+                "--reconnect-timeout=120",
+                "--no-dtls",
+                "--user",
+                "alice",
+                "vpn.example.com",
+            ]
+        );
+        assert!(is_gpclient_tunnel_cmdline(
+            gpclient_args(&portal).join("\0").as_bytes()
+        ));
+        assert_eq!(
+            gpauth_args(&portal),
+            vec![
+                "vpn.example.com",
+                "--browser",
+                "--client-version=6.2.4-49",
+                "--certificate=/certs/client.pem",
+                "--sslkey=/certs/client.key",
+                "--ignore-tls-errors",
+            ]
+        );
+    }
+
+    #[test]
+    fn custom_hip_script_runs_as_the_invoking_user() {
+        let mut direct = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+        direct.options.hip = true;
+        direct.options.hip_script = "/opt/hip/report.sh".to_string();
+        let args = gpclient_connect_args_for(&direct, Some("alice".to_string()));
+        assert_eq!(
+            args,
+            vec![
+                "connect",
+                "--hip=/opt/hip/report.sh",
+                "--hip-user=alice",
+                "--cookie-on-stdin",
+                "--as-gateway",
+                "gw.example.com",
+                "--browser",
+            ]
+        );
+        let args = gpclient_connect_args_for(&direct, Some("root".to_string()));
+        assert!(!args.iter().any(|arg| arg.starts_with("--hip-user")));
+        // A HIP script path without HIP enabled is ignored.
+        direct.options.hip = false;
+        assert!(!gpclient_connect_args_for(&direct, None)
+            .iter()
+            .any(|arg| arg.starts_with("--hip")));
+    }
+
+    #[test]
+    fn pkcs12_certificate_maps_without_a_key_and_defaults_add_nothing() {
+        let mut portal = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+        let plain = gpclient_connect_args_for(&portal, None);
+        portal.options.certificate = "/certs/me.p12".to_string();
+        let mut expected = plain.clone();
+        expected.insert(
+            expected.len() - 1,
+            "--certificate=/certs/me.p12".to_string(),
+        );
+        assert_eq!(gpclient_connect_args_for(&portal, None), expected);
+        assert!(!gpclient_connect_args_for(&portal, None)
+            .iter()
+            .any(|arg| arg.contains("key")));
+    }
+
+    #[test]
+    fn parses_gateways_from_the_gpclient_log() {
+        let log = "\
+[2026-12-15T15:19:30Z INFO  gpapi::portal::config] Found 3 gateways in portal config
+[2026-12-15T15:19:30Z INFO  gpclient::connect] Auto-gateway mode: trying 3 gateway(s) in priority order
+[2026-12-15T15:19:30Z INFO  gpclient::connect] Auto-gateway: attempting gateway VPN East (gw1.example.com)
+[2026-12-15T15:19:31Z WARN  gpclient::connect] Gateway login failed
+[2026-12-15T15:19:31Z INFO  gpclient::connect] Auto-gateway: attempting gateway VPN (West) (gw2.example.com)
+[2026-12-15T15:19:32Z INFO  gpclient::connect] Connecting to the selected gateway: VPN East (gw1.example.com)
+[2026-12-15T15:19:33Z INFO  gpclient::connect] Connecting to the only available gateway: gw3.example.com
+[2026-12-15T15:19:33Z INFO  gpclient::connect] Connecting to the only available gateway: not a host name
+";
+        let parsed = parse_gateway_log(log);
+        assert_eq!(parsed.portal_count, Some(3));
+        assert_eq!(
+            parsed.gateways,
+            vec![
+                KnownGateway {
+                    name: "VPN East".to_string(),
+                    address: "gw1.example.com".to_string(),
+                },
+                KnownGateway {
+                    name: "VPN (West)".to_string(),
+                    address: "gw2.example.com".to_string(),
+                },
+                KnownGateway {
+                    name: String::new(),
+                    address: "gw3.example.com".to_string(),
+                },
+            ]
+        );
+        assert_eq!(
+            parsed.current.as_ref().map(KnownGateway::label).as_deref(),
+            Some("gw3.example.com")
+        );
+        assert_eq!(parse_gateway_log("no gateways here"), GatewayLog::default());
     }
 
     #[test]

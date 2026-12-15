@@ -1,19 +1,20 @@
 //! Settings window: visual sidebar plus the real config page.
 //!
-//! Connection edits the active gp-tui profile through the shared
-//! [`ConfigStore`]; Home observes the same store and reloads its worker after a
-//! successful save. The other categories are deliberately marked as planned
-//! rather than showing mock toggles or buttons.
+//! Connection, HIP, Authentication and SSL/TLS edit the active gp-tui profile
+//! (or the ad-hoc connection) through the shared [`ConfigStore`]; they share
+//! one draft and one Save. Home observes the same store and reloads its worker
+//! after a successful save. The other categories are deliberately marked as
+//! planned rather than showing mock toggles or buttons.
 
 use gp_tui::client::BackendPreference;
-use gp_tui::config::{ClientOs, ConnectMode};
+use gp_tui::config::{ClientOs, ConnectMode, KnownGateway, OptionField};
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
     MouseButton, Render, Stateful, Subscription, TextRun, Window,
 };
 
-use crate::config::{ConfigStore, ConnectionDraft, ConnectionField};
+use crate::config::{ConfigStore, ConnectionDraft, ConnectionField, OptionsDraft};
 use crate::theme;
 use crate::ui;
 
@@ -69,9 +70,11 @@ impl Section {
             Section::Connection => {
                 "Edit the current connection. Saves go to the same file as the TUI."
             }
-            Section::Hip => "Device posture reported to gateways that require it.",
-            Section::Authentication => "Sign-in, browser and client certificate preferences.",
-            Section::Tls => "Certificate validation policy for this device.",
+            Section::Hip => "Device posture reported to gateways that require it (per profile).",
+            Section::Authentication => {
+                "Client certificate and reported client version (per profile)."
+            }
+            Section::Tls => "Certificate validation policy for this profile.",
             Section::License => "Licensing and project affiliation.",
             Section::About => "Version, links and legal notices.",
         }
@@ -92,19 +95,17 @@ impl Section {
     /// What the persistent sidebar/footer may claim about this category.
     fn access(self) -> SectionAccess {
         match self {
-            Section::Connection => SectionAccess::Editable,
+            Section::Connection | Section::Hip | Section::Authentication | Section::Tls => {
+                SectionAccess::Editable
+            }
             Section::About => SectionAccess::ReadOnly,
-            Section::General
-            | Section::Hip
-            | Section::Authentication
-            | Section::Tls
-            | Section::License => SectionAccess::Planned,
+            Section::General | Section::License => SectionAccess::Planned,
         }
     }
 }
 
-/// Truthful state label for a Settings category. Only Connection owns a real
-/// config editor in this wave; the planned pages must not look writable.
+/// Truthful state label for a Settings category. Only the per-profile pages own
+/// a real config editor; the planned pages must not look writable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SectionAccess {
     Editable,
@@ -123,7 +124,7 @@ impl SectionAccess {
 
     fn footer_message(self) -> &'static str {
         match self {
-            SectionAccess::Editable => "Connection fields save to the gp-tui config file",
+            SectionAccess::Editable => "Profile fields save to the gp-tui config file",
             SectionAccess::ReadOnly => "Read-only in this wave",
             SectionAccess::Planned => {
                 "Planned for a later wave · use the TUI until this category is wired"
@@ -145,14 +146,44 @@ enum Field {
     Portal,
     Username,
     Gateway,
+    HipScript,
+    Certificate,
+    SslKey,
+    ClientVersion,
+    Mtu,
+    DpdInterval,
+    ReconnectTimeout,
+    ExtraArgs,
 }
 
 impl Field {
+    const ALL: [Field; 11] = [
+        Field::Portal,
+        Field::Username,
+        Field::Gateway,
+        Field::HipScript,
+        Field::Certificate,
+        Field::SslKey,
+        Field::ClientVersion,
+        Field::Mtu,
+        Field::DpdInterval,
+        Field::ReconnectTimeout,
+        Field::ExtraArgs,
+    ];
+
     fn id(self) -> &'static str {
         match self {
             Field::Portal => "connection-portal",
             Field::Username => "connection-user",
             Field::Gateway => "connection-gateway",
+            Field::HipScript => "hip-script",
+            Field::Certificate => "auth-certificate",
+            Field::SslKey => "auth-ssl-key",
+            Field::ClientVersion => "auth-client-version",
+            Field::Mtu => "openconnect-mtu",
+            Field::DpdInterval => "openconnect-dpd",
+            Field::ReconnectTimeout => "openconnect-reconnect",
+            Field::ExtraArgs => "openconnect-extra-args",
         }
     }
 
@@ -161,6 +192,47 @@ impl Field {
             Field::Portal => "vpn.example.com",
             Field::Username => "Optional username",
             Field::Gateway => "Empty uses the portal host",
+            Field::HipScript => "Empty uses gpclient's built-in report",
+            Field::Certificate => "/path/to/client.p12 or client.pem",
+            Field::SslKey => "Only for a PEM certificate",
+            Field::ClientVersion => "Backend default, e.g. 6.2.4-49",
+            Field::Mtu => "Default",
+            Field::DpdInterval => "Server default",
+            Field::ReconnectTimeout => "300",
+            Field::ExtraArgs => "--disable-ipv6 --local-hostname=host",
+        }
+    }
+
+    /// Settings page that shows this field, so a validation error can switch
+    /// to the page where it is highlighted.
+    fn section(self) -> Section {
+        match self {
+            Field::Portal
+            | Field::Username
+            | Field::Gateway
+            | Field::Mtu
+            | Field::DpdInterval
+            | Field::ReconnectTimeout
+            | Field::ExtraArgs => Section::Connection,
+            Field::HipScript => Section::Hip,
+            Field::Certificate | Field::SslKey | Field::ClientVersion => Section::Authentication,
+        }
+    }
+
+    fn from_connection_field(field: ConnectionField) -> Self {
+        match field {
+            ConnectionField::Portal => Field::Portal,
+            ConnectionField::Gateway => Field::Gateway,
+            ConnectionField::Option(field) => match field {
+                OptionField::HipScript => Field::HipScript,
+                OptionField::Certificate => Field::Certificate,
+                OptionField::SslKey => Field::SslKey,
+                OptionField::ClientVersion => Field::ClientVersion,
+                OptionField::Mtu => Field::Mtu,
+                OptionField::DpdInterval => Field::DpdInterval,
+                OptionField::ReconnectTimeout => Field::ReconnectTimeout,
+                OptionField::ExtraArgs => Field::ExtraArgs,
+            },
         }
     }
 }
@@ -293,10 +365,23 @@ struct ConnectionForm {
     mode: ConnectMode,
     client_os: ClientOs,
     backend: BackendPreference,
+    hip: bool,
+    hip_script: TextField,
+    certificate: TextField,
+    ssl_key: TextField,
+    ignore_tls_errors: bool,
+    client_version: TextField,
+    mtu: TextField,
+    dpd_interval: TextField,
+    reconnect_timeout: TextField,
+    no_dtls: bool,
+    extra_args: TextField,
+    selected_gateway: String,
 }
 
 impl ConnectionForm {
     fn from_draft(draft: ConnectionDraft) -> Self {
+        let options = draft.options;
         Self {
             portal: TextField::new(draft.portal),
             username: TextField::new(draft.username),
@@ -304,22 +389,47 @@ impl ConnectionForm {
             mode: draft.mode,
             client_os: draft.client_os,
             backend: draft.backend,
+            hip: options.hip,
+            hip_script: TextField::new(options.hip_script),
+            certificate: TextField::new(options.certificate),
+            ssl_key: TextField::new(options.ssl_key),
+            ignore_tls_errors: options.ignore_tls_errors,
+            client_version: TextField::new(options.client_version),
+            mtu: TextField::new(options.mtu),
+            dpd_interval: TextField::new(options.dpd_interval),
+            reconnect_timeout: TextField::new(options.reconnect_timeout),
+            no_dtls: options.no_dtls,
+            extra_args: TextField::new(options.extra_args),
+            selected_gateway: options.selected_gateway,
         }
     }
 
     fn apply_draft(&mut self, draft: ConnectionDraft) {
+        let options = draft.options;
         self.portal.set(draft.portal);
         self.username.set(draft.username);
         self.gateway.set(draft.gateway);
         self.mode = draft.mode;
         self.client_os = draft.client_os;
         self.backend = draft.backend;
+        self.hip = options.hip;
+        self.hip_script.set(options.hip_script);
+        self.certificate.set(options.certificate);
+        self.ssl_key.set(options.ssl_key);
+        self.ignore_tls_errors = options.ignore_tls_errors;
+        self.client_version.set(options.client_version);
+        self.mtu.set(options.mtu);
+        self.dpd_interval.set(options.dpd_interval);
+        self.reconnect_timeout.set(options.reconnect_timeout);
+        self.no_dtls = options.no_dtls;
+        self.extra_args.set(options.extra_args);
+        self.selected_gateway = options.selected_gateway;
     }
 
     fn ensure_focus(&mut self, cx: &App) {
-        self.portal.ensure_focus(cx);
-        self.username.ensure_focus(cx);
-        self.gateway.ensure_focus(cx);
+        for field in Field::ALL {
+            self.field_mut(field).ensure_focus(cx);
+        }
     }
 
     fn field(&self, field: Field) -> &TextField {
@@ -327,6 +437,14 @@ impl ConnectionForm {
             Field::Portal => &self.portal,
             Field::Username => &self.username,
             Field::Gateway => &self.gateway,
+            Field::HipScript => &self.hip_script,
+            Field::Certificate => &self.certificate,
+            Field::SslKey => &self.ssl_key,
+            Field::ClientVersion => &self.client_version,
+            Field::Mtu => &self.mtu,
+            Field::DpdInterval => &self.dpd_interval,
+            Field::ReconnectTimeout => &self.reconnect_timeout,
+            Field::ExtraArgs => &self.extra_args,
         }
     }
 
@@ -335,6 +453,14 @@ impl ConnectionForm {
             Field::Portal => &mut self.portal,
             Field::Username => &mut self.username,
             Field::Gateway => &mut self.gateway,
+            Field::HipScript => &mut self.hip_script,
+            Field::Certificate => &mut self.certificate,
+            Field::SslKey => &mut self.ssl_key,
+            Field::ClientVersion => &mut self.client_version,
+            Field::Mtu => &mut self.mtu,
+            Field::DpdInterval => &mut self.dpd_interval,
+            Field::ReconnectTimeout => &mut self.reconnect_timeout,
+            Field::ExtraArgs => &mut self.extra_args,
         }
     }
 
@@ -346,6 +472,20 @@ impl ConnectionForm {
             mode: self.mode,
             client_os: self.client_os,
             backend: self.backend,
+            options: OptionsDraft {
+                hip: self.hip,
+                hip_script: self.hip_script.value.clone(),
+                certificate: self.certificate.value.clone(),
+                ssl_key: self.ssl_key.value.clone(),
+                ignore_tls_errors: self.ignore_tls_errors,
+                client_version: self.client_version.value.clone(),
+                mtu: self.mtu.value.clone(),
+                dpd_interval: self.dpd_interval.value.clone(),
+                reconnect_timeout: self.reconnect_timeout.value.clone(),
+                no_dtls: self.no_dtls,
+                extra_args: self.extra_args.value.clone(),
+                selected_gateway: self.selected_gateway.clone(),
+            },
         }
     }
 }
@@ -669,7 +809,7 @@ impl SettingsView {
 
     fn status_badge(&self) -> Div {
         match self.section {
-            Section::Connection => div()
+            Section::Connection | Section::Hip | Section::Authentication | Section::Tls => div()
                 .mt(px(5.0))
                 .h(px(25.0))
                 .px(px(9.0))
@@ -756,12 +896,13 @@ impl SettingsView {
         let (tone, message) = self.footer_status(cx);
         let mut actions = div().flex().flex_none().items_center().gap(px(8.0));
 
-        if self.section == Section::Connection {
+        let editable = self.section.access() == SectionAccess::Editable;
+        if editable {
             actions = actions
                 .child(self.reload_button(cx))
                 .child(self.save_button(cx));
         }
-        actions = actions.child(self.back_button(self.section != Section::Connection, cx));
+        actions = actions.child(self.back_button(!editable, cx));
 
         div()
             .flex_none()
@@ -908,7 +1049,7 @@ impl SettingsView {
             return (feedback.tone(), feedback.message.clone());
         }
 
-        if self.section == Section::Connection {
+        if self.section.access() == SectionAccess::Editable {
             if self.is_stale(cx) {
                 return (
                     theme::error(),
@@ -929,7 +1070,7 @@ impl SettingsView {
             let message = if store.is_no_profile() {
                 "No saved profile active; fields save to the ad-hoc connection"
             } else {
-                "Connection fields save to the gp-tui config file"
+                "Profile fields save to the gp-tui config file"
             };
             return (theme::muted(), message.to_string());
         }
@@ -1106,11 +1247,10 @@ impl SettingsView {
         }
 
         let draft = self.form.draft();
-        if let Err(error) = draft.validate() {
-            let field = match error.field {
-                ConnectionField::Portal => Field::Portal,
-                ConnectionField::Gateway => Field::Gateway,
-            };
+        if let Err(error) = draft.validate_with_files() {
+            let field = Field::from_connection_field(error.field);
+            // Show the page that holds the field so the highlight is visible.
+            self.section = field.section();
             // Keep the typed values, highlight the field and put the caret in it
             // so the blocked save is actionable rather than only a footer line.
             self.field_error = Some(field);
@@ -1366,7 +1506,7 @@ impl SettingsView {
                         ui::setting_row(
                             "Portal",
                             "Portal host used in Portal mode.",
-                            self.text_input(Field::Portal, 360.0, window, cx),
+                            self.field_control(Field::Portal, 360.0, window, cx),
                             false,
                         )
                         .into_any_element(),
@@ -1393,13 +1533,23 @@ impl SettingsView {
                             false,
                         )
                         .into_any_element(),
-                        ui::setting_row(
-                            "Gateway",
-                            "Direct-mode gateway. Empty means the portal host is used.",
-                            self.text_input(Field::Gateway, 360.0, window, cx),
-                            false,
-                        )
-                        .into_any_element(),
+                        if mode == ConnectMode::Portal {
+                            ui::setting_row(
+                                "Gateway",
+                                "Gateway used after portal sign-in. Gateways appear here once a connection has reported them; Auto tries them in priority order.",
+                                self.gateway_picker(cx),
+                                false,
+                            )
+                            .into_any_element()
+                        } else {
+                            ui::setting_row(
+                                "Gateway",
+                                "Direct-mode gateway. Empty means the portal host is used.",
+                                self.field_control(Field::Gateway, 360.0, window, cx),
+                                false,
+                            )
+                            .into_any_element()
+                        },
                         ui::setting_row(
                             "Client OS",
                             "Operating system reported to the gateway.",
@@ -1436,6 +1586,8 @@ impl SettingsView {
                         .into_any_element(),
                     ])),
             )
+            .child(self.openconnect_card(window, cx))
+            .when_some(self.backend_scope_note(), |this, note| this.child(note))
             .child(
                 div()
                     .rounded(px(10.0))
@@ -1465,7 +1617,7 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "Save changes updates Portal, User, Gateway, Mode, Client OS and Backend on the current connection. Passwords and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
+                                        "Save changes updates this page and the HIP, Authentication and SSL/TLS pages on the current connection. Passwords, key passphrases and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
                                     ),
                             ),
                     ),
@@ -1763,73 +1915,346 @@ impl SettingsView {
             )
     }
 
-    fn hip_page(&self) -> Div {
-        self.coming_page(
-            "icons/shield-check.svg",
-            "Host Profile (HIP)",
-            "Device posture reporting.",
-            &[
-                (
-                    "Host Information Profile",
-                    "Submit a HIP report when the gateway asks for device posture.",
-                ),
-                (
-                    "Generation mode",
-                    "Automatic detection, XML template or a custom script.",
-                ),
-                (
-                    "Report preview",
-                    "Inspect the last report acknowledged by the gateway.",
-                ),
+    /// A text field with its validation message directly underneath when it
+    /// is the field that blocked the last save.
+    fn field_control(
+        &self,
+        field: Field,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let error = (self.field_error == Some(field))
+            .then(|| {
+                self.feedback
+                    .as_ref()
+                    .filter(|feedback| feedback.kind == FeedbackKind::Error)
+                    .map(|feedback| feedback.message.clone())
+            })
+            .flatten();
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(4.0))
+            .child(self.text_input(field, width, window, cx))
+            .when_some(error, |this, error| {
+                this.child(
+                    div()
+                        .max_w(px(width))
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .text_color(theme::error())
+                        .child(error),
+                )
+            })
+    }
+
+    fn toggle(
+        &self,
+        id_prefix: &'static str,
+        value: bool,
+        apply: fn(&mut SettingsView, bool),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.selector(id_prefix, &[(false, "Off"), (true, "On")], value, apply, cx)
+    }
+
+    /// Tinted information box used for scope notes and warnings.
+    fn note(&self, tone: Hsla, title: &'static str, body: String) -> Div {
+        div()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(tone.alpha(0.30))
+            .bg(tone.alpha(0.08))
+            .p(px(14.0))
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .child(ui::icon("icons/info.svg", 16.0, tone))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::text())
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(16.0))
+                            .text_color(theme::muted())
+                            .child(body),
+                    ),
+            )
+    }
+
+    /// Per-profile gpclient options are not applied by the official CLI. Say
+    /// so instead of letting the backend ignore them silently.
+    fn backend_scope_note(&self) -> Option<Div> {
+        match self.form.backend {
+            BackendPreference::Gpclient => None,
+            BackendPreference::Official => Some(self.note(
+                theme::error(),
+                "Not supported by this backend",
+                "This profile uses the official GlobalProtect CLI, which cannot apply these options. They are saved but ignored, and Home logs a warning on connect. Switch the backend to gpclient on the Connection page to use them.".to_string(),
+            )),
+            BackendPreference::Auto => Some(self.note(
+                theme::warning(),
+                "Applies to the gpclient backend only",
+                "Auto prefers the official GlobalProtect CLI when it is installed. That backend does not support these options: they are ignored and Home logs a warning on connect.".to_string(),
+            )),
+        }
+    }
+
+    fn editable_page(
+        &self,
+        heading: (&'static str, &'static str),
+        rows: Vec<gpui::AnyElement>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
+            .when_some(self.backend_scope_note(), |this, note| this.child(note))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(ui::section_heading(heading.0, heading.1))
+                    .child(ui::card(rows)),
+            )
+    }
+
+    fn hip_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        self.editable_page(
+            (
+                "Host Information Profile",
+                "Saved on the current profile and passed to gpclient connect.",
+            ),
+            vec![
+                ui::setting_row(
+                    "Send HIP report",
+                    "Submit a HIP report when the gateway asks for device posture (--hip).",
+                    self.toggle(
+                        "hip-enabled",
+                        self.form.hip,
+                        |this, value| this.form.hip = value,
+                        cx,
+                    ),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "HIP script",
+                    "Optional custom executable (absolute path). It runs as your user, not root.",
+                    self.field_control(Field::HipScript, 320.0, window, cx),
+                    true,
+                )
+                .into_any_element(),
             ],
-            "HIP belongs to the selected server profile. The editor and approval workflow are not wired into the GPUI shell yet.",
         )
     }
 
-    fn authentication_page(&self) -> Div {
-        self.coming_page(
-            "icons/key-round.svg",
-            "Authentication",
-            "Sign-in and client identity.",
-            &[
-                (
-                    "Sign-In",
-                    "Remember session cookies and choose the system browser.",
-                ),
-                (
+    fn authentication_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        self.editable_page(
+            (
+                "Client identity",
+                "Passed to both gpauth and gpclient for the current profile.",
+            ),
+            vec![
+                ui::setting_row(
                     "Client certificate",
-                    "PKCS#12 bundle or a PEM certificate with a separate key.",
-                ),
-                (
-                    "Certificate identity",
-                    "Inspect and remove the configured certificate identity.",
-                ),
+                    "PKCS#12 (.p12/.pfx) bundle or PEM certificate (--certificate).",
+                    self.field_control(Field::Certificate, 320.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Private key",
+                    "Separate PEM key for a PEM certificate (--sslkey). Leave empty for PKCS#12.",
+                    self.field_control(Field::SslKey, 320.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Client version",
+                    "GlobalProtect version reported to the server (--client-version).",
+                    self.field_control(Field::ClientVersion, 220.0, window, cx),
+                    true,
+                )
+                .into_any_element(),
             ],
-            "gp-tui keeps the external-browser SSO flow. Certificate settings will arrive with the per-server settings editor.",
         )
+        .child(self.note(
+            theme::accent(),
+            "Encrypted keys are not supported",
+            "gpclient only accepts a key passphrase on its command line, where other local users can read it. gp-tui never stores or passes one: use an unencrypted key or a PKCS#12 bundle without a password, readable only by you (chmod 600).".to_string(),
+        ))
     }
 
-    fn tls_page(&self) -> Div {
-        self.coming_page(
-            "icons/lock-keyhole.svg",
-            "SSL/TLS",
-            "Certificate validation policy.",
-            &[
-                (
-                    "Certificate validation",
-                    "Trust only valid gateway certificates by default.",
+    fn tls_page(&self, cx: &mut Context<Self>) -> Div {
+        let ignoring = self.form.ignore_tls_errors;
+        self.editable_page(
+            (
+                "Certificate validation",
+                "Server certificates are verified against the system trust store.",
+            ),
+            vec![ui::setting_row(
+                "Ignore TLS errors",
+                "Accept invalid or untrusted server certificates (--ignore-tls-errors). Unsafe.",
+                self.toggle(
+                    "tls-ignore-errors",
+                    ignoring,
+                    |this, value| this.form.ignore_tls_errors = value,
+                    cx,
                 ),
-                (
-                    "Trust store",
-                    "Use the system store unless a custom CA bundle is set.",
-                ),
-                (
-                    "Recovery",
-                    "Explain and recover from an untrusted certificate.",
-                ),
-            ],
-            "The GPUI shell will not offer a pretend security toggle. Validation stays with the existing backend until this page is wired.",
+                true,
+            )
+            .into_any_element()],
         )
+        .when(ignoring, |this| {
+            this.child(self.note(
+                theme::error(),
+                "Certificate checks are disabled for this profile",
+                "Anyone between you and the server can impersonate the portal or gateway and capture your sign-in. Only use this to diagnose a known server, and turn it off afterwards. gpclient also needs this flag before its connect subcommand, so a sudoers rule limited to \"gpclient connect *\" no longer matches and sudo asks for your password.".to_string(),
+            ))
+        })
+        .child(self.note(
+            theme::muted(),
+            "Custom CA bundle",
+            "gpclient and gpauth have no option for a custom CA bundle. Add your organization's CA to the system trust store instead (for example with trust anchor or update-ca-certificates).".to_string(),
+        ))
+    }
+
+    /// Portal-mode gateway choice: Auto plus every gateway the backend has
+    /// reported for this profile.
+    fn gateway_picker(&self, cx: &mut Context<Self>) -> Div {
+        let known = self.store.read(cx).known_gateways();
+        let selected = self.form.selected_gateway.clone();
+        let mut options: Vec<(String, String)> = vec![(String::new(), "Auto select".to_string())];
+        options.extend(
+            known
+                .iter()
+                .map(|gateway| (gateway.address.clone(), gateway.label())),
+        );
+        if !selected.is_empty()
+            && !known
+                .iter()
+                .any(|gateway| gateway.address.eq_ignore_ascii_case(&selected))
+        {
+            options.push((
+                selected.clone(),
+                KnownGateway {
+                    name: String::new(),
+                    address: selected.clone(),
+                }
+                .label(),
+            ));
+        }
+
+        div()
+            .max_w(px(360.0))
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(4.0))
+            .children(
+                options
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (value, label))| {
+                        let active = value.eq_ignore_ascii_case(&selected);
+                        div()
+                            .id(gpui::ElementId::named_usize(
+                                "connection-gateway-choice",
+                                index,
+                            ))
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.0))
+                            .border_1()
+                            .cursor_pointer()
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .when(active, |this| {
+                                this.border_color(theme::accent_line())
+                                    .bg(theme::accent_soft())
+                                    .text_color(theme::accent())
+                            })
+                            .when(!active, |this| {
+                                this.border_color(theme::border())
+                                    .bg(theme::bg())
+                                    .text_color(theme::muted())
+                                    .hover(|this| {
+                                        this.bg(theme::surface_raised()).text_color(theme::text())
+                                    })
+                            })
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                window.blur(cx);
+                                this.form.selected_gateway = value.clone();
+                                this.feedback = None;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    }),
+            )
+    }
+
+    fn openconnect_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .child(ui::section_heading(
+                "Tunnel options",
+                "OpenConnect settings passed to gpclient connect for this profile. Empty uses the default.",
+            ))
+            .child(ui::card(vec![
+                ui::setting_row(
+                    "MTU",
+                    "Request this MTU from the server (--mtu, 576–9000).",
+                    self.field_control(Field::Mtu, 120.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "DPD interval",
+                    "Force dead peer detection every N seconds (--force-dpd).",
+                    self.field_control(Field::DpdInterval, 120.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Reconnect timeout",
+                    "Give up reconnecting after N seconds (--reconnect-timeout).",
+                    self.field_control(Field::ReconnectTimeout, 120.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Disable DTLS",
+                    "Use TLS only; no DTLS or ESP (--no-dtls).",
+                    self.toggle("openconnect-no-dtls", self.form.no_dtls, |this, value| this.form.no_dtls = value, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Extra arguments",
+                    "More gpclient connect options, separated by spaces. Each must start with '-'; write values as --option=value. Passed directly, never through a shell.",
+                    self.field_control(Field::ExtraArgs, 320.0, window, cx),
+                    true,
+                )
+                .into_any_element(),
+            ]))
     }
 
     fn license_page(&self) -> Div {
@@ -2084,9 +2509,9 @@ impl SettingsView {
         match self.section {
             Section::General => self.general_page(),
             Section::Connection => self.connection_page(window, cx),
-            Section::Hip => self.hip_page(),
-            Section::Authentication => self.authentication_page(),
-            Section::Tls => self.tls_page(),
+            Section::Hip => self.hip_page(window, cx),
+            Section::Authentication => self.authentication_page(window, cx),
+            Section::Tls => self.tls_page(cx),
             Section::License => self.license_page(),
             Section::About => self.about_page(cx),
         }
@@ -2134,7 +2559,50 @@ impl Render for SettingsView {
 
 #[cfg(test)]
 mod tests {
-    use super::{scroll_offset_for_caret, Section, SectionAccess, TextField, CARET_WIDTH};
+    use super::{
+        scroll_offset_for_caret, ConnectionField, Field, Section, SectionAccess, TextField,
+        CARET_WIDTH,
+    };
+    use gp_tui::config::OptionField;
+
+    #[test]
+    fn every_option_error_maps_to_a_field_on_its_page() {
+        for (option, field, section) in [
+            (OptionField::HipScript, Field::HipScript, Section::Hip),
+            (
+                OptionField::Certificate,
+                Field::Certificate,
+                Section::Authentication,
+            ),
+            (OptionField::SslKey, Field::SslKey, Section::Authentication),
+            (
+                OptionField::ClientVersion,
+                Field::ClientVersion,
+                Section::Authentication,
+            ),
+            (OptionField::Mtu, Field::Mtu, Section::Connection),
+            (
+                OptionField::DpdInterval,
+                Field::DpdInterval,
+                Section::Connection,
+            ),
+            (
+                OptionField::ReconnectTimeout,
+                Field::ReconnectTimeout,
+                Section::Connection,
+            ),
+            (
+                OptionField::ExtraArgs,
+                Field::ExtraArgs,
+                Section::Connection,
+            ),
+        ] {
+            let mapped = Field::from_connection_field(ConnectionField::Option(option));
+            assert!(mapped == field);
+            assert!(mapped.section() == section);
+        }
+        assert!(Field::from_connection_field(ConnectionField::Portal) == Field::Portal);
+    }
 
     #[test]
     fn text_field_edits_at_the_cursor() {
@@ -2208,15 +2676,23 @@ mod tests {
     }
 
     #[test]
-    fn only_connection_advertises_an_editable_config() {
-        assert_eq!(Section::Connection.access(), SectionAccess::Editable);
+    fn only_profile_pages_advertise_an_editable_config() {
+        let editable = [
+            Section::Connection,
+            Section::Hip,
+            Section::Authentication,
+            Section::Tls,
+        ];
+        for section in editable {
+            assert_eq!(section.access(), SectionAccess::Editable);
+        }
         assert_eq!(
             SectionAccess::Editable.sidebar_label(),
             "Real config · editable"
         );
 
         for section in Section::ALL {
-            if section != Section::Connection {
+            if !editable.contains(&section) {
                 assert_ne!(section.access(), SectionAccess::Editable);
                 assert_ne!(
                     section.access().sidebar_label(),
@@ -2233,13 +2709,7 @@ mod tests {
             "Read-only in this wave"
         );
 
-        for section in [
-            Section::General,
-            Section::Hip,
-            Section::Authentication,
-            Section::Tls,
-            Section::License,
-        ] {
+        for section in [Section::General, Section::License] {
             assert_eq!(section.access(), SectionAccess::Planned);
             assert_eq!(section.access().sidebar_label(), "Planned for a later wave");
             assert!(section

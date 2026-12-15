@@ -829,6 +829,7 @@ impl HomeView {
             let clears = store.read(cx).credential_clears();
             if clears != this.credential_clears {
                 this.credential_clears = clears;
+                this.user_stop = true;
                 this.worker.clear_credentials(false);
             }
             this.apply_config(&store, cx);
@@ -1456,7 +1457,10 @@ impl HomeView {
                 "recovery-retry",
                 "Retry",
                 idle,
-                |this, _| this.worker.retry(),
+                |this, _| {
+                    this.user_stop = true;
+                    this.worker.retry();
+                },
                 cx,
             ));
         if state == VpnState::Connected {
@@ -1464,7 +1468,10 @@ impl HomeView {
                 "recovery-extend",
                 "Re-authenticate (reconnects)",
                 true,
-                |this, _| this.worker.extend_session(),
+                |this, _| {
+                    this.user_stop = true;
+                    this.worker.extend_session();
+                },
                 cx,
             ));
         }
@@ -1476,6 +1483,7 @@ impl HomeView {
                     idle,
                     |this, cx| {
                         this.clear_confirm = false;
+                        this.user_stop = true;
                         this.worker.clear_credentials(true);
                         cx.notify();
                     },
@@ -1537,6 +1545,7 @@ impl HomeView {
                         .cursor_pointer()
                         .hover(|this| this.border_color(theme::accent_line()))
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.user_stop = true;
                             this.worker.switch_gateway(host.clone());
                             cx.notify();
                         }))
@@ -2917,6 +2926,7 @@ impl HomeView {
                                             !self.state().is_busy() && self.snapshot.installed,
                                             |this, cx| {
                                                 this.dismiss_notification(cx);
+                                                this.user_stop = true;
                                                 this.worker.retry();
                                             },
                                             cx,

@@ -1991,6 +1991,32 @@ impl SettingsView {
                             )
                             .into_any_element(),
                             ui::setting_row(
+                                "Star on GitHub",
+                                "If gp-tui is useful, star the repository on GitHub.",
+                                div()
+                                    .id("about-star-github")
+                                    .h(px(28.0))
+                                    .px(px(10.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .rounded(px(6.0))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::bg())
+                                    .text_size(px(11.5))
+                                    .text_color(theme::text())
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.open_url("https://github.com/MD2SA/gp-arch");
+                                    }))
+                                    .child(ui::icon("icons/star.svg", 12.0, theme::muted()))
+                                    .child("Star on GitHub"),
+                                false,
+                            )
+                            .into_any_element(),
+                            ui::setting_row(
                                 "Affiliation",
                                 "Unofficial project, not endorsed by Palo Alto Networks.",
                                 ui::read_only_value("Community project", 140.0),

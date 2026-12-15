@@ -41,6 +41,8 @@ const ADDRESS_SCROLL_PAD: f32 = 2.0;
 const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
 /// Maximum number of recent buffered engine log lines copied in an error report.
 const ERROR_REPORT_LOG_LINES: usize = 30;
+/// Public repository, opened from the discreet star action.
+const GITHUB_REPO_URL: &str = "https://github.com/MD2SA/gp-arch";
 
 /// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1996,17 +1998,24 @@ impl HomeView {
             .items_center()
             .justify_between()
             .h(px(30.0))
-            .child(ui::icon_button(
-                "home-overflow",
-                "icons/ellipsis.svg",
-                self.menu_open,
-                cx.listener(|this, _, _, cx| {
-                    let open = !this.menu_open;
-                    this.close_overlays();
-                    this.menu_open = open;
-                    cx.notify();
-                }),
-            ))
+            // Match the right-hand 60px group so the title stays centred.
+            .child(
+                div()
+                    .w(px(60.0))
+                    .flex()
+                    .items_center()
+                    .child(ui::icon_button(
+                        "home-overflow",
+                        "icons/ellipsis.svg",
+                        self.menu_open,
+                        cx.listener(|this, _, _, cx| {
+                            let open = !this.menu_open;
+                            this.close_overlays();
+                            this.menu_open = open;
+                            cx.notify();
+                        }),
+                    )),
+            )
             .child(
                 div()
                     .text_size(px(13.0))
@@ -2016,30 +2025,52 @@ impl HomeView {
             )
             .child(
                 div()
-                    .id("home-help")
-                    .size(px(30.0))
+                    .w(px(60.0))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(8.0))
-                    .cursor_pointer()
-                    .when(self.help_open, |this| this.bg(theme::surface_raised()))
-                    .hover(|this| this.bg(theme::surface_raised()))
-                    .child(ui::icon(
-                        "icons/circle-help.svg",
-                        16.0,
-                        if self.help_open {
-                            theme::text()
-                        } else {
-                            help_color
-                        },
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let open = !this.help_open;
-                        this.close_overlays();
-                        this.help_open = open;
-                        cx.notify();
-                    })),
+                    .justify_end()
+                    .child(
+                        div()
+                            .id("home-star-github")
+                            .size(px(30.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .hover(|this| this.bg(theme::surface_raised()))
+                            .child(ui::icon("icons/star.svg", 15.0, theme::muted().alpha(0.6)))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.open_url(GITHUB_REPO_URL);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("home-help")
+                            .size(px(30.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .when(self.help_open, |this| this.bg(theme::surface_raised()))
+                            .hover(|this| this.bg(theme::surface_raised()))
+                            .child(ui::icon(
+                                "icons/circle-help.svg",
+                                16.0,
+                                if self.help_open {
+                                    theme::text()
+                                } else {
+                                    help_color
+                                },
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let open = !this.help_open;
+                                this.close_overlays();
+                                this.help_open = open;
+                                cx.notify();
+                            })),
+                    ),
             )
     }
 
@@ -3025,7 +3056,7 @@ impl HomeView {
                     .text_color(theme::accent())
                     .hover(|this| this.text_color(theme::text()))
                     .on_click(|_, _, cx| {
-                        cx.open_url("https://github.com/MD2SA/gp-arch");
+                        cx.open_url(GITHUB_REPO_URL);
                     })
                     .child("Project website")
                     .child(ui::icon(

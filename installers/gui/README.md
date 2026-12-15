@@ -2,8 +2,8 @@
 
 Source-build packaging for the GPUI desktop app in `crates/gp-gui`.
 This installs the binary, a desktop entry and an icon. It does not install the
-GlobalProtect backend, a Rust toolchain or GPU drivers, and there is no Arch
-package or prebuilt desktop binary yet.
+GlobalProtect backend, a Rust toolchain or GPU drivers, and there is no
+distribution package or prebuilt desktop binary yet.
 
 The desktop app stores its configuration in `~/.config/gp-tui/config.toml`.
 Installing or removing it does not touch that file.
@@ -16,28 +16,37 @@ Installing or removing it does not touch that file.
 | `gp-tui.desktop` | Desktop entry (`Exec=gp-gui`, `StartupWMClass=gp-tui`). |
 | `gp-tui.svg` | Original shield + terminal icon; no GP Connect artwork. |
 
-## Build dependencies
+## Dependencies
 
-On Arch Linux or an Arch-based distribution:
+Install a recent stable Rust toolchain (`rustup` if your distribution package
+is older), a C compiler, `pkg-config`, fontconfig and the Wayland/X11/Vulkan
+development libraries. Package names vary:
 
-```bash
-sudo pacman -S --needed rust gcc pkgconf fontconfig wayland libxkbcommon \
-    libxcb libxkbcommon-x11 vulkan-icd-loader
-```
+| Distribution | Example packages |
+|---|---|
+| Arch Linux | `rust gcc pkgconf fontconfig wayland libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader` |
+| Debian / Ubuntu | `build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
+| Fedora | `rust cargo gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
+| openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
 
-`rust` provides `cargo`; a rustup toolchain works too. GPUI also needs a working
-Vulkan driver (Mesa `vulkan-radeon`/`vulkan-intel`, or the NVIDIA driver), a
-Wayland or X11 session, a browser for SSO/MFA, and one supported backend:
+GPUI also needs a working Vulkan driver (Mesa `vulkan-radeon`/`vulkan-intel`,
+`mesa-vulkan-drivers`, or the NVIDIA driver), a Wayland or X11 session, a
+browser for SSO/MFA, and one supported backend:
 
-- `globalprotect-openconnect` (free backend), or
-- the official GlobalProtect CLI installed with
-  [`../arch/gp_install_arch.sh`](../arch/gp_install_arch.sh).
+- `globalprotect-openconnect` (free backend), providing `gpclient` and
+  `gpauth`, or
+- the official GlobalProtect CLI, providing `globalprotect`. On Arch Linux the
+  optional helper [`../arch/gp_install_arch.sh`](../arch/gp_install_arch.sh)
+  installs it from the vendor tarball; on Debian/Ubuntu, Fedora and openSUSE use
+  the vendor `.deb`/`.rpm` with your package manager.
 
-The app runs as your user. Only the backend commands need `sudo`, and the
-desktop app asks for the password itself.
+The app runs as your user. Only the free backend's `gpclient` commands need
+elevation. The desktop app asks for a sudo password itself, or uses `doas -n`
+with a passwordless rule when `GP_TUI_PRIVILEGE=doas` is set.
 
-The installer checks for these Arch packages and prints a `pacman` command when
-one is missing. It never installs packages or runs `pacman` automatically.
+The installer never installs packages. It stops if `cargo` is missing and only
+warns when `pkg-config`, a C compiler or `vulkaninfo` is missing from `PATH`;
+package and dependency names differ by distribution.
 
 ## Install
 
@@ -48,13 +57,25 @@ The default is a system-wide install under `/usr/local`:
 ```
 
 The release build runs as your user and honours `CARGO_TARGET_DIR` (otherwise
-it uses the repository's `target/`). `sudo` is used only for the final copy of:
+it uses the repository's `target/`). The final copy uses `sudo`, or `doas` when
+sudo is not installed, only for:
 
 ```text
 /usr/local/bin/gp-gui
 /usr/local/share/applications/gp-tui.desktop
 /usr/local/share/icons/hicolor/scalable/apps/gp-tui.svg
 ```
+
+Select a helper explicitly with `SUDO` or `DOAS`:
+
+```bash
+SUDO=/usr/bin/sudo ./installers/gui/install-gui.sh
+DOAS=/usr/bin/doas ./installers/gui/install-gui.sh
+```
+
+If neither helper is available and you are not root, the installer stops with
+an error and suggests `--user`. A system install never runs package-manager
+commands.
 
 For a per-user install under `~/.local`:
 
@@ -70,8 +91,9 @@ This writes:
 ~/.local/share/icons/hicolor/scalable/apps/gp-tui.svg
 ```
 
-`--user` refuses to run as root. If `~/.local/bin` is not in your PATH, add it
-before launching the app or the desktop entry's `Exec=gp-gui` may not resolve.
+`--user` refuses to run as root and needs no privilege helper. If
+`~/.local/bin` is not in your PATH, add it before launching the app or the
+desktop entry's `Exec=gp-gui` may not resolve.
 
 To use a shared target directory:
 
@@ -93,15 +115,18 @@ Use the same mode that was installed:
 ```
 
 Uninstall removes only the binary, desktop entry and icon. It leaves
-`~/.config/gp-tui/config.toml`, logs and the backend untouched.
+`~/.config/gp-tui/config.toml`, logs and the backend untouched. System-mode
+uninstall uses the same `sudo`/`doas` selection as install.
 
 ## Limitations
 
-- **Source build only.** There is no prebuilt `gp-gui` release, Arch package or
-  automatic updater yet. Rebuild and reinstall after pulling changes. GPUI is
-  pinned to 0.3.0 and newer versions are not supported by this code.
-- **Arch Linux, x86_64 and systemd** are the supported platform. Other Linux
-  distributions are best-effort.
+- **Source build only.** There is no prebuilt `gp-gui` release, distribution
+  package or automatic updater yet. Rebuild and reinstall after pulling
+  changes. GPUI is pinned to 0.3.0 and newer versions are not supported by this
+  code.
+- **Linux on x86_64 is the current target.** The installer does not require
+  systemd; the shared platform layer probes systemd, OpenRC and runit, with
+  best-effort service support where the backend provides it.
 - **GPU and display server required.** GPUI renders through Vulkan and needs a
   Wayland or X11 session. It cannot start from a TTY or an SSH shell. A black
   window usually means a missing or broken Vulkan driver; see

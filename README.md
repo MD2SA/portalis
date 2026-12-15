@@ -1,37 +1,85 @@
 # gp-tui
 
-An unofficial desktop app for GlobalProtect on Arch Linux, built with GPUI. It
-manages the installed client; it is not a VPN implementation.
+An unofficial GlobalProtect desktop app for Linux, built with GPUI. It manages
+an installed client; it is not a VPN implementation.
 
 - Connect and disconnect using the official CLI or the free
-  [`globalprotect-openconnect`](https://archlinux.org/packages/extra/x86_64/globalprotect-openconnect/)
-  backend.
+  [`globalprotect-openconnect`](https://github.com/yuezk/GlobalProtect-openconnect)
+  backend (`gpclient` + `gpauth`).
 - Complete SSO/MFA in your browser; the app never stores passwords or session
   cookies.
 - Home, Settings, Servers, Logs and Connection Details windows for connection
   status, saved profiles and client logs.
+- The shared core includes a Linux platform layer for procfs process checks,
+  `getifaddrs` tunnel probing, native signals, bounded command timeouts,
+  `sudo`/`doas`, service manager detection, tool discovery and lock-file
+  candidates without assuming a particular distribution.
 
-## Quick start: free backend
+## Requirements
 
-Arch Linux (or an Arch-based distribution), x86_64, systemd, a Wayland or X11
-desktop session with Vulkan, and `sudo` access for the tunnel are required.
-Install the backend and build dependencies, then build and install the desktop
-app from source:
+- Linux on x86_64, with a Wayland or X11 desktop session and a working Vulkan
+  driver.
+- A recent stable Rust toolchain to build from source.
+- A desktop browser for SSO/MFA.
+- One supported backend:
+  - the free `globalprotect-openconnect` package or upstream build, providing
+    `gpclient` and `gpauth`, or
+  - the official GlobalProtect CLI from your organisation's vendor tarball,
+    providing `globalprotect`.
+- For the free backend, `sudo` or `doas`. `doas` must be configured for
+  noninteractive use because the app cannot validate a `doas` password.
+
+The installer does not require systemd. The platform layer probes systemd,
+OpenRC and runit at runtime; service management is best-effort where the
+backend supports it.
+
+### Build and GPUI dependencies
+
+Install a recent stable Rust toolchain (`rustup` if your distribution package
+is older) and the GPUI build/runtime libraries. Package names vary:
+
+| Distribution | Example packages |
+|---|---|
+| Arch Linux | `rust gcc pkgconf fontconfig wayland libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader` |
+| Debian / Ubuntu | `build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
+| Fedora | `rust cargo gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
+| openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
+
+Install the Vulkan driver for your GPU separately (for example Mesa's
+`vulkan-radeon`/`vulkan-intel` on Arch, `mesa-vulkan-drivers` on Debian/Ubuntu
+and Fedora, or the appropriate NVIDIA driver). `vulkaninfo` from `vulkan-tools`
+helps verify the runtime.
+
+### Backend
+
+Install one backend before connecting:
+
+- **Free backend:** install `globalprotect-openconnect` from your distribution
+  repositories, your distribution's user repository/PPA/COPR where available,
+  or the upstream project. It is not packaged everywhere; building it from
+  source is supported upstream. Confirm both `gpclient` and `gpauth` are on
+  `PATH`.
+- **Official backend:** on Debian/Ubuntu and Fedora/openSUSE, install the
+  vendor-provided `.deb` or `.rpm` from the GlobalProtect tarball with your
+  package manager, or use the vendor installer. On Arch Linux, the optional
+  Arch helper in [`installers/arch/`](installers/arch/) installs the vendor CLI
+  and its units from the tarball. Confirm `globalprotect` is on `PATH`.
+
+## Install the desktop app
+
+From this checkout:
 
 ```bash
-sudo pacman -S --needed globalprotect-openconnect gcc pkgconf fontconfig \
-    wayland libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader
-git clone https://github.com/MD2SA/gp-arch.git
-cd gp-arch
 ./installers/gui/install-gui.sh --user
 ~/.local/bin/gp-gui
 ```
 
-`./installers/gui/install-gui.sh --user` installs the binary, desktop entry and
-icon for your account under `~/.local`. Use `./installers/gui/install-gui.sh`
-without `--user` for a system-wide install under `/usr/local` (it uses `sudo`
-only for the final copy). See [`installers/gui/README.md`](installers/gui/README.md)
-for uninstall and dependency details.
+Use `./installers/gui/install-gui.sh` without `--user` for a system-wide
+install under `/usr/local`. The build runs as your user; the final copy uses
+`sudo` or `doas` only when needed. Set `SUDO=/path/to/sudo` or
+`DOAS=/path/to/doas` to select a helper explicitly. See
+[`installers/gui/README.md`](installers/gui/README.md) for uninstall and
+dependency details.
 
 On first launch, enter your VPN portal, finish SSO/MFA in the browser, and enter
 your sudo password when prompted. Settings › Connection edits the current
@@ -46,9 +94,10 @@ cargo run -p gp-gui
 
 ## Optional: official GlobalProtect CLI
 
-If your organisation provides the vendor tarball, the Arch-specific installer is
-in [`installers/arch/`](installers/arch/). It does not redistribute vendor
-binaries:
+If your organisation provides the vendor tarball, install the vendor `.deb` or
+`.rpm` with your distribution's package manager, or use the vendor installer.
+On Arch Linux only, the optional helper in [`installers/arch/`](installers/arch/)
+installs the CLI and systemd units from the tarball:
 
 ```bash
 sudo ./installers/arch/gp_install_arch.sh ~/Downloads/PanGPLinux-*.tgz
@@ -56,10 +105,28 @@ sudo ./installers/arch/gp_install_arch.sh ~/Downloads/PanGPLinux-*.tgz
 ~/.local/bin/gp-gui
 ```
 
-NetworkManager is optional. When installed, the script configures it to leave
-GlobalProtect's `gpd0` tunnel interface alone. See
-[`installers/arch/README.md`](installers/arch/README.md) for staging and
-uninstall instructions.
+On Arch, NetworkManager is optional. When installed, that Arch helper can
+configure NetworkManager to leave GlobalProtect's `gpd0` tunnel interface
+alone. See [`installers/arch/README.md`](installers/arch/README.md) for staging
+and uninstall instructions.
+
+## Linux platform layer
+
+The shared core includes a Linux platform foundation under `src/platform/**`:
+
+- native `/proc` process inspection, `getifaddrs` tunnel probing, `libc` signals
+  and Rust-enforced command deadlines;
+- `sudo`/`doas` privilege adapters, with `doas` limited to noninteractive use;
+- systemd, OpenRC and runit service adapters, with systemd `gpa.service` and
+  `gpd.service` support and best-effort `gpd` support on OpenRC/runit;
+- tool discovery with absolute-path overrides and common directory fallbacks;
+- gpclient lock candidates `/run/gpclient.lock` and `/var/run/gpclient.lock`,
+  plus `GP_TUI_GPCLIENT_LOCK`;
+- a cached capability report used by diagnostics and error reports.
+
+Backend, client and engine adoption of the platform layer is in progress; see
+[`docs/gpui.md`](docs/gpui.md#linux-platform-layer) for the environment
+overrides and current limitations.
 
 ## Current status
 
@@ -93,14 +160,15 @@ Fresh configs start in No profile, so no saved profile is needed to connect.
 Passwords and session cookies are never stored there.
 
 GPUI is pinned to 0.3 in `crates/gp-gui/Cargo.toml`. There is no prebuilt
-desktop binary or Arch package yet. See [`docs/gpui.md`](docs/gpui.md) for the
-user guide and [`docs/gpui-migration.md`](docs/gpui-migration.md) for the
-migration status.
+desktop binary or distribution package yet. See [`docs/gpui.md`](docs/gpui.md)
+for the user guide and [`docs/gpui-migration.md`](docs/gpui-migration.md) for
+the migration status.
 
 ## Safety and support
 
-- Arch Linux, x86_64 and systemd are the supported platform. A graphical
-  desktop session with a browser is required for SSO/MFA.
+- Linux on x86_64 is the current target. A graphical desktop session with a
+  browser is required for SSO/MFA. A particular init system is not required by
+  the installer; service integration is detected at runtime.
 - The app does not change routes, DNS or tunnel interfaces itself.
 - Closing the window or choosing Quit while connected or busy asks before
   exiting. If the sudo timestamp has expired, run `sudo gpclient disconnect`
@@ -119,8 +187,13 @@ cargo test
 cargo clippy -p gp-gui --all-targets -- -D warnings
 cargo test -p gp-gui
 cargo build -p gp-gui
+bash -n installers/gui/install-gui.sh
 bash installers/arch/tests/test_installer.sh
 ```
+
+The root `cargo test` covers the shared core, including the Linux platform
+unit tests and fake-adapter paths. The Arch installer suite is optional and
+Arch-specific.
 
 ## License
 

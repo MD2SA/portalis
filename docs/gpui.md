@@ -12,21 +12,40 @@ are not available yet.
 
 ## Requirements
 
-- Arch Linux (or an Arch-based distribution), x86_64 and systemd.
-- A working Wayland or X11 desktop session.
-- One supported backend: the free
-  [`globalprotect-openconnect`](https://archlinux.org/packages/extra/x86_64/globalprotect-openconnect/)
-  package, or the official GlobalProtect CLI from the vendor tarball.
+- Linux on x86_64 with a working Wayland or X11 desktop session and a working
+  Vulkan driver.
+- A recent stable Rust toolchain to build from source.
 - A desktop browser for SSO/MFA.
-- `sudo` access for the free backend.
-- A Rust toolchain to build from source.
+- One supported backend:
+  - the free
+    [`globalprotect-openconnect`](https://github.com/yuezk/GlobalProtect-openconnect)
+    package or upstream build, providing `gpclient` and `gpauth`, or
+  - the official GlobalProtect CLI from the vendor tarball, providing
+    `globalprotect` (vendor `.deb`/`.rpm` packages exist for common
+    distributions).
+- For the free backend, `sudo` or `doas`. `doas` must be configured for
+  noninteractive use; the app cannot validate a `doas` password.
+- No particular init system. The platform layer probes systemd, OpenRC and
+  runit at runtime.
 
-Install the GPUI build and runtime dependencies:
+### Distribution packages
 
-```bash
-sudo pacman -S --needed gcc pkgconf fontconfig wayland libxkbcommon libxcb \
-    libxkbcommon-x11 vulkan-icd-loader
-```
+Package names vary. Install a recent Rust toolchain (`rustup` if your
+distribution package is older) plus the GPUI build and runtime libraries:
+
+| Distribution | Example packages |
+|---|---|
+| Arch Linux | `rust gcc pkgconf fontconfig wayland libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader` |
+| Debian / Ubuntu | `build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
+| Fedora | `rust cargo gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
+| openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
+
+Install the Vulkan driver for your GPU separately (Mesa
+`vulkan-radeon`/`vulkan-intel`, `mesa-vulkan-drivers`, or the NVIDIA driver).
+`vulkaninfo` from `vulkan-tools` helps confirm the runtime. On Arch Linux, the
+free backend is in the `extra` repository; on other distributions install it
+from your distribution's repositories, a user repository/PPA/COPR where
+available, or the upstream project.
 
 ## Build and run
 
@@ -56,9 +75,74 @@ To install the binary, desktop entry and icon:
 ./installers/gui/install-gui.sh --user   # ~/.local
 ```
 
-There is no prebuilt desktop binary or Arch package yet; the installer builds
-from source. GPUI is pinned to 0.3.0 in `crates/gp-gui/Cargo.toml`; newer GPUI
+There is no prebuilt desktop binary or distribution package yet; the installer
+builds from source. The system install uses `sudo` or `doas` only for the final
+copy; set `SUDO=/path/to/sudo` or `DOAS=/path/to/doas` to choose a helper
+explicitly. GPUI is pinned to 0.3.0 in `crates/gp-gui/Cargo.toml`; newer GPUI
 versions are not supported by this code.
+
+## Linux platform layer
+
+The shared core includes a Linux platform layer under `src/platform/**`. It
+keeps distribution details out of the client and engine and probes capabilities
+at runtime instead of detecting a distribution or package manager. The native
+foundation is in place; backend/client/engine adoption of it is still in
+progress, so some older code paths may still be in use until that lands.
+
+- Process inspection reads `/proc`, network probing uses `getifaddrs` and native
+  `libc` signals replace external `kill`; commands run with Rust-enforced
+  deadlines and process-group cleanup.
+- Lock candidates are `GP_TUI_GPCLIENT_LOCK` (when set),
+  `/run/gpclient.lock`, then `/var/run/gpclient.lock`, deduplicated. On systems
+  where `/var/run` is a symlink to `/run`, only one path is effectively used.
+- Paths follow XDG: `$XDG_CONFIG_HOME/gp-tui` or `~/.config/gp-tui` for config,
+  and `$XDG_CACHE_HOME/gp-tui` or `~/.cache/gp-tui` for the client log and
+  `diagnostics.txt`.
+- Procfs inspection, `getifaddrs`, `libc` signals and command deadlines are
+  native. The backend programs, `sudo`/`doas` and service-manager commands are
+  external by nature. `ip` and `pgrep` remain in the tool resolver for
+  compatibility, but process inspection and tunnel probing do not shell out.
+
+### Tool and adapter overrides
+
+External tools resolve from an explicit absolute-path override, then `PATH`,
+then common system directories. `globalprotect` also searches
+`/opt/paloaltonetworks/globalprotect`. An invalid tool override is reported as
+unavailable rather than silently falling back.
+
+| Tool | Override | Tool | Override |
+|---|---|---|---|
+| `gpclient` | `GP_TUI_TOOL_GPCLIENT` | `gpauth` | `GP_TUI_TOOL_GPAUTH` |
+| `globalprotect` | `GP_TUI_TOOL_GLOBALPROTECT` | `sudo` | `GP_TUI_TOOL_SUDO` |
+| `doas` | `GP_TUI_TOOL_DOAS` | `systemctl` | `GP_TUI_TOOL_SYSTEMCTL` |
+| `rc-service` | `GP_TUI_TOOL_RC_SERVICE` | `sv` | `GP_TUI_TOOL_SV` |
+| `ip` | `GP_TUI_TOOL_IP` | `pgrep` | `GP_TUI_TOOL_PGREP` |
+
+Use these when a backend is installed outside `PATH` or when a test needs a
+specific executable. They must be absolute paths to executable files.
+
+Privilege selection uses `GP_TUI_PRIVILEGE=sudo|doas|none`; without it, a
+resolved `sudo` is preferred and `doas` is the fallback. `none` disables
+elevation. `sudo` validates a password with `sudo -S -p "" -v` and then runs
+commands noninteractively with `sudo -n` against the resolved absolute target
+path, so narrow sudoers rules work even when sudo's secure `PATH` differs.
+`doas` only runs `doas -n`; it has no in-app password validation, so configure a
+passwordless rule or use `sudo`.
+
+Service selection uses `GP_TUI_SERVICE_MANAGER=systemd|openrc|runit|none`.
+Systemd uses `systemctl --user` for `gpa.service` and the system manager for
+`gpd.service`; it must be able to reach the user bus. OpenRC and runit are
+best-effort adapters for the system `gpd` service only. An unsupported service
+is reported as unavailable, and a missing or ambiguous status is never reported
+as Active. Without a usable manager, start/stop returns explicit guidance.
+
+The platform facade also builds a cached capability report
+(`Platform::detect_linux().capabilities()` /
+`capability_report()`). Its rendered form lists every resolved tool and source,
+the privilege adapter and whether password authentication is supported, the
+service backend, native adapters, lock candidates and config/cache/log paths.
+It is intended for diagnostics and error reports as the client/engine wiring
+lands.
 
 ## Home window
 
@@ -138,6 +222,10 @@ backend without a tracked child it runs the normal disconnect path.
 
 With the official CLI the flow is the same except that it does not need sudo
 and does not use the free backend's `gpauth`/`gpclient` pair.
+
+With `GP_TUI_PRIVILEGE=doas`, the free backend runs `doas -n` for `gpclient` and
+never opens a password prompt. Configure a passwordless doas rule for the
+resolved `gpclient` executable, or switch to sudo.
 
 ## Settings window
 
@@ -221,8 +309,9 @@ The desktop app loads its configuration from:
 ~/.config/gp-tui/config.toml
 ```
 
-`XDG_CONFIG_HOME` is respected through the platform config directory. Existing
-configs with saved profiles remain compatible:
+`XDG_CONFIG_HOME` is respected through the platform config directory, with
+`~/.config/gp-tui` as the fallback. Existing configs with saved profiles remain
+compatible:
 
 ```toml
 active = "work"
@@ -287,20 +376,23 @@ client_os = "linux"
 
 ### The build cannot find a system library
 
-Install the package list from [Requirements](#requirements), then rebuild. GPUI
-needs `pkgconf` and `gcc` at build time and Wayland/X11, xkbcommon and fontconfig
-at runtime. Check the error for the missing `-sys` crate, for example
-`wayland-sys` or `xcb`.
+Install the packages for your distribution from
+[Distribution packages](#distribution-packages), then rebuild. GPUI needs
+`pkg-config` and a C compiler at build time and Wayland/X11, xkbcommon and
+fontconfig at runtime. Check the error for the missing `-sys` crate, for
+example `wayland-sys` or `xcb`.
 
 ### The window does not open or graphics initialization fails
 
 - Run the app inside the graphical session, not from a TTY or an SSH shell.
   Verify that `WAYLAND_DISPLAY` or `DISPLAY` is set.
-- GPUI renders through Vulkan. Install `vulkan-icd-loader` and the Vulkan
-  driver for your GPU (Mesa's `vulkan-radeon`/`vulkan-intel`, or the NVIDIA
-  driver). `vulkaninfo` from `vulkan-tools` helps confirm the driver works.
+- GPUI renders through Vulkan. Install the Vulkan loader and the driver for your
+  GPU (Mesa `vulkan-radeon`/`vulkan-intel`, `mesa-vulkan-drivers`, or the
+  NVIDIA driver). `vulkaninfo` from `vulkan-tools` helps confirm the driver
+  works.
 - On a compositor-specific Wayland problem, log into an X11/XWayland session
-  and try again. Report the session type, GPU and driver with any bug.
+  and try again. Report the session type, GPU, distribution and driver with any
+  bug.
 - A black or empty window usually indicates a driver or compositor problem;
   updating the GPU driver or switching session type is the first check.
 
@@ -310,19 +402,37 @@ the executable is not the cause.
 
 ### Connect is disabled with "Install globalprotect or globalprotect-openconnect"
 
-The engine did not find a backend on `PATH`. Install the free backend
-(`sudo pacman -S globalprotect-openconnect`) or the official CLI, then restart
-the app. The footer shows which backend and preference are active.
+The engine did not find a backend on `PATH`. Install the free
+`globalprotect-openconnect` package or upstream build, or the official CLI,
+using your distribution's package manager or the vendor package. Confirm the
+expected executables resolve:
+
+```bash
+command -v gpclient gpauth globalprotect
+```
+
+The footer shows which backend and preference are active. If a tool is installed
+outside `PATH` (for example the vendor CLI under
+`/opt/paloaltonetworks/globalprotect`), set its `GP_TUI_TOOL_*` override from
+[Tool and adapter overrides](#tool-and-adapter-overrides), then restart the app.
 
 ### The sudo prompt rejects the password
 
 The prompt validates the password with `sudo`; the account must be allowed to
-run `gpclient connect` and `gpclient disconnect` through sudo. The password is
-not stored, so a wrong entry can simply be retried. To avoid the prompt, allow
-the user to run only `gpclient` without a password (replace `youruser`):
+run the resolved `gpclient` path for connect/disconnect through sudo. The
+password is not stored, so a wrong entry can simply be retried. Find the path
+first because it can differ by distribution and install method:
 
 ```bash
-echo 'youruser ALL=(root) NOPASSWD: /usr/bin/gpclient connect *, /usr/bin/gpclient disconnect' |
+command -v gpclient
+```
+
+To avoid the prompt, allow the user to run only that path without a password
+(replace `youruser` and the path with the resolved values):
+
+```bash
+GPCLIENT="$(command -v gpclient)"
+echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT disconnect" |
     sudo tee /etc/sudoers.d/gp-tui
 sudo chmod 440 /etc/sudoers.d/gp-tui
 sudo visudo -cf /etc/sudoers.d/gp-tui
@@ -330,6 +440,22 @@ sudo visudo -cf /etc/sudoers.d/gp-tui
 
 This is optional. Without it, the app prompts for your password once per sudo
 timestamp (typically 15 minutes).
+
+### doas does not work
+
+The app invokes `doas -n` for the resolved `gpclient` path and cannot show a
+`doas` password prompt or validate a cached password. `gpauth` runs as the
+normal user. Configure a passwordless rule for `gpclient`, for example:
+
+```bash
+GPCLIENT="$(command -v gpclient)"
+echo "permit nopass youruser as root cmd $GPCLIENT" | sudo tee -a /etc/doas.conf
+```
+
+This grants the app's user permission to run every `gpclient` subcommand; make
+the rule narrower for your environment. Reload or restart the session if your
+`doas` setup requires it. Use `GP_TUI_PRIVILEGE=doas` to select doas
+explicitly, or `GP_TUI_PRIVILEGE=sudo` to force sudo.
 
 ### Settings shows "Config loaded with a warning"
 
@@ -349,8 +475,11 @@ free backend's client log:
 ~/.cache/gp-tui/gpclient.log
 ```
 
-Connection Details shows the full error plus the same buffered logs. Search and
-live file tailing are not implemented yet.
+`XDG_CACHE_HOME` is respected, so the log can instead live under
+`$XDG_CACHE_HOME/gp-tui/gpclient.log`. The platform layer resolves a capability
+report and a diagnostics path at `~/.cache/gp-tui/diagnostics.txt`; the report
+is not yet written by the GUI. Connection Details shows the full error plus the
+same buffered logs. Search and live file tailing are not implemented yet.
 
 ## Related documentation
 

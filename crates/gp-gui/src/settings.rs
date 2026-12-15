@@ -1923,7 +1923,7 @@ impl SettingsView {
                                                 .line_height(px(16.0))
                                                 .text_color(theme::muted())
                                                 .child(
-                                                    "Unofficial GlobalProtect frontend for Arch Linux. Not affiliated with Palo Alto Networks.",
+                                                    "Unofficial GlobalProtect desktop frontend for Linux. Not affiliated with Palo Alto Networks.",
                                                 ),
                                         ),
                                 )

@@ -27,6 +27,9 @@ BIN_DIR=""
 APP_DIR=""
 ICON_DIR=""
 INSTALL_TMP=""
+# Elevation helper for system mode, selected by resolve_priv_helper.
+PRIV_CMD=()
+PRIV_NAME=""
 
 usage() {
     cat <<EOF
@@ -38,9 +41,10 @@ Usage:
 
 Options:
   --system      Install system-wide under /usr/local (default).
-                The build runs as you; sudo is used only for the final copy.
+                The build runs as you; sudo or doas is used only for the final
+                copy/removal.
   --user        Install for the current user under ~/.local.
-                Do not run this mode as root or with sudo.
+                Do not run this mode as root or through sudo/doas.
   --uninstall   Remove the binary, desktop entry and icon for the chosen mode.
   -h, --help    Show this help.
 
@@ -48,6 +52,9 @@ Environment:
   CARGO_TARGET_DIR   Cargo build directory (default: <repo>/target).
   XDG_BIN_HOME       --user binary directory (default: ~/.local/bin).
   XDG_DATA_HOME      --user data directory (default: ~/.local/share).
+  SUDO               Privilege helper override for system mode; checked first.
+  DOAS               Privilege helper override; checked before automatic
+                     sudo/doas detection.
 
 System install paths:
   /usr/local/bin/$BIN_NAME
@@ -59,8 +66,9 @@ User install paths:
   ~/.local/share/applications/$APP_NAME.desktop
   ~/.local/share/icons/hicolor/scalable/apps/$APP_NAME.svg
 
-The installer never installs packages automatically. If an Arch package is
-missing it prints the pacman command to run.
+The installer never installs packages automatically. Install Rust and the
+GPUI/backend dependencies with your distribution's package manager; see
+installers/gui/README.md for per-distribution examples.
 EOF
 }
 
@@ -73,11 +81,40 @@ die() {
 
 is_root() { [ "$(id -u)" -eq 0 ]; }
 
+# Pick an elevation helper for system mode. Explicit SUDO/DOAS overrides are
+# checked before the automatic sudo-then-doas lookup. --user and root need no
+# helper. The helper is only used for the final install/removal paths.
+resolve_priv_helper() {
+    local candidate
+    for candidate in "${SUDO:-}" "${DOAS:-}"; do
+        [ -n "$candidate" ] || continue
+        command -v "$candidate" >/dev/null 2>&1 ||
+            die "privilege helper not found or not executable: $candidate"
+        PRIV_CMD=("$candidate")
+        PRIV_NAME="$candidate"
+        return 0
+    done
+
+    if command -v sudo >/dev/null 2>&1; then
+        PRIV_CMD=(sudo)
+        PRIV_NAME="sudo"
+        return 0
+    fi
+    if command -v doas >/dev/null 2>&1; then
+        PRIV_CMD=(doas)
+        PRIV_NAME="doas"
+        return 0
+    fi
+    die "a system install needs root or sudo/doas; use --user, install sudo or doas, or set SUDO/DOAS to the helper path"
+}
+
 # Run a privileged command only for the final copy/removal in system mode.
 # --user always runs as the invoking user, including cleanup.
 run_priv() {
     if [ "$MODE" = system ] && ! is_root; then
-        sudo -- "$@"
+        [ "${#PRIV_CMD[@]}" -gt 0 ] ||
+            die "no privilege helper selected for system mode"
+        "${PRIV_CMD[@]}" "$@"
     else
         "$@"
     fi
@@ -148,52 +185,48 @@ resolve_target_dir() {
 check_mode() {
     if [ "$MODE" = user ]; then
         if is_root; then
-            die "--user must run as your normal user, not root (do not use sudo)"
+            die "--user must run as your normal user, not root (do not use sudo/doas)"
         fi
         return 0
     fi
 
-    if ! is_root && ! command -v sudo >/dev/null 2>&1; then
-        die "sudo is required for a system install; use --user or install sudo"
+    if ! is_root; then
+        resolve_priv_helper
+        log "using $PRIV_NAME for the final system copy/removal"
     fi
     if is_root && [ "$DO_UNINSTALL" -eq 0 ]; then
         warn "running as root; the build will create root-owned files in $ROOT/target"
-        warn "prefer running the installer as your normal user; it uses sudo only for the final copy"
+        warn "prefer running the installer as your normal user; it uses sudo/doas only for the final copy"
     fi
 }
 
 check_tools() {
     command -v cargo >/dev/null 2>&1 ||
-        die "cargo not found; install Rust (sudo pacman -S --needed rust) or use https://rustup.rs"
+        die "cargo not found; install a recent Rust toolchain with your distribution's package manager or from https://rustup.rs"
 }
 
-check_arch_packages() {
-    if ! command -v pacman >/dev/null 2>&1; then
-        warn "pacman not found; skipping Arch package checks (this project targets Arch Linux)"
-        return 0
+# Distro-neutral hints only. Package names differ, so the installer never probes
+# a package database or prints an install command.
+check_build_hints() {
+    if ! command -v pkg-config >/dev/null 2>&1; then
+        warn "pkg-config not found; GPUI needs it at build time (often packaged as pkgconf or pkg-config)"
     fi
-
-    local pkg
-    local missing=()
-    for pkg in gcc pkgconf fontconfig wayland libxkbcommon libxcb \
-        libxkbcommon-x11 vulkan-icd-loader; do
-        pacman -Q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
-    done
-
-    if [ "${#missing[@]}" -gt 0 ]; then
-        warn "missing Arch packages: ${missing[*]}"
-        printf '    install them with: sudo pacman -S --needed %s\n' \
-            "${missing[*]}" >&2
-        warn "the build or the desktop app may fail until they are installed"
+    if ! command -v cc >/dev/null 2>&1 &&
+        ! command -v gcc >/dev/null 2>&1 &&
+        ! command -v clang >/dev/null 2>&1; then
+        warn "no C compiler found; GPUI needs gcc or clang at build time"
+    fi
+    if ! command -v vulkaninfo >/dev/null 2>&1; then
+        warn "vulkaninfo not found; GPUI needs a working Vulkan driver at runtime (package names vary by distribution)"
     fi
 }
 
 check_backend() {
-    if ! command -v gpclient >/dev/null 2>&1 &&
+    if ! { command -v gpclient >/dev/null 2>&1 && command -v gpauth >/dev/null 2>&1; } &&
         ! command -v globalprotect >/dev/null 2>&1; then
-        warn "no GlobalProtect backend found on PATH"
-        warn "install one before connecting: sudo pacman -S --needed globalprotect-openconnect"
-        warn "or install the official GlobalProtect CLI with installers/arch/gp_install_arch.sh"
+        warn "no GlobalProtect backend found on PATH (free backend needs gpclient and gpauth; official backend needs globalprotect)"
+        warn "install globalprotect-openconnect with your distribution's package manager or from the upstream project,"
+        warn "or install the official GlobalProtect CLI; see installers/gui/README.md for platform notes"
     fi
 }
 
@@ -229,7 +262,7 @@ refresh_desktop_database() {
 install_all() {
     resolve_target_dir
     check_tools
-    check_arch_packages
+    check_build_hints
     check_backend
 
     [ -f "$DESKTOP_SRC" ] || die "missing desktop entry: $DESKTOP_SRC"

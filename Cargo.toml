@@ -7,7 +7,7 @@ resolver = "2"
 name = "gp-tui"
 version = "0.12.2"
 edition = "2021"
-description = "Shared core library for the gp-tui GPUI desktop app (GlobalProtect on Arch Linux)"
+description = "Shared core library for the gp-tui GPUI desktop app (GlobalProtect on Linux)"
 license = "MIT"
 
 [dependencies]

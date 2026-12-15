@@ -17,18 +17,26 @@ language from `docs/gui-reference.md`.
 
 - Official `gpui = "0.3"` and `gpui_platform = "0.3"` (Apache-2.0). The crate
   pins both to exactly `0.3.0`; GPUI is pre-1.0, so expect breaking changes.
-- Linux features: `wayland`, `x11`; install `vulkan-icd-loader`, `wayland`,
-  `libxkbcommon`, `libxcb`, `libxkbcommon-x11`, `fontconfig`, `pkgconf`, `gcc`.
+- Linux features: `wayland`, `x11`; install the Vulkan loader, Wayland,
+  xkbcommon, XCB, fontconfig, `pkg-config` and a C compiler. Package names vary
+  by distribution; see [`gpui.md`](gpui.md#distribution-packages).
 - Use the latest stable Rust. Do not raise the project MSRV just for GPUI.
 
 ## Status
 
 The foundation and the first functional waves are complete. A checked item is
-implemented in `crates/gp-gui`; unchecked items are not exposed by the desktop
-app yet.
+implemented in the shared core or `crates/gp-gui`; unchecked items are not
+exposed by the desktop app yet.
 
 - [x] **Foundation** — `[workspace]` with `default-members = ["."]`, `src/lib.rs`
   exposing the shared modules, and the `crates/gp-gui` binary.
+- [x] **Linux platform foundation** — `src/platform/**` defines object-safe
+  ports and native Linux adapters: procfs process inspection, `getifaddrs`
+  tunnel probing, native signals, Rust-enforced command deadlines, `sudo`/`doas`,
+  systemd/OpenRC/runit service adapters, tool discovery with environment
+  overrides, `/run` + `/var/run` lock candidates and a cached capability report.
+  Adoption of these adapters by the existing client, connection and engine code
+  is in progress; the foundation itself is complete and unit-tested.
 - [x] **Visual shell** — 360×500 Home window, 1150×860 Settings window, shared
   theme tokens, bundled Inter and Lucide icons.
 - [x] **Read-only engine** — `src/engine.rs` produces a frontend-neutral
@@ -74,7 +82,8 @@ app yet.
 - [ ] **Light theme** — the shell uses a fixed dark palette.
 - [x] **Source-build packaging** — `installers/gui/` provides the binary
   installer, desktop entry and original icon for `--system` and `--user` modes.
-  There is still no Arch package, prebuilt binary or automatic updater.
+  There is still no distribution package, prebuilt binary or automatic
+  updater.
 
 ## Workspace layout
 
@@ -82,7 +91,9 @@ The root package provides the shared core library used by the GPUI desktop app:
 
 ```
 Cargo.toml                 # [workspace], default-members = ["."]
-src/lib.rs                 # pub mod client/clock/config/connection/engine/model
+src/lib.rs                 # pub mod client/clock/config/connection/engine/model/platform
+src/platform/              # OS ports/adapters (Linux: procfs, getifaddrs, tools,
+                           #   privilege, services, command runner, capabilities)
 crates/gp-gui/             # GPUI desktop binary
   Cargo.toml               # gpui and gpui_platform pinned to 0.3.0
   assets/fonts/            # Inter weights + SIL OFL licence
@@ -203,6 +214,30 @@ From the GP Connect screenshots:
   engine worker, and zeroed after `sudo -S -v` finishes, on cancellation and
   when the window closes.
 
+### Linux platform layer
+
+`src/platform/mod.rs` declares the small object-safe ports (tool locator,
+command runner, process inspector/control, network probe, privilege broker and
+service manager); `src/platform/linux/**` provides the native implementations.
+The boundary keeps distribution names and CLI quirks out of the connection and
+engine state machines.
+
+- Runtime capability detection replaces distro/package-manager sniffing:
+  explicit environment overrides, `PATH` and common directories for tools; a
+  real systemd user-bus probe before selecting systemd; OpenRC/runit only for
+  the system `gpd` service.
+- `GP_TUI_TOOL_*` overrides select absolute executables; `GP_TUI_PRIVILEGE` and
+  `GP_TUI_SERVICE_MANAGER` select the adapter families; `GP_TUI_GPCLIENT_LOCK`
+  overrides the lock path.
+- `CapabilityReport` is cached by `Platform` and renders every tool resolution,
+  privilege/service adapter, native adapter, lock path, config and cache path
+  for diagnostics and error reports.
+- Unit tests use fake adapters and injected `EnvSnapshot` values; the
+  `detect_linux` smoke test only reads host capabilities and starts no service.
+
+Backend/client/engine migration onto these ports remains in progress, so do not
+assume every lower layer already calls the platform adapters.
+
 ### Engine thread
 
 `gp-gui` renders on the main thread and owns `Engine` on a dedicated
@@ -274,18 +309,24 @@ config.
    unexpected disconnects and session expiry.
 5. **Light theme** — a theme selector backed by a second token set; the palette
    is currently fixed in `crates/gp-gui/src/theme.rs`.
-6. **Packaging polish** — an Arch package, prebuilt release artifact and
-   automatic updater. The source-build installer, desktop entry and icon are
-   already in `installers/gui/`.
+6. **Linux portability and packaging** — finish backend/client/engine adoption
+   of `src/platform/**`, validate the free and official backends across Arch,
+   Debian/Ubuntu, Fedora and openSUSE, and add distribution packages, a prebuilt
+   release artifact and an automatic updater. The source-build installer,
+   desktop entry and icon are already in `installers/gui/`.
 7. **Polish** — session-expiry handling, recovery actions, better narrow-width
    Settings layout and keyboard navigation for the remaining dialogs.
+8. **Other platforms** — Windows and macOS ports are deferred; the platform
+   boundary is Linux-only for now.
 
 ## Guardrails
 
 - Never store passwords/cookies in the GUI config; keep the existing browser
   SSO/sudo flow.
 - The GUI must not require root; it drives `gpauth`/`gpclient` through the
-  shared core.
+  shared core and its platform privilege adapter.
+- Do not assume systemd, Arch Linux or `pacman`; downgrade to runtime-probed
+  adapters and keep unsupported combinations explicit rather than faking state.
 - Keep `NO_COLOR` out of the GUI; GPUI always draws its own theme.
 - Do not show a Settings control that has no backing feature. Use the explicit
   `Next wave`/`Planned` markers until it works.

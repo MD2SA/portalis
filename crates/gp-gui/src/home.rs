@@ -2043,14 +2043,20 @@ impl HomeView {
             )
     }
 
-    fn status_orb(&self) -> Div {
+    fn status_orb(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let state = self.state();
+        let action = self.primary_action();
         let neutral = matches!(state, VpnState::Disconnected | VpnState::Unknown);
         let tone = state_tone(state);
         let ring = if neutral {
             theme::border()
         } else {
             tone.alpha(0.32)
+        };
+        let hover_ring = if neutral {
+            theme::accent_line()
+        } else {
+            tone.alpha(0.55)
         };
         let middle_ring = if neutral {
             theme::surface_raised()
@@ -2069,6 +2075,7 @@ impl HomeView {
         };
 
         div()
+            .id("home-orb")
             .relative()
             .size(px(132.0))
             .flex()
@@ -2086,6 +2093,11 @@ impl HomeView {
                 BoxShadow::new(px(0.0), px(10.0), glow).blur_radius(px(26.0)),
                 BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(8.0)),
             ])
+            .when(action.enabled, |this| {
+                this.cursor_pointer()
+                    .hover(move |this| this.border_color(hover_ring))
+                    .on_click(cx.listener(Self::on_primary_click))
+            })
             .child(
                 div()
                     .size(px(110.0))
@@ -3672,7 +3684,7 @@ impl HomeView {
             .flex_1()
             .items_center()
             .pt(px(14.0))
-            .child(self.status_orb())
+            .child(self.status_orb(cx))
             .child(self.state_title())
             .child(div().flex_1())
             .child(self.server_block(window, cx))

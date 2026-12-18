@@ -841,7 +841,7 @@ fn push_shared_option_args(args: &mut Vec<String>, options: &ConnectionOptions) 
 }
 
 // Name of the invoking user, so a custom HIP script is not run as root.
-fn current_username() -> Option<String> {
+pub fn current_username() -> Option<String> {
     // SAFETY: getpwuid returns a pointer into static storage or null; the
     // name is copied before any other passwd call can overwrite it.
     unsafe {

@@ -3,6 +3,7 @@
 
 pub mod autostart;
 pub mod notify;
+pub mod passwordless;
 pub mod portal;
 pub mod prefs;
 pub mod settings_ui;

@@ -8,7 +8,7 @@ pub mod official;
 pub(crate) mod test_support;
 
 pub use fake::FakeBackend;
-pub use gpclient::GpclientBackend;
+pub use gpclient::{current_username, GpclientBackend};
 pub use official::OfficialBackend;
 
 use crate::config::ConnectTarget;

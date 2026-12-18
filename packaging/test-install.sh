@@ -92,15 +92,27 @@ tarball)
 *) fail "unknown format: $FORMAT" ;;
 esac
 
+# The polkit policy and privilege helper always live at fixed system paths
+# so the policy's exec.path annotation resolves, even for a tarball that
+# installs the app itself under /usr/local.
+SYSTEM_PREFIX=/usr
+HELPER="$SYSTEM_PREFIX/libexec/portalis/portalis-privilege-setup"
+POLICY="$SYSTEM_PREFIX/share/polkit-1/actions/io.github.md2sa.portalis.policy"
+
 for f in \
     "$PREFIX/bin/portalis" \
     "$PREFIX/share/applications/portalis.desktop" \
     "$PREFIX/share/icons/hicolor/scalable/apps/portalis.svg" \
-    "$PREFIX/share/icons/hicolor/256x256/apps/portalis.png"; do
+    "$PREFIX/share/icons/hicolor/256x256/apps/portalis.png" \
+    "$HELPER" \
+    "$POLICY"; do
     [ -f "$f" ] || fail "missing $f"
 done
 [ -x "$PREFIX/bin/portalis" ] || fail "$PREFIX/bin/portalis is not executable"
-pass "binary, desktop entry and icons installed under $PREFIX"
+[ -x "$HELPER" ] || fail "$HELPER is not executable"
+[ "$(stat -c '%a' "$HELPER")" = 755 ] || fail "$HELPER mode is not 755"
+[ "$(stat -c '%a' "$POLICY")" = 644 ] || fail "$POLICY mode is not 644"
+pass "binary, desktop entry, icons, privilege helper and polkit policy installed under $PREFIX"
 
 if ldd "$PREFIX/bin/portalis" | grep 'not found'; then
     fail "ldd reports missing libraries"
@@ -136,4 +148,6 @@ tarball) "$root/install.sh" --uninstall >/dev/null ;;
 esac
 [ ! -e "$PREFIX/bin/portalis" ] || fail "binary still present after removal"
 [ ! -e "$PREFIX/share/applications/portalis.desktop" ] || fail "desktop entry still present after removal"
+[ ! -e "$HELPER" ] || fail "privilege helper still present after removal"
+[ ! -e "$POLICY" ] || fail "polkit policy still present after removal"
 pass "removal deletes the installed files"

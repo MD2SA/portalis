@@ -56,6 +56,8 @@ if want tarball; then
     log "assembling $name.tar.gz"
     rm -rf "$stage"
     install -Dm755 "$BIN" "$stage/bin/portalis"
+    install -Dm755 "$ROOT/installers/gui/portalis-privilege-setup" "$stage/libexec/portalis/portalis-privilege-setup"
+    install -Dm644 "$ROOT/installers/gui/io.github.md2sa.portalis.policy" "$stage/share/polkit-1/actions/io.github.md2sa.portalis.policy"
     install -Dm644 "$ROOT/installers/gui/portalis.desktop" "$stage/share/applications/portalis.desktop"
     install -Dm644 "$ROOT/installers/gui/portalis.svg" "$stage/share/icons/hicolor/scalable/apps/portalis.svg"
     for size in 32 48 64 128 256 512; do

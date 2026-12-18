@@ -1,6 +1,11 @@
 # Packaging
 
-Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Debian stable container so glibc is the lowest of the tested set), and Arch `PKGBUILD` / `PKGBUILD-git`. All install the GUI binary `portalis`, the desktop entry, icons and licenses. Nothing in `src/` or `crates/gp-gui/src` is touched by packaging.
+Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Debian stable container so glibc is the lowest of the tested set), and Arch `PKGBUILD` / `PKGBUILD-git`. All install the GUI binary `portalis`, the desktop entry, icons and licenses. System package installs also install:
+
+- `/usr/libexec/portalis/portalis-privilege-setup` (mode 0755) — the polkit-launched helper that writes or removes `/etc/sudoers.d/portalis-<user>`.
+- `/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy` (mode 0644) — the `io.github.md2sa.portalis.privilege-setup` polkit action used to authenticate that helper.
+
+The portable tarball's system install (`sudo ./install.sh`) installs these two files at the fixed `/usr` paths too; `--user` and `--prefix` installs skip them with a note because polkit requires system paths. Nothing in `src/` or `crates/gp-gui/src` is touched by packaging.
 
 ## Build
 

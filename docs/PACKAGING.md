@@ -20,9 +20,9 @@ packaging/build.sh arch            # makepkg PKGBUILD in an archlinux container,
 
 ## Release
 
-1. Bump `version` in the root `Cargo.toml` (and `pkgver` in `packaging/arch/PKGBUILD`), commit.
+1. Bump `version` in `[workspace.package]` of the root `Cargo.toml` (every crate inherits it; and `pkgver` in `packaging/arch/PKGBUILD`), commit.
 2. Tag `vX.Y.Z` and push the tag.
-3. `.github/workflows/release.yml` checks the tag matches `Cargo.toml`, builds the three artifacts in the builder image, runs the install tests (deb on Debian, rpm on Fedora, tarball on Debian), verifies `SHA256SUMS` and attaches everything to the GitHub release.
+3. `.github/workflows/release.yml` checks the tag matches the workspace version in `Cargo.toml`, builds the three artifacts in the builder image, runs the install tests (deb on Debian, rpm on Fedora, tarball on Debian), verifies `SHA256SUMS` and attaches everything to the GitHub release.
 4. Run `updpkgsums` on the PKGBUILD and push to the AUR.
 
 ## Tested (local, podman, v0.12.2)

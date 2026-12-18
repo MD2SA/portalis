@@ -3,9 +3,13 @@ members = ["crates/gp-gui"]
 default-members = ["."]
 resolver = "2"
 
+# Single user-facing version for every crate; the release tag is v<version>.
+[workspace.package]
+version = "0.13.0"
+
 [package]
 name = "portalis-vpn"
-version = "0.12.2"
+version.workspace = true
 edition = "2021"
 description = "Shared core library for the Portalis GPUI desktop app (GlobalProtect on Linux)"
 license = "MIT"

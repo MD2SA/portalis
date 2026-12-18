@@ -1,6 +1,6 @@
 [package]
 name = "portalis"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 # Required by the GPUI dependency tree (oo7 needs 1.95); keep in sync with
 # MIN_RUSTC in installers/gui/install-gui.sh.

@@ -29,10 +29,10 @@ die() {
 }
 want() { case " $FORMATS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
-# The release version is the root crate's (the tag is v$VERSION); portalis's own
-# crate version is internal.
-VERSION="$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' "$ROOT/Cargo.toml" | head -n1)"
-[ -n "$VERSION" ] || die "cannot read the version from $ROOT/Cargo.toml"
+# The release version is the workspace version (the tag is v$VERSION); every
+# crate inherits it.
+VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' "$ROOT/Cargo.toml" | head -n1)"
+[ -n "$VERSION" ] || die "cannot read [workspace.package] version from $ROOT/Cargo.toml"
 ARCH="$(uname -m)"
 [ "$ARCH" = x86_64 ] || die "only x86_64 is packaged (this host is $ARCH)"
 

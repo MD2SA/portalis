@@ -25,13 +25,15 @@ packaging/build.sh arch            # makepkg PKGBUILD in an archlinux container,
 3. `.github/workflows/release.yml` checks the tag matches the workspace version in `Cargo.toml`, builds the three artifacts in the builder image, runs the install tests (deb on Debian, rpm on Fedora, tarball on Debian), verifies `SHA256SUMS` and attaches everything to the GitHub release.
 4. Run `updpkgsums` on the PKGBUILD and push to the AUR.
 
-## Tested (local, podman, v0.12.2)
+## Tested (local, podman)
 
 | Artifact | Result |
 |---|---|
-| `.deb` | PASS on debian:stable (13) and ubuntu:24.04: `apt install ./x.deb`, files present, `ldd` clean, Vulkan/Wayland libs pulled in, starts headless without loader error, removal clean |
-| `.rpm` | PASS on fedora:latest (45): same checks with `dnf install ./x.rpm` |
+| `.deb` | PASS on debian:stable (13) and ubuntu:24.04 (v0.12.2): `apt install ./x.deb`, files present, `ldd` clean, Vulkan/Wayland libs pulled in, starts headless without loader error, removal clean |
+| `.deb` | PASS on ubuntu:26.04 (glibc 2.43, v0.13.0): same checks with `apt install ./x.deb`, removal clean |
+| `.rpm` | PASS on fedora:latest (45) (v0.12.2): same checks with `dnf install ./x.rpm` |
+| `.rpm` | PASS on opensuse/tumbleweed (glibc 2.44, v0.13.0) and opensuse/leap:16.0 (glibc 2.40, v0.13.0): same checks with `zypper install ./x.rpm`, removal clean |
 | tarball | PASS on debian:stable and fedora:latest via `install.sh` (and `--uninstall`) |
 | PKGBUILD / -git | `makepkg --printsrcinfo` parses. The full `build.sh arch` build was not run. |
 
-Not run: ubuntu 26.04, openSUSE Tumbleweed/Leap 16 (targets exist in `build.sh`), the GitHub workflow itself (needs a tag), real display/GPU launch.
+Not run: the full `build.sh arch` makepkg build, the GitHub workflow itself (needs a tag), real display/GPU launch.

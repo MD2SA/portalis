@@ -23,14 +23,13 @@ Done in `main` (`78841d5`, `367efb2`). Still open:
 
 ## Packaging
 
-Done (see `docs/PACKAGING.md`): tarball, `.deb`, `.rpm` build and install-test in clean containers; PKGBUILD and `-git` variant; `.github/workflows/release.yml`.
+Done (see `docs/PACKAGING.md`): tarball, `.deb`, `.rpm` build and install-test in clean containers (including Ubuntu 26.04 and openSUSE Tumbleweed/Leap 16); PKGBUILD and `-git` variant; `.github/workflows/release.yml`.
 
 Leftovers:
 
 1. Run `packaging/build.sh arch` (full makepkg in an Arch container) and `updpkgsums` once the tag exists.
-2. Install-test on ubuntu 26.04 and openSUSE (targets exist, not run).
-3. First real tag run of the release workflow is untested.
-4. Desktop integration added no system deps, so no packaging change was needed.
+2. First real tag run of the release workflow is untested.
+3. Desktop integration added no system deps, so no packaging change was needed.
 
 ## Logs: leftovers (merged in `main`, `49ff987`)
 

@@ -2,8 +2,6 @@
 
 Work that was started, then paused on purpose to save budget. Profiles and Session are already merged into `main`.
 
-Suggested order to resume: packaging.
-
 Work that was started, then paused on purpose. Each entry says where the code lives and what is left, so it can be picked up later instead of redone.
 
 ## Desktop integration: leftovers (merged; tray, notifications, theme, autostart)
@@ -38,11 +36,3 @@ Leftovers:
 
 1. The official client's service log is in a root-owned folder and is not followed live (only via `collect-log`).
 2. The export save-dialog fallback was not tested on a machine without a file-picker service.
-
-## Resuming any of these
-
-```bash
-git switch -c <name> wip/<name>
-git rebase main
-cargo check --workspace
-```

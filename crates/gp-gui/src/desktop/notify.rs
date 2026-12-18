@@ -61,25 +61,25 @@ pub struct NoticeTracker {
     connected: bool,
     // A persistent error repeated by consecutive updates is reported once.
     last_failure: Option<String>,
-}
-
-/// The user-stop mark outlives only the teardown it caused: Retry, gateway switch and credential
-/// clears reconnect without a Connect click, so a later genuine drop must notify again.
-pub fn user_stop_after(user_stop: bool, state: VpnState) -> bool {
-    user_stop && state != VpnState::Connected
+    // Set by the engine's `UserStop` event and kept until the next connection is established:
+    // Retry, gateway switch and credential clears reconnect without a Connect click, and the
+    // resulting disconnect or cancellation error is expected and must stay silent.
+    user_stop: bool,
 }
 
 impl NoticeTracker {
-    // The resulting disconnect/cancel error is expected and must stay silent.
-    /// `user_stop` is true while the latest user command was Disconnect or Cancel.
     pub fn observe(
         &mut self,
         state: VpnState,
         events: &[EngineEvent],
-        user_stop: bool,
         target: &str,
     ) -> Vec<Notice> {
         let mut notices = Vec::new();
+        let stop_requested = events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::UserStop));
+        self.user_stop |= stop_requested;
+        let user_stop = self.user_stop;
         let error = events.iter().rev().find_map(|event| match event {
             EngineEvent::Error(message) => Some(message.clone()),
             _ => None,
@@ -110,6 +110,9 @@ impl NoticeTracker {
                 target: target.to_string(),
             });
             self.last_failure = None;
+            if !stop_requested {
+                self.user_stop = false;
+            }
         }
 
         for event in events {
@@ -126,8 +129,9 @@ impl NoticeTracker {
     }
 
     /// A new user Connect starts a fresh attempt.
-    pub fn reset_failure(&mut self) {
+    pub fn begin_attempt(&mut self) {
         self.last_failure = None;
+        self.user_stop = false;
     }
 }
 
@@ -187,7 +191,6 @@ mod tests {
         let notices = tracker.observe(
             VpnState::Connected,
             &[EngineEvent::Connected],
-            false,
             "vpn.example.com",
         );
         assert_eq!(
@@ -198,34 +201,47 @@ mod tests {
         );
     }
 
+    const STOP: EngineEvent = EngineEvent::UserStop;
+
     #[test]
     fn retry_teardown_is_silent_and_a_later_drop_is_reported() {
         let mut tracker = NoticeTracker::default();
         connected(&mut tracker);
-        // Retry/switch gateway/clear credentials mark the teardown as user-initiated.
-        let user_stop = true;
+        // Retry, gateway switch and credential clears all emit UserStop before tearing down.
         assert!(tracker
-            .observe(VpnState::Disconnecting, &[], user_stop, "vpn")
+            .observe(VpnState::Disconnecting, &[STOP], "vpn")
             .is_empty());
-        let user_stop = user_stop_after(user_stop, VpnState::Connecting);
-        assert!(user_stop);
+        assert!(tracker
+            .observe(VpnState::Disconnected, &[EngineEvent::Disconnected], "vpn")
+            .is_empty());
+        assert!(tracker.observe(VpnState::Connecting, &[], "vpn").is_empty());
         connected(&mut tracker);
-        let user_stop = user_stop_after(user_stop, VpnState::Connected);
-        assert!(!user_stop);
-        let notices = tracker.observe(VpnState::Disconnected, &[], user_stop, "vpn");
+        let notices = tracker.observe(VpnState::Disconnected, &[], "vpn");
         assert!(matches!(notices.as_slice(), [Notice::Dropped { .. }]));
+    }
+
+    #[test]
+    fn a_poll_still_showing_connected_does_not_forget_the_user_stop() {
+        let mut tracker = NoticeTracker::default();
+        connected(&mut tracker);
+        assert!(tracker
+            .observe(VpnState::Connected, &[STOP], "vpn")
+            .is_empty());
+        assert!(tracker.observe(VpnState::Connected, &[], "vpn").is_empty());
+        assert!(tracker
+            .observe(VpnState::Disconnecting, &[], "vpn")
+            .is_empty());
+        assert!(tracker
+            .observe(VpnState::Disconnected, &[], "vpn")
+            .is_empty());
     }
 
     #[test]
     fn connect_notifies_once() {
         let mut tracker = NoticeTracker::default();
-        assert!(tracker
-            .observe(VpnState::Connecting, &[], false, "vpn")
-            .is_empty());
+        assert!(tracker.observe(VpnState::Connecting, &[], "vpn").is_empty());
         connected(&mut tracker);
-        assert!(tracker
-            .observe(VpnState::Connected, &[], false, "vpn")
-            .is_empty());
+        assert!(tracker.observe(VpnState::Connected, &[], "vpn").is_empty());
     }
 
     #[test]
@@ -233,15 +249,10 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         connected(&mut tracker);
         assert!(tracker
-            .observe(VpnState::Disconnecting, &[], true, "vpn")
+            .observe(VpnState::Disconnecting, &[STOP], "vpn")
             .is_empty());
         assert!(tracker
-            .observe(
-                VpnState::Disconnected,
-                &[EngineEvent::Disconnected],
-                true,
-                "vpn"
-            )
+            .observe(VpnState::Disconnected, &[EngineEvent::Disconnected], "vpn")
             .is_empty());
     }
 
@@ -255,7 +266,6 @@ mod tests {
                 EngineEvent::Error("gpclient exited".to_string()),
                 EngineEvent::Disconnected,
             ],
-            false,
             "vpn",
         );
         assert_eq!(
@@ -268,7 +278,6 @@ mod tests {
             .observe(
                 VpnState::Error,
                 &[EngineEvent::Error("gpclient exited".to_string())],
-                false,
                 "vpn"
             )
             .is_empty());
@@ -279,7 +288,7 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         connected(&mut tracker);
         assert_eq!(
-            tracker.observe(VpnState::Disconnected, &[], false, "vpn"),
+            tracker.observe(VpnState::Disconnected, &[], "vpn"),
             vec![Notice::Dropped { reason: None }]
         );
     }
@@ -289,19 +298,14 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         let error = [EngineEvent::Error("auth failed".to_string())];
         assert_eq!(
-            tracker.observe(VpnState::Error, &error, false, "vpn"),
+            tracker.observe(VpnState::Error, &error, "vpn"),
             vec![Notice::Failed {
                 message: "auth failed".to_string()
             }]
         );
-        assert!(tracker
-            .observe(VpnState::Error, &error, false, "vpn")
-            .is_empty());
-        tracker.reset_failure();
-        assert_eq!(
-            tracker.observe(VpnState::Error, &error, false, "vpn").len(),
-            1
-        );
+        assert!(tracker.observe(VpnState::Error, &error, "vpn").is_empty());
+        tracker.begin_attempt();
+        assert_eq!(tracker.observe(VpnState::Error, &error, "vpn").len(), 1);
     }
 
     #[test]
@@ -310,10 +314,35 @@ mod tests {
         assert!(tracker
             .observe(
                 VpnState::Disconnected,
-                &[EngineEvent::Error("authentication cancelled".to_string())],
-                true,
+                &[
+                    STOP,
+                    EngineEvent::Error("authentication cancelled".to_string())
+                ],
                 "vpn"
             )
+            .is_empty());
+    }
+
+    #[test]
+    fn a_new_attempt_reports_failures_again_after_a_user_stop() {
+        let mut tracker = NoticeTracker::default();
+        tracker.observe(VpnState::Disconnected, &[STOP], "vpn");
+        tracker.begin_attempt();
+        let error = [EngineEvent::Error("auth failed".to_string())];
+        assert_eq!(tracker.observe(VpnState::Error, &error, "vpn").len(), 1);
+    }
+
+    #[test]
+    fn a_wrong_sudo_password_is_not_a_desktop_error() {
+        let mut tracker = NoticeTracker::default();
+        let rejected = [EngineEvent::SudoAuthFailed(
+            "incorrect password".to_string(),
+        )];
+        assert!(tracker
+            .observe(VpnState::WaitingSudo, &rejected, "vpn")
+            .is_empty());
+        assert!(tracker
+            .observe(VpnState::WaitingSudo, &rejected, "vpn")
             .is_empty());
     }
 

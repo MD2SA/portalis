@@ -35,16 +35,13 @@ impl HomeView {
                 if !self.commit_address(cx) || !self.validate_connect_address(cx) {
                     return true;
                 }
-                self.user_stop = false;
-                self.notices.reset_failure();
+                self.notices.begin_attempt();
                 self.worker.connect();
             }
             Some(PrimaryCommand::Disconnect) => {
-                self.user_stop = true;
                 self.worker.disconnect();
             }
             Some(PrimaryCommand::CancelAuth) => {
-                self.user_stop = true;
                 self.worker.cancel_auth();
             }
             None => return false,
@@ -103,10 +100,7 @@ impl HomeView {
 
     pub(super) fn publish_desktop(&mut self, events: &[EngineEvent], cx: &mut Context<Self>) {
         let target = displayed_address(&self.store.read(cx).connection());
-        let notices: Vec<Notice> =
-            self.notices
-                .observe(self.snapshot.state, events, self.user_stop, &target);
-        self.user_stop = desktop::notify::user_stop_after(self.user_stop, self.snapshot.state);
+        let notices: Vec<Notice> = self.notices.observe(self.snapshot.state, events, &target);
         let model = self.tray_model(cx);
         let prompt = self.events.prompt.is_some();
         desktop::publish(model, notices, cx);

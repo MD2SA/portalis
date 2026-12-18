@@ -294,7 +294,7 @@ impl ConnectionForm {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum FeedbackKind {
     Info,
     Success,

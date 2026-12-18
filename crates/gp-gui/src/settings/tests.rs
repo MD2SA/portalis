@@ -1,4 +1,4 @@
-use super::{ConnectionField, Field, Section, SectionAccess};
+use super::{passwordless_feedback, ConnectionField, FeedbackKind, Field, Section, SectionAccess};
 use crate::config::{ConnectionDraft, OptionsDraft};
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{AuthBrowser, AuthMethod, ClientOs, ConnectMode, CscMode, OptionField};
@@ -99,6 +99,21 @@ fn only_profile_pages_advertise_an_editable_config() {
             .footer_message()
             .contains("does not edit the active connection profile"));
     }
+}
+
+#[test]
+fn passwordless_action_feedback_reports_results() {
+    let enabled = passwordless_feedback(true, Ok(()));
+    assert_eq!(enabled.kind, FeedbackKind::Success);
+    assert_eq!(enabled.message, "Passwordless connect enabled");
+
+    let disabled = passwordless_feedback(false, Ok(()));
+    assert_eq!(disabled.kind, FeedbackKind::Success);
+    assert_eq!(disabled.message, "Passwordless connect disabled");
+
+    let failed = passwordless_feedback(true, Err("Cancelled".to_string()));
+    assert_eq!(failed.kind, FeedbackKind::Error);
+    assert_eq!(failed.message, "Passwordless connect: Cancelled");
 }
 
 #[test]

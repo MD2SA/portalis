@@ -164,7 +164,7 @@ DEST="$SUDOERS_DIR/portalis-$TEST_USER"
 EXPECTED_FILE="$TMP/expected"
 printf '%s\n' \
     "# Managed by Portalis (portalis-privilege-setup). Remove with: portalis-privilege-setup disable $TEST_USER" \
-    "$TEST_USER ALL=(root) NOPASSWD: $ROOT_EXEC connect *, $ROOT_EXEC --ignore-tls-errors connect *, $ROOT_EXEC disconnect, $ROOT_EXEC disconnect *" \
+    "$TEST_USER ALL=(root) NOPASSWD: $ROOT_EXEC connect *, $ROOT_EXEC --fix-openssl connect *, $ROOT_EXEC --ignore-tls-errors connect *, $ROOT_EXEC --ignore-tls-errors --fix-openssl connect *, $ROOT_EXEC disconnect, $ROOT_EXEC disconnect *" \
     >"$EXPECTED_FILE"
 if ! cmp -s "$EXPECTED_FILE" "$DEST"; then
     diff -u "$EXPECTED_FILE" "$DEST" >&2 || true

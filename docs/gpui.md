@@ -473,7 +473,7 @@ For `doas` or custom setups, the manual sudoers fallback is below (replace
 
 ```bash
 GPCLIENT="$(command -v gpclient)"
-echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT --ignore-tls-errors connect *, $GPCLIENT disconnect, $GPCLIENT disconnect *" |
+echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT --fix-openssl connect *, $GPCLIENT --ignore-tls-errors connect *, $GPCLIENT --ignore-tls-errors --fix-openssl connect *, $GPCLIENT disconnect, $GPCLIENT disconnect *" |
     sudo tee /etc/sudoers.d/portalis
 sudo chmod 440 /etc/sudoers.d/portalis
 sudo visudo -cf /etc/sudoers.d/portalis

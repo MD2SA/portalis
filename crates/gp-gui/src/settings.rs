@@ -165,6 +165,9 @@ pub struct SettingsView {
     pending: Option<PendingAction>,
     field_error: Option<Field>,
     clear_confirm: bool,
+    passwordless_status: Option<crate::desktop::passwordless::Status>,
+    passwordless_checking: bool,
+    passwordless_waiting: bool,
 }
 
 impl SettingsView {
@@ -177,7 +180,7 @@ impl SettingsView {
         let store_subscription = cx.observe(&store, |this, store, cx| {
             this.on_store_change(&store, cx);
         });
-        Self {
+        let mut view = Self {
             section: Section::General,
             store,
             form,
@@ -189,7 +192,12 @@ impl SettingsView {
             pending: None,
             field_error: None,
             clear_confirm: false,
-        }
+            passwordless_status: None,
+            passwordless_checking: false,
+            passwordless_waiting: false,
+        };
+        view.refresh_passwordless(cx);
+        view
     }
 
     fn load_form_from_store(&mut self, cx: &App) {
@@ -505,6 +513,14 @@ impl Render for SettingsView {
                     )
                     .child(self.footer(cx)),
             )
+    }
+}
+
+fn passwordless_feedback(enable: bool, result: Result<(), String>) -> Feedback {
+    match result {
+        Ok(()) if enable => Feedback::success("Passwordless connect enabled"),
+        Ok(()) => Feedback::success("Passwordless connect disabled"),
+        Err(error) => Feedback::error(format!("Passwordless connect: {error}")),
     }
 }
 

@@ -136,7 +136,7 @@ do_enable() {
         die "cannot create temporary file in $SUDOERS_DIR"
     printf '%s\n' \
         "# Managed by Portalis (portalis-privilege-setup). Remove with: portalis-privilege-setup disable $user" \
-        "$user ALL=(root) NOPASSWD: $GPCLIENT_PATH connect *, $GPCLIENT_PATH --ignore-tls-errors connect *, $GPCLIENT_PATH disconnect, $GPCLIENT_PATH disconnect *" \
+        "$user ALL=(root) NOPASSWD: $GPCLIENT_PATH connect *, $GPCLIENT_PATH --fix-openssl connect *, $GPCLIENT_PATH --ignore-tls-errors connect *, $GPCLIENT_PATH --ignore-tls-errors --fix-openssl connect *, $GPCLIENT_PATH disconnect, $GPCLIENT_PATH disconnect *" \
         >"$tmp" || die "cannot write temporary sudoers file"
     chmod 0440 "$tmp" || die "cannot set permissions on temporary sudoers file"
     if ! visudo -cf "$tmp"; then

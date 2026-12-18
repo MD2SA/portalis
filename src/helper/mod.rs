@@ -1,0 +1,835 @@
+//! Root helper protocol, request validation, and gpclient supervision.
+//!
+//! The helper is launched by `pkexec` and only ever executes a fixed gpclient
+//! path with an argv it builds itself from a validated request.
+
+use crate::backend::gpclient::gpclient_connect_args_for;
+use crate::config::{AuthMethod, ConnectTarget};
+use crate::options::expand_home;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const HELPER_PATH: &str = "/usr/libexec/portalis/portalis-helper";
+pub const GPCLIENT_CANDIDATES: &[&str] = &["/usr/bin/gpclient", "/usr/local/bin/gpclient"];
+
+const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+const MAX_REQUEST_LINE_BYTES: usize = 256 * 1024;
+const MAX_CONTROL_LINE_BYTES: usize = 1024;
+const CONTROL_KILL_DELAY: Duration = Duration::from_secs(5);
+
+const USAGE: &str = "usage: portalis-helper <check|disconnect|connect>";
+
+/// One connect request sent by the unprivileged app over the helper's stdin.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectRequest {
+    pub target: ConnectTarget,
+    pub payload_hex: String,
+}
+
+impl fmt::Debug for ConnectRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ConnectRequest")
+            .field("target", &self.target)
+            .field("payload_hex", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Encode bytes as lowercase hexadecimal.
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        encoded.push(HEX[usize::from(byte >> 4)] as char);
+        encoded.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    encoded
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decode a hexadecimal string (either case) into bytes.
+pub fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
+    let bytes = input.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return Err("hex payload has an odd number of digits".to_string());
+    }
+    let mut decoded = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.as_chunks::<2>().0 {
+        let high = hex_nibble(pair[0])
+            .ok_or_else(|| "hex payload contains an invalid digit".to_string())?;
+        let low = hex_nibble(pair[1])
+            .ok_or_else(|| "hex payload contains an invalid digit".to_string())?;
+        decoded.push((high << 4) | low);
+    }
+    Ok(decoded)
+}
+
+// Pure ownership/permission predicates so their policy can be unit-tested
+// without root.
+fn root_protected(uid: u32, mode: u32) -> bool {
+    uid == 0 && mode & 0o022 == 0
+}
+
+fn owner_allowed(uid: u32, invoking_uid: u32) -> bool {
+    uid == 0 || uid == invoking_uid
+}
+
+fn validate_token(name: &str, value: &str, required: bool) -> Result<(), String> {
+    if required && value.is_empty() {
+        return Err(format!("{name} must not be empty"));
+    }
+    if value.starts_with('-') {
+        return Err(format!("{name} must not start with '-'"));
+    }
+    if value
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(format!(
+            "{name} must not contain whitespace or control characters"
+        ));
+    }
+    Ok(())
+}
+
+fn canonical_metadata(path: &str, label: &str) -> Result<(PathBuf, fs::Metadata), String> {
+    let expanded = expand_home(path.trim());
+    let canonical = fs::canonicalize(&expanded)
+        .map_err(|error| format!("{label} cannot be resolved: {error}"))?;
+    let metadata = fs::metadata(&canonical)
+        .map_err(|error| format!("{label} metadata cannot be read: {error}"))?;
+    Ok((canonical, metadata))
+}
+
+fn validate_vpnc_script(script: &str) -> Result<(), String> {
+    let (canonical, metadata) = canonical_metadata(script, "vpnc_script")?;
+    if !metadata.is_file() {
+        return Err("vpnc_script must be a regular file".to_string());
+    }
+    if !root_protected(metadata.uid(), metadata.mode()) {
+        return Err(
+            "vpnc_script must be owned by root with no group or other write permission".to_string(),
+        );
+    }
+    for ancestor in canonical.ancestors().skip(1) {
+        let directory = fs::metadata(ancestor)
+            .map_err(|error| format!("vpnc_script directory cannot be read: {error}"))?;
+        if !directory.is_dir() {
+            return Err("vpnc_script has a non-directory parent".to_string());
+        }
+        if !root_protected(directory.uid(), directory.mode()) {
+            return Err(format!(
+                "vpnc_script directory {} must be owned by root with no group or other write permission",
+                ancestor.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_owned_file(
+    path: &str,
+    label: &str,
+    invoking_uid: u32,
+    require_regular_file: bool,
+) -> Result<(), String> {
+    let (_canonical, metadata) = canonical_metadata(path, label)?;
+    if require_regular_file && !metadata.is_file() {
+        return Err(format!("{label} must be a regular file"));
+    }
+    if !owner_allowed(metadata.uid(), invoking_uid) {
+        return Err(format!(
+            "{label} must be owned by the invoking user or root"
+        ));
+    }
+    Ok(())
+}
+
+/// Validate every field of a connect request against the invoking uid.
+pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<(), String> {
+    req.target
+        .options
+        .validate()
+        .map_err(|error| format!("invalid connection option: {error}"))?;
+    req.target
+        .options
+        .validate_with_files()
+        .map_err(|error| format!("invalid connection option or file: {error}"))?;
+
+    validate_token("host", &req.target.host, true)?;
+    validate_token("username", &req.target.username, false)?;
+
+    let options = &req.target.options;
+    if !options.vpnc_script.trim().is_empty() {
+        validate_vpnc_script(&options.vpnc_script)?;
+    }
+    if !options.certificate.trim().is_empty() {
+        validate_owned_file(&options.certificate, "certificate", invoking_uid, true)?;
+    }
+    if !options.ssl_key.trim().is_empty() {
+        validate_owned_file(&options.ssl_key, "ssl_key", invoking_uid, true)?;
+    }
+    if !options.hip_script.trim().is_empty() {
+        validate_owned_file(&options.hip_script, "hip_script", invoking_uid, false)?;
+    }
+
+    let payload = decode_hex(&req.payload_hex)?;
+    if payload.is_empty() {
+        return Err("payload must not be empty".to_string());
+    }
+    if payload.len() > MAX_PAYLOAD_BYTES {
+        return Err("payload is too large".to_string());
+    }
+    Ok(())
+}
+
+/// Build the exact gpclient argv from the existing shared builder.
+pub fn build_argv(req: &ConnectRequest, invoking_user: &str) -> Vec<String> {
+    gpclient_connect_args_for(&req.target, Some(invoking_user.to_string()))
+}
+
+/// Resolve the first installed gpclient candidate that is safe to execute as root.
+pub fn resolve_gpclient() -> Result<PathBuf, String> {
+    for candidate in GPCLIENT_CANDIDATES {
+        let resolved = match fs::canonicalize(candidate) {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "cannot resolve gpclient candidate {candidate}: {error}"
+                ))
+            }
+        };
+        let metadata = fs::metadata(&resolved)
+            .map_err(|error| format!("cannot read gpclient metadata: {error}"))?;
+        if !metadata.is_file() {
+            return Err(format!("gpclient path {candidate} is not a regular file"));
+        }
+        if !root_protected(metadata.uid(), metadata.mode()) {
+            return Err(format!(
+                "gpclient path {candidate} must be owned by root with no group or other write permission"
+            ));
+        }
+        return Ok(resolved);
+    }
+    Err(format!(
+        "gpclient not found in {}",
+        GPCLIENT_CANDIDATES.join(", ")
+    ))
+}
+
+fn status_code(status: ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        code
+    } else {
+        128 + status.signal().unwrap_or(0)
+    }
+}
+
+/// Run one helper action and return the process exit code.
+pub fn run(
+    args: &[String],
+    stdin: impl BufRead + Send + 'static,
+    invoking_uid: u32,
+    invoking_user: &str,
+) -> i32 {
+    let Some(action) = args.first().map(String::as_str) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    if args.len() != 1 {
+        eprintln!("{USAGE}");
+        return 2;
+    }
+    match action {
+        "check" => 0,
+        "disconnect" => run_disconnect(),
+        "connect" => run_connect(stdin, invoking_uid, invoking_user),
+        _ => {
+            eprintln!("{USAGE}");
+            2
+        }
+    }
+}
+
+fn run_disconnect() -> i32 {
+    let program = match resolve_gpclient() {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!("portalis-helper: {error}");
+            return 1;
+        }
+    };
+    let status = Command::new(program)
+        .arg("disconnect")
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status();
+    match status {
+        Ok(status) => status_code(status),
+        Err(error) => {
+            eprintln!("portalis-helper: failed to run gpclient disconnect: {error}");
+            1
+        }
+    }
+}
+
+fn read_request_line<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, String> {
+    let mut line = Vec::new();
+    loop {
+        let mut found_newline = false;
+        let mut eof = false;
+        let mut consume = 0;
+        {
+            let available = reader
+                .fill_buf()
+                .map_err(|error| format!("reading request from stdin: {error}"))?;
+            if available.is_empty() {
+                eof = true;
+            } else if let Some(index) = available.iter().position(|&byte| byte == b'\n') {
+                if line.len() + index > MAX_REQUEST_LINE_BYTES {
+                    return Err("request line is too long".to_string());
+                }
+                line.extend_from_slice(&available[..index]);
+                found_newline = true;
+                consume = index + 1;
+            } else {
+                if line.len() + available.len() > MAX_REQUEST_LINE_BYTES {
+                    return Err("request line is too long".to_string());
+                }
+                line.extend_from_slice(available);
+                consume = available.len();
+            }
+        }
+        if consume > 0 {
+            reader.consume(consume);
+        }
+        if eof || found_newline {
+            return Ok(line);
+        }
+    }
+}
+
+fn run_connect<R: BufRead + Send + 'static>(
+    mut stdin: R,
+    invoking_uid: u32,
+    invoking_user: &str,
+) -> i32 {
+    let mut line = match read_request_line(&mut stdin) {
+        Ok(line) => line,
+        Err(error) => {
+            eprintln!("portalis-helper: {error}");
+            return 1;
+        }
+    };
+    let parsed = serde_json::from_slice::<ConnectRequest>(&line);
+    line.fill(0);
+    let req = match parsed {
+        Ok(req) => req,
+        Err(_) => {
+            eprintln!("portalis-helper: invalid request JSON");
+            return 1;
+        }
+    };
+    if let Err(error) = validate_request(&req, invoking_uid) {
+        eprintln!("portalis-helper: invalid request: {error}");
+        return 1;
+    }
+    let mut payload = match decode_hex(&req.payload_hex) {
+        Ok(payload) => payload,
+        Err(error) => {
+            eprintln!("portalis-helper: invalid payload: {error}");
+            return 1;
+        }
+    };
+    let program = match resolve_gpclient() {
+        Ok(program) => program,
+        Err(error) => {
+            payload.fill(0);
+            eprintln!("portalis-helper: {error}");
+            return 1;
+        }
+    };
+    let argv = build_argv(&req, invoking_user);
+    let password_auth = req.target.options.auth_method == AuthMethod::Password;
+    // Move the reader into the control thread; it continues reading stop
+    // commands after the request line has been consumed.
+    spawn_connect(&program, &argv, payload, password_auth, stdin)
+}
+
+fn spawn_connect<R: BufRead + Send + 'static>(
+    program: &Path,
+    argv: &[String],
+    mut payload: Vec<u8>,
+    password_auth: bool,
+    mut stdin: R,
+) -> i32 {
+    let mut command = Command::new(program);
+    command
+        .args(argv)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .process_group(0);
+    let mut child: Child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            payload.fill(0);
+            eprintln!("portalis-helper: failed to start gpclient: {error}");
+            return 1;
+        }
+    };
+    let pgid = child.id() as libc::pid_t;
+
+    if password_auth {
+        // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
+        payload.push(b'\n');
+    }
+    let write_result = match child.stdin.take() {
+        Some(mut pipe) => pipe.write_all(&payload),
+        None => Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "gpclient stdin was not piped",
+        )),
+    };
+    payload.fill(0);
+    if let Err(error) = write_result {
+        eprintln!("portalis-helper: failed to pass credential to gpclient: {error}");
+        send_group_signal(pgid, libc::SIGTERM);
+        let _ = child.kill();
+        let _ = child.wait();
+        return 1;
+    }
+
+    let spawned = thread::Builder::new()
+        .name("portalis-helper-control".to_string())
+        .spawn(move || control_loop(&mut stdin, pgid));
+    if let Err(error) = spawned {
+        eprintln!("portalis-helper: failed to start control thread: {error}");
+        send_group_signal(pgid, libc::SIGTERM);
+        let _ = child.kill();
+        let _ = child.wait();
+        return 1;
+    }
+
+    match child.wait() {
+        Ok(status) => status_code(status),
+        Err(error) => {
+            eprintln!("portalis-helper: failed to wait for gpclient: {error}");
+            send_group_signal(pgid, libc::SIGTERM);
+            let _ = child.kill();
+            let _ = child.wait();
+            1
+        }
+    }
+}
+
+fn control_loop<R: BufRead>(reader: &mut R, pgid: libc::pid_t) {
+    loop {
+        match read_control_line(reader) {
+            Ok(Some(line)) => {
+                if line.trim_ascii() == b"stop" {
+                    send_group_signal(pgid, libc::SIGTERM);
+                }
+            }
+            Ok(None) | Err(_) => {
+                send_group_signal(pgid, libc::SIGTERM);
+                kill_after_delay(pgid, CONTROL_KILL_DELAY);
+                return;
+            }
+        }
+    }
+}
+
+fn read_control_line<R: BufRead>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    let mut overlong = false;
+    loop {
+        let mut found_newline = false;
+        let mut eof = false;
+        let mut consume = 0;
+        {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                eof = true;
+            } else if let Some(index) = available.iter().position(|&byte| byte == b'\n') {
+                if !overlong {
+                    if line.len() + index > MAX_CONTROL_LINE_BYTES {
+                        overlong = true;
+                        line.clear();
+                    } else {
+                        line.extend_from_slice(&available[..index]);
+                    }
+                }
+                found_newline = true;
+                consume = index + 1;
+            } else {
+                if !overlong {
+                    if line.len() + available.len() > MAX_CONTROL_LINE_BYTES {
+                        overlong = true;
+                        line.clear();
+                    } else {
+                        line.extend_from_slice(available);
+                    }
+                }
+                consume = available.len();
+            }
+        }
+        if consume > 0 {
+            reader.consume(consume);
+        }
+        if eof {
+            if overlong || line.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(line));
+        }
+        if found_newline {
+            return Ok(Some(if overlong { Vec::new() } else { line }));
+        }
+    }
+}
+
+fn send_group_signal(pgid: libc::pid_t, signal: libc::c_int) {
+    if pgid <= 0 {
+        return;
+    }
+    // SAFETY: kill(2) with a negative pid targets the child's process group.
+    unsafe {
+        libc::kill(-pgid, signal);
+    }
+}
+
+fn process_group_exists(pgid: libc::pid_t) -> bool {
+    if pgid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks for existence/permission.
+    let result = unsafe { libc::kill(-pgid, 0) };
+    if result == 0 {
+        return true;
+    }
+    io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+fn kill_after_delay(pgid: libc::pid_t, delay: Duration) {
+    let deadline = Instant::now() + delay;
+    while Instant::now() < deadline {
+        if !process_group_exists(pgid) {
+            return;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+    if process_group_exists(pgid) {
+        send_group_signal(pgid, libc::SIGKILL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::gpclient::gpclient_connect_args_for;
+    use crate::config::{ClientOs, ConnectMode, ConnectionOptions};
+    use crate::platform::linux::test_support::TempDir;
+    use std::io::Cursor;
+
+    fn sample_target() -> ConnectTarget {
+        ConnectTarget {
+            mode: ConnectMode::Portal,
+            host: "vpn.example.com".to_string(),
+            username: "alice".to_string(),
+            client_os: ClientOs::Linux,
+            options: ConnectionOptions::default(),
+        }
+    }
+
+    fn request(target: ConnectTarget, payload: &[u8]) -> ConnectRequest {
+        ConnectRequest {
+            target,
+            payload_hex: encode_hex(payload),
+        }
+    }
+
+    fn valid_request() -> ConnectRequest {
+        request(sample_target(), b"cookie-value")
+    }
+
+    fn current_uid() -> u32 {
+        // SAFETY: geteuid has no preconditions.
+        unsafe { libc::geteuid() }
+    }
+
+    #[test]
+    fn hex_round_trips_and_rejects_bad_input() {
+        for bytes in [
+            &b""[..],
+            &b"\x00"[..],
+            &b"hello world"[..],
+            &[0xff, 0x00, 0x7f, 0x80][..],
+        ] {
+            let encoded = encode_hex(bytes);
+            assert_eq!(decode_hex(&encoded).unwrap(), bytes);
+        }
+        assert_eq!(encode_hex(&[0x0a, 0xff]), "0aff");
+        assert_eq!(decode_hex("0AFF").unwrap(), vec![0x0a, 0xff]);
+        assert!(decode_hex("abc").is_err());
+        assert!(decode_hex("zz").is_err());
+        assert!(decode_hex("0g").is_err());
+        assert!(decode_hex(" 0a").is_err());
+    }
+
+    #[test]
+    fn debug_redacts_payload() {
+        let req = request(sample_target(), b"super-secret-cookie");
+        let debug = format!("{req:?}");
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains(&req.payload_hex));
+        assert!(!debug.contains("super-secret-cookie"));
+    }
+
+    #[test]
+    fn ownership_predicates_enforce_root_and_invoking_uid() {
+        assert!(root_protected(0, 0o755));
+        assert!(root_protected(0, 0o700));
+        assert!(!root_protected(0, 0o775));
+        assert!(!root_protected(0, 0o757));
+        assert!(!root_protected(1000, 0o755));
+        assert!(owner_allowed(0, 1000));
+        assert!(owner_allowed(1000, 1000));
+        assert!(!owner_allowed(1001, 1000));
+    }
+
+    #[test]
+    fn accepts_valid_request_with_owned_files() {
+        let dir = TempDir::new("helper-valid");
+        let cert = dir.write_file("client.pem", b"cert", 0o600);
+        let key = dir.write_file("client.key", b"key", 0o600);
+        let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
+        let uid = current_uid();
+        let mut req = valid_request();
+        req.target.options.certificate = cert.display().to_string();
+        req.target.options.ssl_key = key.display().to_string();
+        req.target.options.hip = true;
+        req.target.options.hip_script = hip.display().to_string();
+        assert!(validate_request(&req, uid).is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_options() {
+        let mut req = valid_request();
+        req.target.options.mtu = Some(0);
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.options.certificate = "/definitely/missing/portalis-cert.pem".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_host_and_username() {
+        let mut req = valid_request();
+        req.target.host.clear();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.host = "-oops.example.com".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.host = "vpn.example.com extra".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.host = "vpn.example.com\n".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.username = "-alice".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.username = "al ice".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.username = "alice\x07".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.target.username.clear();
+        assert!(validate_request(&req, current_uid()).is_ok());
+    }
+
+    #[test]
+    fn rejects_user_owned_vpnc_script() {
+        let dir = TempDir::new("helper-vpnc");
+        let script = dir.write_file("vpnc.sh", b"#!/bin/sh\n", 0o755);
+        let mut req = valid_request();
+        req.target.options.vpnc_script = script.display().to_string();
+        let error = validate_request(&req, current_uid()).unwrap_err();
+        assert!(error.contains("vpnc_script"));
+    }
+
+    #[test]
+    fn rejects_foreign_owned_certificate_key_and_hip() {
+        let dir = TempDir::new("helper-owner");
+        let cert = dir.write_file("client.pem", b"cert", 0o600);
+        let key = dir.write_file("client.key", b"key", 0o600);
+        let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
+        let uid = current_uid();
+        if uid == 0 {
+            // Root-owned files are always allowed; the pure predicate covers
+            // the rejection policy when running the tests as root.
+            assert!(owner_allowed(uid, 1234));
+            return;
+        }
+        let foreign_uid = uid.checked_add(1).unwrap_or(1);
+        let foreign_uid = if foreign_uid == 0 { 1 } else { foreign_uid };
+
+        let mut req = valid_request();
+        req.target.options.certificate = cert.display().to_string();
+        assert!(validate_request(&req, foreign_uid).is_err());
+
+        let mut req = valid_request();
+        req.target.options.certificate = cert.display().to_string();
+        req.target.options.ssl_key = key.display().to_string();
+        assert!(validate_request(&req, uid).is_ok());
+        assert!(validate_request(&req, foreign_uid).is_err());
+
+        let mut req = valid_request();
+        req.target.options.hip = true;
+        req.target.options.hip_script = hip.display().to_string();
+        assert!(validate_request(&req, uid).is_ok());
+        assert!(validate_request(&req, foreign_uid).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_payloads() {
+        let mut req = valid_request();
+        req.payload_hex = String::new();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.payload_hex = "not-hex".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let mut req = valid_request();
+        req.payload_hex = "abc".to_string();
+        assert!(validate_request(&req, current_uid()).is_err());
+
+        let max_payload = vec![b'x'; MAX_PAYLOAD_BYTES];
+        let mut req = request(sample_target(), &max_payload);
+        assert!(validate_request(&req, current_uid()).is_ok());
+        let too_large = vec![b'x'; MAX_PAYLOAD_BYTES + 1];
+        req.payload_hex = encode_hex(&too_large);
+        assert!(validate_request(&req, current_uid()).is_err());
+    }
+
+    #[test]
+    fn build_argv_matches_shared_builder() {
+        let req = valid_request();
+        assert_eq!(
+            build_argv(&req, "alice"),
+            gpclient_connect_args_for(&req.target, Some("alice".to_string()))
+        );
+
+        let dir = TempDir::new("helper-hip-argv");
+        let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
+        let mut req = valid_request();
+        req.target.mode = ConnectMode::Gateway;
+        req.target.options.hip = true;
+        req.target.options.hip_script = hip.display().to_string();
+        let argv = build_argv(&req, "alice");
+        assert_eq!(
+            argv,
+            gpclient_connect_args_for(&req.target, Some("alice".to_string()))
+        );
+        assert!(argv.contains(&format!("--hip={}", hip.display())));
+        assert!(argv.contains(&"--hip-user=alice".to_string()));
+    }
+
+    #[test]
+    fn resolve_gpclient_rejects_unsafe_predicate_values() {
+        assert!(!root_protected(1000, 0o755));
+        assert!(!root_protected(0, 0o775));
+        assert!(root_protected(0, 0o755));
+    }
+
+    #[test]
+    fn run_rejects_bad_action_without_spawning() {
+        let stdin = Cursor::new(Vec::new());
+        assert_eq!(run(&["bogus".to_string()], stdin, 1000, "alice"), 2);
+        let stdin = Cursor::new(Vec::new());
+        assert_eq!(run(&[], stdin, 1000, "alice"), 2);
+        let stdin = Cursor::new(Vec::new());
+        assert_eq!(
+            run(
+                &["check".to_string(), "extra".to_string()],
+                stdin,
+                1000,
+                "alice"
+            ),
+            2
+        );
+        let stdin = Cursor::new(Vec::new());
+        assert_eq!(run(&["check".to_string()], stdin, 1000, "alice"), 0);
+    }
+
+    #[test]
+    fn run_rejects_oversized_json_without_spawning() {
+        let mut line = vec![b' '; MAX_REQUEST_LINE_BYTES + 1];
+        line.push(b'\n');
+        let stdin = Cursor::new(line);
+        assert_ne!(run(&["connect".to_string()], stdin, 1000, "alice"), 0);
+    }
+
+    #[test]
+    fn run_rejects_invalid_json_and_invalid_request_without_spawning() {
+        let stdin = Cursor::new(b"{not json\n".to_vec());
+        assert_ne!(run(&["connect".to_string()], stdin, 1000, "alice"), 0);
+
+        let mut req = valid_request();
+        req.target.host = "-bad.example.com".to_string();
+        let json = serde_json::to_vec(&req).unwrap();
+        let mut line = json;
+        line.push(b'\n');
+        let stdin = Cursor::new(line);
+        assert_ne!(run(&["connect".to_string()], stdin, 1000, "alice"), 0);
+    }
+
+    #[test]
+    fn request_line_reader_splits_lines_preserving_following_commands() {
+        let data = b"{\"a\":1}\nstop\n";
+        let mut reader = Cursor::new(&data[..]);
+        let first = read_request_line(&mut reader).unwrap();
+        assert_eq!(first, b"{\"a\":1}");
+        let second = read_control_line(&mut reader).unwrap().unwrap();
+        assert_eq!(second, b"stop");
+        assert!(read_control_line(&mut reader).unwrap().is_none());
+    }
+}

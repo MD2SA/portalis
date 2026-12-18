@@ -94,7 +94,7 @@ impl ClientOs {
 
 // Kept separate from `Profile` so a CLI override cannot be mistaken for a saved config change.
 /// The resolved target for one free-backend connection.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectTarget {
     pub mode: ConnectMode,
     pub host: String,

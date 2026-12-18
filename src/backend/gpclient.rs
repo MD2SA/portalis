@@ -872,7 +872,10 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
     gpclient_connect_args_for(target, current_username())
 }
 
-fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -> Vec<String> {
+pub(crate) fn gpclient_connect_args_for(
+    target: &ConnectTarget,
+    hip_user: Option<String>,
+) -> Vec<String> {
     let options = &target.options;
     let mut args = Vec::new();
     if options.ignore_tls_errors {

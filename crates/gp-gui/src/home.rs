@@ -426,7 +426,8 @@ impl HomeEvents {
                 self.prompt = None;
                 logs.push_now("Disconnected");
             }
-            EngineEvent::Error(message) => {
+            EngineEvent::UserStop => {}
+            EngineEvent::Error(message) | EngineEvent::SudoAuthFailed(message) => {
                 if let Some(prompt) = self.prompt.as_mut() {
                     prompt.busy = false;
                     prompt.error = Some(message.clone());
@@ -700,7 +701,6 @@ mod desktop_glue;
 
 pub struct HomeView {
     notices: crate::desktop::notify::NoticeTracker,
-    user_stop: bool,
     store: Entity<ConfigStore>,
     logs: Entity<LogStore>,
     config_revision: u64,
@@ -757,7 +757,6 @@ impl HomeView {
             let clears = store.read(cx).credential_clears();
             if clears != this.credential_clears {
                 this.credential_clears = clears;
-                this.user_stop = true;
                 this.worker.clear_credentials(false);
             }
             this.apply_config(&store, cx);
@@ -821,7 +820,6 @@ impl HomeView {
 
         Self {
             notices: Default::default(),
-            user_stop: false,
             store,
             logs,
             config_revision,
@@ -1032,7 +1030,9 @@ impl HomeView {
             events,
         } = update;
         let latest_error_event = events.iter().rev().find_map(|event| match event {
-            EngineEvent::Error(message) => Some(message.clone()),
+            EngineEvent::Error(message) | EngineEvent::SudoAuthFailed(message) => {
+                Some(message.clone())
+            }
             _ => None,
         });
         let home_events = &mut self.events;
@@ -1130,18 +1130,15 @@ impl HomeView {
                     window.focus(&self.address.focus, cx);
                     return;
                 }
-                self.user_stop = false;
-                self.notices.reset_failure();
+                self.notices.begin_attempt();
                 self.worker.connect();
                 window.focus(&self.root_focus, cx);
             }
             Some(PrimaryCommand::Disconnect) => {
-                self.user_stop = true;
                 self.worker.disconnect();
                 window.focus(&self.root_focus, cx);
             }
             Some(PrimaryCommand::CancelAuth) => {
-                self.user_stop = true;
                 self.worker.cancel_auth();
                 window.focus(&self.root_focus, cx);
             }
@@ -1358,7 +1355,6 @@ impl HomeView {
                 "Retry",
                 idle,
                 |this, _| {
-                    this.user_stop = true;
                     this.worker.retry();
                 },
                 cx,
@@ -1369,7 +1365,6 @@ impl HomeView {
                 "Re-authenticate (reconnects)",
                 true,
                 |this, _| {
-                    this.user_stop = true;
                     this.worker.extend_session();
                 },
                 cx,
@@ -1383,7 +1378,6 @@ impl HomeView {
                     idle,
                     |this, cx| {
                         this.clear_confirm = false;
-                        this.user_stop = true;
                         this.worker.clear_credentials(true);
                         cx.notify();
                     },
@@ -1445,7 +1439,6 @@ impl HomeView {
                         .cursor_pointer()
                         .hover(|this| this.border_color(theme::accent_line()))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.user_stop = true;
                             this.worker.switch_gateway(host.clone());
                             cx.notify();
                         }))
@@ -2819,7 +2812,6 @@ impl HomeView {
                                             !self.state().is_busy() && self.snapshot.installed,
                                             |this, cx| {
                                                 this.dismiss_notification(cx);
-                                                this.user_stop = true;
                                                 this.worker.retry();
                                             },
                                             cx,
@@ -4541,7 +4533,9 @@ mod tests {
         let change = events.apply_update(
             VpnState::WaitingSudo,
             Some(SudoPurpose::Connect),
-            &[EngineEvent::Error("incorrect password".to_string())],
+            &[EngineEvent::SudoAuthFailed(
+                "incorrect password".to_string(),
+            )],
             &mut logs,
         );
         assert_eq!(change, PromptChange::None);

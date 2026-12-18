@@ -180,6 +180,12 @@ pub enum EngineEvent {
     Connected,
     Disconnected,
     Error(String),
+    /// The password prompt rejected the credentials (or could not validate them). It belongs to the
+    /// open sudo prompt, so frontends must not surface it as a connection error.
+    SudoAuthFailed(String),
+    /// The user asked for a teardown (disconnect, cancel, retry, gateway switch, clear
+    /// credentials), so the tunnel going down is expected and must not be reported as a loss.
+    UserStop,
     Log(String),
     StateChanged(VpnState),
     SessionExpiring {
@@ -369,6 +375,7 @@ impl Engine {
             self.push_log("already connecting or disconnecting");
             return;
         }
+        self.events.push_back(EngineEvent::UserStop);
         match self.backend {
             Backend::Gpclient => self.start_gpclient_disconnect(),
             Backend::Official => self.start_official_disconnect(),
@@ -403,6 +410,7 @@ impl Engine {
         match self.connection.state() {
             VpnState::Connecting if self.connection.has_child() => {
                 if let Some(report) = self.connection.cancel_connecting() {
+                    self.events.push_back(EngineEvent::UserStop);
                     self.pending_connect_target = None;
                     self.sudo_inflight = None;
                     self.push_log("Connection cancelled");
@@ -424,6 +432,7 @@ impl Engine {
                 return;
             }
             VpnState::Connecting => {
+                self.events.push_back(EngineEvent::UserStop);
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
                 match self.backend {
@@ -455,12 +464,14 @@ impl Engine {
         let requested = self.connection.cancel_auth();
         if requested.is_none() && self.connection.auth_cancel_reason().is_none() {
             if self.connection.state() != previous {
+                self.events.push_back(EngineEvent::UserStop);
                 self.pending_connect_target = None;
                 self.push_log("Authentication cancelled");
                 self.sync_state();
             }
             return;
         }
+        self.events.push_back(EngineEvent::UserStop);
         self.push_log("Cancelling authentication...");
         self.sync_state();
     }
@@ -817,7 +828,7 @@ impl Engine {
                     Err(error) => {
                         self.push_log(format!("sudo authentication failed: {error}"));
                         self.snapshot.error = Some(error.clone());
-                        self.events.push_back(EngineEvent::Error(error));
+                        self.events.push_back(EngineEvent::SudoAuthFailed(error));
                     }
                 }
             }
@@ -1244,6 +1255,9 @@ impl Engine {
             gateway,
         };
         if self.connection.has_child() || state == VpnState::Connected {
+            if reason.is_user_initiated() {
+                self.events.push_back(EngineEvent::UserStop);
+            }
             self.lifecycle.after_teardown = Some(planned);
             self.push_log(format!(
                 "{}: disconnecting first, then signing in again",
@@ -1854,7 +1868,12 @@ mod tests {
         ));
 
         let events = engine.take_events();
-        assert!(events.contains(&EngineEvent::Error("incorrect password".to_string())));
+        assert!(events.contains(&EngineEvent::SudoAuthFailed(
+            "incorrect password".to_string()
+        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Error(_))));
         assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
         assert_eq!(
             engine.snapshot().error.as_deref(),
@@ -2004,6 +2023,7 @@ mod tests {
         assert!(events.contains(&EngineEvent::Log(
             "Cancelling authentication...".to_string()
         )));
+        assert!(events.contains(&EngineEvent::UserStop));
         assert!(!events
             .iter()
             .any(|event| matches!(event, EngineEvent::StateChanged(_))));
@@ -2896,6 +2916,68 @@ mod tests {
                 },
             ]
         );
+    }
+
+    fn assert_user_stop_precedes_teardown(events: &[EngineEvent]) {
+        let stop = events
+            .iter()
+            .position(|event| *event == EngineEvent::UserStop)
+            .expect("user stop event");
+        let teardown = events
+            .iter()
+            .position(|event| *event == EngineEvent::StateChanged(VpnState::Disconnecting))
+            .expect("teardown starts");
+        assert!(stop < teardown);
+    }
+
+    #[test]
+    fn user_teardowns_are_marked_as_user_stops() {
+        let (mut engine, _official) = connected_official_engine();
+        engine.take_events();
+        engine.disconnect();
+        assert_user_stop_precedes_teardown(&engine.take_events());
+
+        let (mut engine, official) = connected_official_engine();
+        official.set_connect_result(Err(BackendError::failed("no browser")));
+        engine.take_events();
+        engine.retry();
+        assert_user_stop_precedes_teardown(&engine.take_events());
+
+        let (mut engine, official) = connected_official_engine();
+        official.set_connect_result(Err(BackendError::failed("no browser")));
+        engine.take_events();
+        engine.extend_session();
+        assert_user_stop_precedes_teardown(&engine.take_events());
+
+        let (mut engine, official) = connected_official_engine();
+        official.set_connect_result(Err(BackendError::failed("no browser")));
+        official.set_clear_credentials_result(Ok(CredentialClearReport::default()));
+        engine.take_events();
+        engine.clear_credentials_and_retry();
+        assert_user_stop_precedes_teardown(&engine.take_events());
+    }
+
+    #[test]
+    fn switch_gateway_teardown_is_marked_as_a_user_stop() {
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        gpclient.set_gpclient_auth_result(Err(BackendError::failed("no browser")));
+        engine.connection.connected();
+        engine.sync_state();
+        engine.take_events();
+
+        engine.switch_gateway("gw2.example.com");
+        assert_user_stop_precedes_teardown(&engine.take_events());
+    }
+
+    #[test]
+    fn tunnel_drops_and_automatic_reconnects_are_not_user_stops() {
+        let (mut engine, _official) = connected_official_engine();
+        engine.config.session.auto_reconnect = true;
+        engine.take_events();
+
+        let events = drop_tunnel(&mut engine);
+        assert!(!events.contains(&EngineEvent::UserStop));
+        assert!(engine.snapshot().reconnect.is_some());
     }
 
     #[test]

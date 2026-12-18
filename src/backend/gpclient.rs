@@ -4,7 +4,9 @@ use crate::backend::{
     clean_output, lines, plain_command, run_controlled_child, AuthResult, Backend, BackendError,
     ControlledError, GpclientEarlyExit, GpclientStart, Snapshot, VpnBackend,
 };
-use crate::config::{ClientOs, ConnectMode, ConnectTarget, ConnectionOptions, KnownGateway};
+use crate::config::{
+    AuthBrowser, ClientOs, ConnectMode, ConnectTarget, ConnectionOptions, CscMode, KnownGateway,
+};
 use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
 use crate::options::expand_home;
 use crate::platform::{
@@ -784,7 +786,12 @@ fn gpauth_failure(stdout: &str) -> Option<String> {
 }
 
 pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
-    let mut args = vec![target.host.trim().to_string(), "--browser".to_string()];
+    let mut args = vec![target.host.trim().to_string()];
+    if target.options.browser == AuthBrowser::Auto {
+        args.push("--browser".to_string());
+    } else {
+        args.push(format!("--browser={}", target.options.browser.as_arg()));
+    }
     if target.mode == ConnectMode::Gateway {
         args.push("--gateway".to_string());
     }
@@ -795,6 +802,9 @@ pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
     push_shared_option_args(&mut args, &target.options);
     if target.options.ignore_tls_errors {
         args.push("--ignore-tls-errors".to_string());
+    }
+    if target.options.fix_openssl {
+        args.push("--fix-openssl".to_string());
     }
     args
 }
@@ -880,7 +890,7 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
             // portal so that login reuses the browser's SSO session; otherwise
             // gpclient opens its own embedded WebKit window with an empty cookie
             // jar and Okta asks for credentials again.
-            args.push("--browser=auto".to_string());
+            args.push(format!("--browser={}", options.browser.as_arg()));
             let gateway = options.selected_gateway.trim();
             if gateway.is_empty() {
                 // Without a gateway selection prompt (stdin carries the
@@ -914,6 +924,30 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
     if options.no_dtls {
         args.push("--no-dtls".to_string());
     }
+    if options.disable_ipv6 {
+        args.push("--disable-ipv6".to_string());
+    }
+    if options.no_xmlpost {
+        args.push("--no-xmlpost".to_string());
+    }
+    let local_hostname = options.local_hostname.trim();
+    if !local_hostname.is_empty() {
+        args.push(format!("--local-hostname={local_hostname}"));
+    }
+    let interface = options.interface.trim();
+    if !interface.is_empty() {
+        args.push(format!("--interface={interface}"));
+    }
+    let vpnc_script = options.vpnc_script.trim();
+    if !vpnc_script.is_empty() {
+        args.push(format!("--script={}", expand_home(vpnc_script)));
+    }
+    if options.csc != CscMode::Auto {
+        args.push(format!("--csc={}", options.csc.as_arg()));
+    }
+    if options.verbose {
+        args.push("-v".to_string());
+    }
     if !target.username.trim().is_empty() {
         args.push("--user".to_string());
         args.push(target.username.trim().to_string());
@@ -922,7 +956,11 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
     if target.mode == ConnectMode::Gateway {
         // `--browser` takes an optional value. Put it after the positional
         // server so clap cannot mistake the gateway host for a browser name.
-        args.push("--browser".to_string());
+        if options.browser == AuthBrowser::Auto {
+            args.push("--browser".to_string());
+        } else {
+            args.push(format!("--browser={}", options.browser.as_arg()));
+        }
     }
     args
 }

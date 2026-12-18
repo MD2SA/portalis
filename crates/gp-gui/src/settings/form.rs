@@ -88,6 +88,10 @@ impl Field {
                 OptionField::Mtu => Field::Mtu,
                 OptionField::DpdInterval => Field::DpdInterval,
                 OptionField::ReconnectTimeout => Field::ReconnectTimeout,
+                // TODO(ui): dedicated field
+                OptionField::LocalHostname | OptionField::Interface | OptionField::VpncScript => {
+                    Field::ExtraArgs
+                }
                 OptionField::ExtraArgs => Field::ExtraArgs,
             },
         }
@@ -113,11 +117,14 @@ pub(super) struct ConnectionForm {
     pub(super) no_dtls: bool,
     extra_args: TextField,
     pub(super) selected_gateway: String,
+    // Options without form controls yet; preserved until dedicated fields exist.
+    preserved_options: OptionsDraft,
 }
 
 impl ConnectionForm {
     pub(super) fn from_draft(draft: ConnectionDraft) -> Self {
         let options = draft.options;
+        let preserved_options = options.clone();
         Self {
             portal: TextField::new(draft.portal),
             username: TextField::new(draft.username),
@@ -137,11 +144,13 @@ impl ConnectionForm {
             no_dtls: options.no_dtls,
             extra_args: TextField::new(options.extra_args),
             selected_gateway: options.selected_gateway,
+            preserved_options,
         }
     }
 
     pub(super) fn apply_draft(&mut self, draft: ConnectionDraft) {
         let options = draft.options;
+        self.preserved_options = options.clone();
         self.portal.set(draft.portal);
         self.username.set(draft.username);
         self.gateway.set(draft.gateway);
@@ -221,6 +230,7 @@ impl ConnectionForm {
                 no_dtls: self.no_dtls,
                 extra_args: self.extra_args.value.clone(),
                 selected_gateway: self.selected_gateway.clone(),
+                ..self.preserved_options.clone()
             },
         }
     }

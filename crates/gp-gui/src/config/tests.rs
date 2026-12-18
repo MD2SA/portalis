@@ -264,7 +264,7 @@ fn profile_options_save_through_the_draft_and_keep_known_gateways() {
         dpd_interval: "".to_string(),
         reconnect_timeout: "60".to_string(),
         no_dtls: true,
-        extra_args: " --disable-ipv6   -v ".to_string(),
+        extra_args: " --some-flag   -q ".to_string(),
         selected_gateway: "gw1.example.com".to_string(),
         ..OptionsDraft::default()
     };
@@ -276,14 +276,61 @@ fn profile_options_save_through_the_draft_and_keep_known_gateways() {
     assert_eq!(saved.mtu, Some(1400));
     assert_eq!(saved.dpd_interval, None);
     assert_eq!(saved.reconnect_timeout, Some(60));
-    assert_eq!(saved.extra_args, vec!["--disable-ipv6", "-v"]);
+    assert_eq!(saved.extra_args, vec!["--some-flag", "-q"]);
     assert_eq!(saved.selected_gateway, "gw1.example.com");
     assert_eq!(saved.known_gateways, vec![gateway]);
 
     let reloaded = store.connection();
-    assert_eq!(reloaded.options.extra_args, "--disable-ipv6 -v");
+    assert_eq!(reloaded.options.extra_args, "--some-flag -q");
     assert_eq!(reloaded.options.mtu, "1400");
     assert!(!store.connection_is_dirty(&reloaded));
+}
+
+#[test]
+fn new_connection_options_save_through_the_store_and_reload() {
+    let (mut store, backend) = store(profile_config());
+    let mut next = draft("vpn.example.com");
+    next.options = OptionsDraft {
+        disable_ipv6: true,
+        no_xmlpost: true,
+        local_hostname: " host.example.com ".to_string(),
+        interface: " tun9 ".to_string(),
+        vpnc_script: " /opt/vpnc.sh ".to_string(),
+        csc: CscMode::Yes,
+        verbose: true,
+        browser: AuthBrowser::Firefox,
+        fix_openssl: true,
+        auth_method: AuthMethod::Password,
+        ..OptionsDraft::default()
+    };
+    store.save_connection(&next).unwrap();
+
+    let saved = backend.config().options();
+    assert!(saved.disable_ipv6);
+    assert!(saved.no_xmlpost);
+    assert_eq!(saved.local_hostname, "host.example.com");
+    assert_eq!(saved.interface, "tun9");
+    assert_eq!(saved.vpnc_script, "/opt/vpnc.sh");
+    assert_eq!(saved.csc, CscMode::Yes);
+    assert!(saved.verbose);
+    assert_eq!(saved.browser, AuthBrowser::Firefox);
+    assert!(saved.fix_openssl);
+    assert_eq!(saved.auth_method, AuthMethod::Password);
+
+    let reloaded = ConfigStore::with_backend(Arc::new(backend.clone()));
+    let persisted = reloaded.config().options();
+    assert_eq!(persisted, saved);
+    let draft = reloaded.connection();
+    assert!(draft.options.disable_ipv6);
+    assert!(draft.options.no_xmlpost);
+    assert_eq!(draft.options.local_hostname, "host.example.com");
+    assert_eq!(draft.options.interface, "tun9");
+    assert_eq!(draft.options.vpnc_script, "/opt/vpnc.sh");
+    assert_eq!(draft.options.csc, CscMode::Yes);
+    assert!(draft.options.verbose);
+    assert_eq!(draft.options.browser, AuthBrowser::Firefox);
+    assert!(draft.options.fix_openssl);
+    assert_eq!(draft.options.auth_method, AuthMethod::Password);
 }
 
 #[test]

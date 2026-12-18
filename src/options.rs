@@ -30,13 +30,24 @@ const RESERVED_ARGS: &[&str] = &[
     "--user",
     "-u",
     "--key-password",
+    "-p",
     "--hip",
     "--hip-user",
     "--certificate",
     "-c",
     "--sslkey",
     "-k",
-    "-p",
+    "--os",
+    "--client-version",
+    "--mtu",
+    "-m",
+    "--force-dpd",
+    "--reconnect-timeout",
+    "--no-dtls",
+    "--ignore-tls-errors",
+    "--fix-openssl",
+    "--script-tun",
+    "-S",
     "-h",
     "--help",
     "--disable-ipv6",
@@ -497,6 +508,19 @@ impl ConnectionOptions {
                     format!("'{arg}' is not an option. Each extra argument must start with '-'; pass values as --option=value."),
                 ));
             }
+            if let Some(shorts) = arg.strip_prefix('-') {
+                if !shorts.starts_with('-') {
+                    if !shorts.is_empty() && shorts.chars().all(|ch| ch == 'v' || ch == 'q') {
+                        continue;
+                    }
+                    return Err(OptionError::new(
+                        OptionField::ExtraArgs,
+                        format!(
+                            "'{arg}' is managed by Portalis and cannot be passed as an extra argument."
+                        ),
+                    ));
+                }
+            }
             if RESERVED_ARGS.contains(&flag_name(arg)) {
                 return Err(OptionError::new(
                     OptionField::ExtraArgs,
@@ -718,6 +742,50 @@ mod tests {
             ..ConnectionOptions::default()
         };
         assert!(options.validate().is_err());
+    }
+
+    #[test]
+    fn extra_args_reject_attached_short_options_and_manage_new_flags() {
+        for bad in [
+            "-s/tmp/evil.sh",
+            "-vs/tmp/evil.sh",
+            "-psecret",
+            "-i/tun0",
+            "-gGW",
+            "-ualice",
+            "-cfile",
+            "-kfile",
+            "--script-tun",
+            "-S",
+            "--os=Windows",
+            "--client-version=6.2.4-49",
+            "--mtu=1400",
+            "-m1400",
+            "--force-dpd=10",
+            "--reconnect-timeout=30",
+            "--no-dtls",
+            "--ignore-tls-errors",
+            "--fix-openssl",
+        ] {
+            let options = ConnectionOptions {
+                extra_args: vec![bad.to_string()],
+                ..ConnectionOptions::default()
+            };
+            let error = options.validate().unwrap_err();
+            assert_eq!(error.field, OptionField::ExtraArgs, "{bad}");
+            assert!(
+                error.message.contains("managed by Portalis"),
+                "{bad}: {}",
+                error.message
+            );
+        }
+
+        let options = ConnectionOptions {
+            extra_args: split_extra_args("-v -vv -q --hidpi"),
+            ..ConnectionOptions::default()
+        };
+        assert_eq!(options.extra_args, vec!["-v", "-vv", "-q", "--hidpi"]);
+        assert!(options.validate().is_ok());
     }
 
     #[test]

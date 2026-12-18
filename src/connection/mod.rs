@@ -31,6 +31,15 @@ pub struct SudoRequest {
     pub cookie: Option<String>,
 }
 
+impl Drop for SudoRequest {
+    fn drop(&mut self) {
+        if let Some(mut s) = self.cookie.take() {
+            let mut b = std::mem::take(&mut s).into_bytes();
+            b.fill(0);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CancelReport {
     pub survivors: Vec<ProcessIdentity>,
@@ -56,6 +65,17 @@ enum Phase {
     Connected,
     Disconnecting,
     Failed,
+}
+
+impl Drop for Phase {
+    fn drop(&mut self) {
+        if let Phase::WaitingSudo { cookie, .. } = self {
+            if let Some(mut s) = cookie.take() {
+                let mut b = std::mem::take(&mut s).into_bytes();
+                b.fill(0);
+            }
+        }
+    }
 }
 
 pub struct Connection {
@@ -321,21 +341,22 @@ impl Connection {
     }
 
     pub fn cancel_sudo(&mut self) -> Option<SudoAction> {
-        let SudoRequest { action, cookie } = self.take_sudo_request()?;
+        let mut request = self.take_sudo_request()?;
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
-        if let Some(cookie) = cookie {
-            let mut bytes = cookie.into_bytes();
-            bytes.fill(0);
+        let action = request.action;
+        if let Some(mut s) = request.cookie.take() {
+            let mut b = std::mem::take(&mut s).into_bytes();
+            b.fill(0);
         }
         Some(action)
     }
 
     pub fn take_sudo_request(&mut self) -> Option<SudoRequest> {
-        let Phase::WaitingSudo { action, cookie } = &self.phase else {
+        let Phase::WaitingSudo { action, cookie } = &mut self.phase else {
             return None;
         };
         let action = *action;
-        let cookie = cookie.clone();
+        let cookie = cookie.take();
         self.next_epoch();
         self.phase = match action {
             SudoAction::Connect => {

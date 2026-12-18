@@ -220,6 +220,7 @@ fn maps_new_connection_options_onto_gpclient_and_gpauth_args() {
         gpclient_connect_args_for(&portal, None),
         vec![
             "--ignore-tls-errors",
+            "--fix-openssl",
             "connect",
             "--cookie-on-stdin",
             "--browser=chrome",
@@ -250,6 +251,7 @@ fn maps_new_connection_options_onto_gpclient_and_gpauth_args() {
         gpclient_connect_args_for(&gateway, None),
         vec![
             "--ignore-tls-errors",
+            "--fix-openssl",
             "connect",
             "--cookie-on-stdin",
             "--as-gateway",
@@ -334,7 +336,7 @@ fn firefox_browser_and_openssl_fix_are_plumbed() {
 
     let gpclient = gpclient_connect_args_for(&direct, None);
     assert!(gpclient.contains(&"--browser=firefox".to_string()));
-    assert!(!gpclient.iter().any(|arg| arg.contains("fix-openssl")));
+    assert!(gpclient.contains(&"--fix-openssl".to_string()));
     let gpauth = gpauth_args(&direct);
     assert!(gpauth.contains(&"--browser=firefox".to_string()));
     let ignore = gpauth
@@ -351,6 +353,25 @@ fn firefox_browser_and_openssl_fix_are_plumbed() {
     assert!(!gpclient_connect_args_for(&portal, None)
         .iter()
         .any(|arg| arg.contains("fix-openssl")));
+}
+
+#[test]
+fn fix_openssl_is_a_top_level_gpclient_flag_before_connect() {
+    let mut direct = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+    direct.options.ignore_tls_errors = true;
+    direct.options.fix_openssl = true;
+    let args = gpclient_connect_args_for(&direct, None);
+    assert_eq!(
+        &args[..3],
+        ["--ignore-tls-errors", "--fix-openssl", "connect"]
+    );
+    assert!(is_gpclient_tunnel_cmdline(
+        gpclient_args(&direct).join("\0").as_bytes()
+    ));
+
+    direct.options.ignore_tls_errors = false;
+    let args = gpclient_connect_args_for(&direct, None);
+    assert_eq!(&args[..2], ["--fix-openssl", "connect"]);
 }
 
 #[test]
@@ -871,10 +892,22 @@ fn gpclient_auth_success_runs_gpauth_and_probes_sudo_ready() {
 
 #[test]
 fn sudo_probe_args_match_connect_shape() {
-    assert_eq!(sudo_probe_args(false), ["connect", "--help"]);
+    let mut options = ConnectionOptions::default();
+    assert_eq!(sudo_probe_args(&options), ["connect", "--help"]);
+    options.ignore_tls_errors = true;
     assert_eq!(
-        sudo_probe_args(true),
+        sudo_probe_args(&options),
         ["--ignore-tls-errors", "connect", "--help"]
+    );
+    options.fix_openssl = true;
+    assert_eq!(
+        sudo_probe_args(&options),
+        ["--ignore-tls-errors", "--fix-openssl", "connect", "--help"]
+    );
+    options.ignore_tls_errors = false;
+    assert_eq!(
+        sudo_probe_args(&options),
+        ["--fix-openssl", "connect", "--help"]
     );
 }
 

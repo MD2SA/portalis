@@ -347,14 +347,13 @@ impl GpclientBackend {
         if control.is_cancelled() {
             return Err(BackendError::Cancelled);
         }
-        let ignore_tls = target.options.ignore_tls_errors;
-        let sudo_ready = self.sudo_connect_ready_for(ignore_tls);
-        if !sudo_ready && ignore_tls {
-            logs.push(
-                "passwordless sudo not available for `gpclient --ignore-tls-errors connect`; \
-                 a sudoers rule must allow `gpclient --ignore-tls-errors connect *`"
-                    .to_string(),
-            );
+        let sudo_ready = self.sudo_connect_ready_for(&target.options);
+        if !sudo_ready && (!top_level_flags(&target.options).is_empty()) {
+            let flags = top_level_flags(&target.options).join(" ");
+            logs.push(format!(
+                "passwordless sudo not available for `gpclient {flags} connect`; \
+                 a sudoers rule must allow `gpclient {flags} connect *`"
+            ));
         }
         if control.is_cancelled() {
             return Err(BackendError::Cancelled);
@@ -367,15 +366,15 @@ impl GpclientBackend {
     }
 
     pub fn sudo_connect_ready(&self) -> bool {
-        self.sudo_connect_ready_for(false)
+        self.sudo_connect_ready_for(&ConnectionOptions::default())
     }
 
     /// Probe sudo with the same argv shape the real connect will use.
-    pub fn sudo_connect_ready_for(&self, ignore_tls_errors: bool) -> bool {
+    pub fn sudo_connect_ready_for(&self, options: &ConnectionOptions) -> bool {
         let Ok(binary) = self.resolve_gpclient() else {
             return false;
         };
-        let args = sudo_probe_args(ignore_tls_errors);
+        let args = sudo_probe_args(options);
         self.platform.privileges.probe_ready(&binary, &args)
     }
 
@@ -451,7 +450,7 @@ impl GpclientBackend {
             let log = log_tail_from(&log_path, 20);
             // Ask sudo again instead of parsing its (possibly localized)
             // message.
-            let needs_sudo = !status.success() && !self.sudo_connect_ready();
+            let needs_sudo = !status.success() && !self.sudo_connect_ready_for(&target.options);
             return Ok(GpclientStart::EarlyExit(GpclientEarlyExit {
                 status,
                 log,
@@ -669,8 +668,8 @@ impl VpnBackend for GpclientBackend {
         GpclientBackend::sudo_connect_ready(self)
     }
 
-    fn sudo_connect_ready_for(&self, ignore_tls_errors: bool) -> bool {
-        GpclientBackend::sudo_connect_ready_for(self, ignore_tls_errors)
+    fn sudo_connect_ready_for(&self, options: &ConnectionOptions) -> bool {
+        GpclientBackend::sudo_connect_ready_for(self, options)
     }
 
     fn describe_gpauth(&self, target: &ConnectTarget) -> String {
@@ -856,13 +855,24 @@ fn current_username() -> Option<String> {
     }
 }
 
-// The top-level `--ignore-tls-errors` flag must precede `connect`; narrow sudoers rules like
-// `gpclient connect *` do not match that command line.
-fn sudo_probe_args(ignore_tls_errors: bool) -> Vec<String> {
-    let mut args = Vec::new();
-    if ignore_tls_errors {
-        args.push("--ignore-tls-errors".to_string());
+// Top-level flags must precede `connect`; narrow sudoers rules like `gpclient connect *` do not
+// match that command line.
+fn top_level_flags(options: &ConnectionOptions) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if options.ignore_tls_errors {
+        flags.push("--ignore-tls-errors");
     }
+    if options.fix_openssl {
+        flags.push("--fix-openssl");
+    }
+    flags
+}
+
+fn sudo_probe_args(options: &ConnectionOptions) -> Vec<String> {
+    let mut args: Vec<String> = top_level_flags(options)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     args.push("connect".to_string());
     args.push("--help".to_string());
     args
@@ -874,10 +884,10 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
 
 fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -> Vec<String> {
     let options = &target.options;
-    let mut args = Vec::new();
-    if options.ignore_tls_errors {
-        args.push("--ignore-tls-errors".to_string());
-    }
+    let mut args: Vec<String> = top_level_flags(options)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     args.push("connect".to_string());
     // Validated by `ConnectionOptions::validate`: every entry is a single
     // option token, never a positional or a flag the flow manages.

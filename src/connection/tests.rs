@@ -153,6 +153,20 @@ fn take_sudo_request_outside_waiting_sudo_preserves_the_phase() {
 }
 
 #[test]
+fn cancel_sudo_clears_pending_cookie_and_take_moves_it() {
+    let mut connection = Connection::new(VpnState::Disconnected);
+    connection.begin_waiting_sudo(SudoAction::Connect, Some("cookie".to_string()));
+    let mut request = connection.take_sudo_request().expect("sudo request");
+    assert_eq!(request.cookie.take().as_deref(), Some("cookie"));
+    assert!(connection.take_sudo_request().is_none());
+
+    connection.begin_waiting_sudo(SudoAction::Disconnect, Some("pending".to_string()));
+    assert_eq!(connection.cancel_sudo(), Some(SudoAction::Disconnect));
+    assert!(connection.take_sudo_request().is_none());
+    assert_eq!(connection.state(), VpnState::Connected);
+}
+
+#[test]
 fn cancelling_auth_waits_for_the_worker_before_changing_state() {
     let mut connection = Connection::new(VpnState::Disconnected);
     let (epoch, control) = connection.begin_auth();

@@ -11,7 +11,7 @@ pub use fake::FakeBackend;
 pub use gpclient::GpclientBackend;
 pub use official::OfficialBackend;
 
-use crate::config::ConnectTarget;
+use crate::config::{ConnectTarget, ConnectionOptions};
 use crate::connection::{AuthControl, ProcessIdentity};
 use crate::platform::{EnvSnapshot, ManagedChild, Platform, ToolId};
 use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
@@ -136,13 +136,24 @@ impl Snapshot {
 }
 
 /// Gpclient browser authentication result.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthResult {
     pub cookie: String,
     pub logs: Vec<String>,
     // Probed in the worker so message handling never waits on sudo.
     /// Whether `sudo -n gpclient connect` can run without a password prompt.
     pub sudo_ready: bool,
+}
+
+impl fmt::Debug for AuthResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AuthResult")
+            .field("cookie", &"<redacted>")
+            .field("logs", &self.logs)
+            .field("sudo_ready", &self.sudo_ready)
+            .finish()
+    }
 }
 
 /// Result of launching the background tunnel.
@@ -319,7 +330,7 @@ pub trait VpnBackend: Send + Sync {
         false
     }
 
-    fn sudo_connect_ready_for(&self, _ignore_tls_errors: bool) -> bool {
+    fn sudo_connect_ready_for(&self, _options: &ConnectionOptions) -> bool {
         self.sudo_connect_ready()
     }
 
@@ -955,6 +966,20 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(output.stdout, b"out");
         assert_eq!(output.stderr, b"err");
+    }
+
+    #[test]
+    fn auth_result_debug_redacts_cookie() {
+        let result = AuthResult {
+            cookie: "super-secret".to_string(),
+            logs: vec!["log".to_string()],
+            sudo_ready: true,
+        };
+        let debug = format!("{result:?}");
+        assert!(debug.contains("cookie: \"<redacted>\""), "{debug}");
+        assert!(!debug.contains("super-secret"), "{debug}");
+        assert!(debug.contains("log"), "{debug}");
+        assert!(debug.contains("sudo_ready: true"), "{debug}");
     }
 
     #[test]

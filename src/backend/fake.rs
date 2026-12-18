@@ -4,7 +4,7 @@ use crate::backend::{
     AuthResult, Backend, BackendError, BackendPreference, Details, GpclientStart, Snapshot,
     VpnBackend,
 };
-use crate::config::ConnectTarget;
+use crate::config::{ConnectTarget, ConnectionOptions};
 use crate::connection::AuthControl;
 use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
 use std::path::PathBuf;
@@ -387,6 +387,10 @@ impl VpnBackend for FakeBackend {
 
     fn sudo_connect_ready(&self) -> bool {
         self.record(FakeCall::SudoConnectReady).sudo_connect_ready
+    }
+
+    fn sudo_connect_ready_for(&self, _options: &ConnectionOptions) -> bool {
+        self.sudo_connect_ready()
     }
 
     fn describe_gpauth(&self, target: &ConnectTarget) -> String {

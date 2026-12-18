@@ -249,6 +249,7 @@ struct Migration {
     changed: bool,
     legacy_migrated: bool,
     legacy_discarded: Vec<&'static str>,
+    migrated_extra_args: usize,
     dropped_profiles: usize,
     duplicate_profiles: usize,
     lost_profiles: bool,
@@ -264,6 +265,12 @@ impl Migration {
             notes.push(format!(
                 "ignored legacy {} because servers are defined",
                 self.legacy_discarded.join("/")
+            ));
+        }
+        if self.migrated_extra_args > 0 {
+            notes.push(format!(
+                "moved {} legacy extra argument(s) into connection options",
+                self.migrated_extra_args
             ));
         }
         if self.dropped_profiles > 0 {
@@ -287,6 +294,109 @@ impl Migration {
             notes.join("; ")
         }
     }
+}
+
+fn parse_csc_mode(value: &str) -> Option<CscMode> {
+    match value {
+        "auto" => Some(CscMode::Auto),
+        "yes" => Some(CscMode::Yes),
+        "no" => Some(CscMode::No),
+        _ => None,
+    }
+}
+
+fn migrate_extra_args(options: &mut ConnectionOptions) -> usize {
+    let legacy = std::mem::take(&mut options.extra_args);
+    let mut remaining = Vec::new();
+    let mut migrated = 0;
+    let mut iter = legacy.into_iter().peekable();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--disable-ipv6" => {
+                options.disable_ipv6 = true;
+                migrated += 1;
+            }
+            "--no-xmlpost" => {
+                options.no_xmlpost = true;
+                migrated += 1;
+            }
+            "-v" => {
+                options.verbose = true;
+                migrated += 1;
+            }
+            "--local-hostname" => {
+                if let Some(value) = iter.peek().filter(|value| !value.starts_with('-')) {
+                    options.local_hostname = value.clone();
+                    iter.next();
+                    migrated += 1;
+                } else {
+                    remaining.push(arg);
+                }
+            }
+            "--interface" => {
+                if let Some(value) = iter.peek().filter(|value| !value.starts_with('-')) {
+                    options.interface = value.clone();
+                    iter.next();
+                    migrated += 1;
+                } else {
+                    remaining.push(arg);
+                }
+            }
+            "--script" => {
+                if let Some(value) = iter.peek().filter(|value| !value.starts_with('-')) {
+                    options.vpnc_script = value.clone();
+                    iter.next();
+                    migrated += 1;
+                } else {
+                    remaining.push(arg);
+                }
+            }
+            "--csc" => {
+                if let Some(mode) = iter.peek().and_then(|value| parse_csc_mode(value)) {
+                    options.csc = mode;
+                    iter.next();
+                    migrated += 1;
+                } else {
+                    remaining.push(arg);
+                }
+            }
+            _ => {
+                if let Some(value) = arg.strip_prefix("--local-hostname=") {
+                    if !value.is_empty() {
+                        options.local_hostname = value.to_string();
+                        migrated += 1;
+                    } else {
+                        remaining.push(arg);
+                    }
+                } else if let Some(value) = arg.strip_prefix("--interface=") {
+                    if !value.is_empty() {
+                        options.interface = value.to_string();
+                        migrated += 1;
+                    } else {
+                        remaining.push(arg);
+                    }
+                } else if let Some(value) = arg.strip_prefix("--script=") {
+                    if !value.is_empty() {
+                        options.vpnc_script = value.to_string();
+                        migrated += 1;
+                    } else {
+                        remaining.push(arg);
+                    }
+                } else if let Some(value) = arg.strip_prefix("--csc=") {
+                    if let Some(mode) = parse_csc_mode(value) {
+                        options.csc = mode;
+                        migrated += 1;
+                    } else {
+                        remaining.push(arg);
+                    }
+                } else {
+                    remaining.push(arg);
+                }
+            }
+        }
+    }
+    options.extra_args = remaining;
+    migrated
 }
 
 impl Config {
@@ -594,6 +704,21 @@ impl Config {
         {
             self.active = self.profiles[0].name.clone();
             report.changed = true;
+        }
+
+        for profile in &mut self.profiles {
+            let migrated = migrate_extra_args(&mut profile.options);
+            if migrated > 0 {
+                report.migrated_extra_args += migrated;
+                report.changed = true;
+            }
+        }
+        if let Some(manual) = &mut self.manual {
+            let migrated = migrate_extra_args(&mut manual.options);
+            if migrated > 0 {
+                report.migrated_extra_args += migrated;
+                report.changed = true;
+            }
         }
 
         self.legacy_portal.clear();

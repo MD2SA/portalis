@@ -122,9 +122,11 @@ impl ksni::Tray for GpTray {
         }
     }
 
-    // Hosts prefer a non-empty name over the pixmap, so an empty name selects the fallback.
+    // Hosts prefer a non-empty name over the pixmap, so an empty name selects the pixmap. The
+    // themed app icon carries no state, so only the idle state uses it; the others keep the
+    // coloured pixmaps that show the tunnel state at a glance.
     fn icon_name(&self) -> String {
-        if app_icon_installed() {
+        if self.uses_app_icon() {
             APP_ICON.to_string()
         } else {
             String::new()
@@ -132,7 +134,7 @@ impl ksni::Tray for GpTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        if app_icon_installed() {
+        if self.uses_app_icon() {
             return Vec::new();
         }
         icons(TrayIconKind::for_state(self.model.state)).to_vec()
@@ -292,9 +294,15 @@ pub fn spawn() -> Receiver<TraySpawn> {
 /// How long startup waits for the tray before deciding whether Home can start hidden.
 pub const STARTUP_WAIT: Duration = Duration::from_millis(1500);
 
-/// Packaging installs only this one icon (hicolor), so every state shares it; the error state
-/// still switches to the attention pixmap.
+/// The hicolor app icon installed by packaging; used for the idle tray state only.
 const APP_ICON: &str = "portalis";
+
+impl GpTray {
+    fn uses_app_icon(&self) -> bool {
+        TrayIconKind::for_state(self.model.state) == TrayIconKind::Disconnected
+            && app_icon_installed()
+    }
+}
 
 fn app_icon_installed() -> bool {
     static INSTALLED: OnceLock<bool> = OnceLock::new();

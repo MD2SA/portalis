@@ -243,6 +243,8 @@ impl ConfigBackend for DiskConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewaySelection {
     profile: Option<String>,
+    portal: String,
+    mode: ConnectMode,
     gateway: String,
 }
 
@@ -254,7 +256,9 @@ pub fn gateway_to_switch_to(
     can_switch: bool,
 ) -> Option<String> {
     let host = normalize_server(&next.gateway);
-    let same_connection = previous.profile == next.profile;
+    let same_connection = previous.profile == next.profile
+        && previous.mode == next.mode
+        && normalize_server(&previous.portal).eq_ignore_ascii_case(&normalize_server(&next.portal));
     let changed = !normalize_server(&previous.gateway).eq_ignore_ascii_case(&host);
     let already_live = normalize_server(live).eq_ignore_ascii_case(&host);
     (can_switch && same_connection && changed && !host.is_empty() && !already_live).then_some(host)
@@ -297,6 +301,8 @@ impl ConfigStore {
     pub fn gateway_selection(&self) -> GatewaySelection {
         GatewaySelection {
             profile: self.view.profile.clone(),
+            portal: self.view.portal.clone(),
+            mode: self.view.config().mode(),
             gateway: self.view.config().options().selected_gateway,
         }
     }

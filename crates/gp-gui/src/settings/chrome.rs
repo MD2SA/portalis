@@ -208,7 +208,22 @@ impl SettingsView {
                 .text_color(theme::success())
                 .child(ui::icon("icons/check.svg", 11.0, theme::success()))
                 .child("MIT licensed"),
-            _ => ui::coming_pill("Next wave").mt(px(5.0)),
+            Section::General | Section::License => div()
+                .mt(px(5.0))
+                .h(px(25.0))
+                .px(px(9.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .rounded_full()
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::surface())
+                .text_size(px(10.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme::muted())
+                .child(ui::icon("icons/info.svg", 11.0, theme::muted()))
+                .child("Read-only"),
         }
     }
 

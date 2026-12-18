@@ -133,22 +133,3 @@ pub fn read_only_value(value: impl Into<SharedString>, max_width: f32) -> Div {
         .truncate()
         .child(value.into())
 }
-
-/// A neutral label for a disabled or not-yet-wired capability.
-pub fn coming_pill(label: &'static str) -> Div {
-    div()
-        .h(px(22.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::border())
-        .bg(theme::surface_raised())
-        .text_size(px(9.5))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(theme::muted())
-        .child(dot(4.0, theme::warning()))
-        .child(label)
-}

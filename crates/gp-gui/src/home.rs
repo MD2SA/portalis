@@ -742,6 +742,10 @@ impl HomeView {
         self.state() == VpnState::Connected
     }
 
+    pub(crate) fn logs(&self) -> Entity<LogStore> {
+        self.logs.clone()
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let has_notice = self.store.read(cx).notice().is_some();
         let help_color = if has_notice || self.snapshot.error.is_some() {

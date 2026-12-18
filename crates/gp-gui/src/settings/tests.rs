@@ -68,18 +68,18 @@ fn only_profile_pages_advertise_an_editable_config() {
         }
     }
 
-    assert_eq!(Section::About.access(), SectionAccess::ReadOnly);
-    assert_eq!(
-        Section::About.access().footer_message(),
-        "Read-only in this wave"
-    );
-
-    for section in [Section::General, Section::License] {
-        assert_eq!(section.access(), SectionAccess::Planned);
-        assert_eq!(section.access().sidebar_label(), "Planned for a later wave");
+    assert_eq!(SectionAccess::ReadOnly.sidebar_label(), "No profile edits");
+    for section in [Section::General, Section::License, Section::About] {
+        assert_eq!(section.access(), SectionAccess::ReadOnly);
+        assert_ne!(
+            section.access().sidebar_label(),
+            "Real config · editable",
+            "{} must not look editable",
+            section.label()
+        );
         assert!(section
             .access()
             .footer_message()
-            .contains("Planned for a later wave"));
+            .contains("does not edit the active connection profile"));
     }
 }

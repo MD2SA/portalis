@@ -879,7 +879,6 @@ impl HomeView {
             &self.snapshot.details.gateway,
             can_switch,
         ) {
-            self.user_stop = true;
             self.worker.switch_gateway(host);
         }
         cx.notify();

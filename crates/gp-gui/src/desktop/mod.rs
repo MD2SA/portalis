@@ -186,6 +186,19 @@ fn home(cx: &App) -> Entity<HomeView> {
     cx.global::<Desktop>().home.clone()
 }
 
+/// Open the Logs window using the shared log history owned by Home.
+pub fn open_logs(cx: &mut App) -> bool {
+    let logs = cx
+        .try_global::<Desktop>()
+        .map(|desktop| desktop.home.read(cx).logs());
+    if let Some(logs) = logs {
+        crate::open_logs(cx, logs);
+        true
+    } else {
+        false
+    }
+}
+
 /// Open Home, or raise it if it is already open.
 pub fn show_home(cx: &mut App) {
     let (home, window) = {

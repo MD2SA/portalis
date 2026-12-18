@@ -74,7 +74,7 @@ impl Section {
         match self {
             Section::General => "Appearance, launch behaviour and diagnostics.",
             Section::Connection => {
-                "Edit the current connection. Saves go to the same file as the TUI."
+                "Edit the current connection. Saves go to the portalis config file."
             }
             Section::Hip => "Device posture reported to gateways that require it (per profile).",
             Section::Authentication => {
@@ -103,8 +103,7 @@ impl Section {
             Section::Connection | Section::Hip | Section::Authentication | Section::Tls => {
                 SectionAccess::Editable
             }
-            Section::About => SectionAccess::ReadOnly,
-            Section::General | Section::License => SectionAccess::Planned,
+            Section::General | Section::License | Section::About => SectionAccess::ReadOnly,
         }
     }
 }
@@ -113,25 +112,20 @@ impl Section {
 enum SectionAccess {
     Editable,
     ReadOnly,
-    Planned,
 }
 
 impl SectionAccess {
     fn sidebar_label(self) -> &'static str {
         match self {
             SectionAccess::Editable => "Real config · editable",
-            SectionAccess::ReadOnly => "Read-only in this wave",
-            SectionAccess::Planned => "Planned for a later wave",
+            SectionAccess::ReadOnly => "No profile edits",
         }
     }
 
     fn footer_message(self) -> &'static str {
         match self {
             SectionAccess::Editable => "Profile fields save to the portalis config file",
-            SectionAccess::ReadOnly => "Read-only in this wave",
-            SectionAccess::Planned => {
-                "Planned for a later wave · use the TUI until this category is wired"
-            }
+            SectionAccess::ReadOnly => "This page does not edit the active connection profile",
         }
     }
 
@@ -139,7 +133,6 @@ impl SectionAccess {
         match self {
             SectionAccess::Editable => theme::success(),
             SectionAccess::ReadOnly => theme::muted(),
-            SectionAccess::Planned => theme::warning(),
         }
     }
 }
@@ -461,10 +454,9 @@ impl SettingsView {
 
     fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match self.section {
-            Section::General => self
-                .general_page()
-                .child(crate::desktop::settings_ui::card(cx))
-                .child(self.session_card(cx)),
+            Section::General => crate::desktop::settings_ui::card(cx)
+                .child(self.session_card(cx))
+                .child(self.general_page(cx)),
             Section::Connection => self.connection_page(window, cx),
             Section::Hip => self.hip_page(window, cx),
             Section::Authentication => self.authentication_page(window, cx),

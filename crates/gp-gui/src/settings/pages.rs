@@ -1,22 +1,54 @@
 use super::*;
 
 impl SettingsView {
-    pub(super) fn general_page(&self) -> Div {
+    pub(super) fn general_page(&self, cx: &mut Context<Self>) -> Div {
+        let config_path = portalis_vpn::config::Config::path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "Config directory unavailable".to_string());
+
         div().flex().flex_col().gap(px(22.0)).child(
             div()
                 .flex()
                 .flex_col()
                 .child(ui::section_heading(
-                    "Desktop preferences",
-                    "Log level, log viewer and export.",
-                ))
-                .child(ui::card(vec![ui::setting_row(
                     "Diagnostics",
-                    "Log level, log viewer and export live with the Logs page.",
-                    ui::coming_pill("Next wave"),
-                    true,
-                )
-                .into_any_element()])),
+                    "Logs and configuration file location.",
+                ))
+                .child(ui::card(vec![
+                    ui::setting_row(
+                        "Logs",
+                        "Browse engine and backend output, search, copy or export with secrets redacted.",
+                        div()
+                            .id("diagnostics-open-logs")
+                            .h(px(28.0))
+                            .px(px(12.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(theme::border())
+                            .bg(theme::surface())
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::text())
+                            .cursor_pointer()
+                            .hover(|this| this.bg(theme::surface_raised()))
+                            .child("Open logs")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                crate::desktop::open_logs(cx);
+                            })),
+                        false,
+                    )
+                    .into_any_element(),
+                    ui::setting_row(
+                        "Config file",
+                        "Configuration file read and written by portalis.",
+                        ui::read_only_value(config_path, 360.0),
+                        true,
+                    )
+                    .into_any_element(),
+                ])),
         )
     }
 
@@ -45,7 +77,7 @@ impl SettingsView {
                     .flex_col()
                     .child(ui::section_heading(
                         "Current connection",
-                        "Edits save to the same config file the TUI reads.",
+                        "Edits save to the portalis config file.",
                     ))
                     .child(ui::card(vec![
                         ui::setting_row(
@@ -161,7 +193,7 @@ impl SettingsView {
                                     .text_size(px(11.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme::text())
-                                    .child("Saved to the same config as the TUI"),
+                                    .child("Saved to the portalis config file"),
                             )
                             .child(
                                 div()
@@ -171,115 +203,6 @@ impl SettingsView {
                                     .child(
                                         "Save changes updates this page and the HIP, Authentication and SSL/TLS pages on the current connection. Passwords, key passphrases and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
                                     ),
-                            ),
-                    ),
-            )
-    }
-
-    pub(super) fn coming_page(
-        &self,
-        glyph: &'static str,
-        title: &'static str,
-        description: &'static str,
-        planned: &[(&'static str, &'static str)],
-        note: &'static str,
-    ) -> Div {
-        let last = planned.len().saturating_sub(1);
-        let rows: Vec<gpui::AnyElement> = planned
-            .iter()
-            .enumerate()
-            .map(|(index, (row_title, row_description))| {
-                ui::setting_row(
-                    row_title,
-                    row_description,
-                    ui::coming_pill("Planned"),
-                    index == last,
-                )
-                .into_any_element()
-            })
-            .collect();
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(22.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(ui::section_heading(title, description))
-                    .child(
-                        div()
-                            .w_full()
-                            .overflow_hidden()
-                            .rounded(px(12.0))
-                            .border_1()
-                            .border_color(theme::border())
-                            .bg(theme::surface())
-                            .child(
-                                div()
-                                    .p(px(20.0))
-                                    .flex()
-                                    .items_start()
-                                    .gap(px(14.0))
-                                    .border_b_1()
-                                    .border_color(theme::divider())
-                                    .child(
-                                        div()
-                                            .size(px(44.0))
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(11.0))
-                                            .border_1()
-                                            .border_color(theme::accent_line())
-                                            .bg(theme::accent_soft())
-                                            .child(ui::icon(glyph, 22.0, theme::accent())),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .flex_1()
-                                            .gap(px(5.0))
-                                            .child(
-                                                div()
-                                                    .text_size(px(15.0))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(theme::text())
-                                                    .child("Coming in the next GPUI wave"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .line_height(px(17.0))
-                                                    .text_color(theme::muted())
-                                                    .child(note),
-                                            ),
-                                    ),
-                            )
-                            .children(rows),
-                    ),
-            )
-            .child(
-                div()
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::surface())
-                    .p(px(14.0))
-                    .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .child(ui::icon("icons/clock.svg", 16.0, theme::muted()))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
-                            .text_color(theme::muted())
-                            .child(
-                                "Until then, use the existing TUI for this category. No mock controls are shown here.",
                             ),
                     ),
             )

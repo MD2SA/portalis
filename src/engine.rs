@@ -375,10 +375,17 @@ impl Engine {
             self.push_log("already connecting or disconnecting");
             return;
         }
-        self.events.push_back(EngineEvent::UserStop);
+        // UserStop only marks a teardown that actually starts, and must precede
+        // its Disconnecting transition.
         match self.backend {
-            Backend::Gpclient => self.start_gpclient_disconnect(),
-            Backend::Official => self.start_official_disconnect(),
+            Backend::Gpclient => {
+                self.events.push_back(EngineEvent::UserStop);
+                self.start_gpclient_disconnect();
+            }
+            Backend::Official => {
+                self.events.push_back(EngineEvent::UserStop);
+                self.start_official_disconnect();
+            }
             Backend::None => self.push_log(
                 "no backend installed: install globalprotect or globalprotect-openconnect",
             ),

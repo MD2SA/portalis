@@ -362,6 +362,8 @@ fn save_manual_as_profile_creates_and_activates_a_profile() {
 fn selection(profile: Option<&str>, gateway: &str) -> GatewaySelection {
     GatewaySelection {
         profile: profile.map(str::to_string),
+        portal: "vpn.example.com".to_string(),
+        mode: ConnectMode::Portal,
         gateway: gateway.to_string(),
     }
 }
@@ -416,8 +418,31 @@ fn gateway_switch_needs_a_changed_named_gateway_on_the_same_connection() {
 }
 
 #[test]
+fn gateway_switch_ignores_portal_and_mode_changes() {
+    for profile in [Some("work"), None] {
+        let before = selection(profile, "gw1.example.com");
+        let mut portal_changed = selection(profile, "gw2.example.com");
+        portal_changed.portal = "other.example.com".to_string();
+        let mut mode_changed = selection(profile, "gw2.example.com");
+        mode_changed.mode = ConnectMode::Gateway;
+        let same = selection(profile, "gw2.example.com");
+
+        assert_eq!(
+            gateway_to_switch_to(&before, &portal_changed, "", true),
+            None
+        );
+        assert_eq!(gateway_to_switch_to(&before, &mode_changed, "", true), None);
+        assert_eq!(
+            gateway_to_switch_to(&before, &same, "", true),
+            Some("gw2.example.com".to_string())
+        );
+    }
+}
+
+#[test]
 fn saving_a_new_selected_gateway_changes_the_store_selection() {
     let (mut store, _) = store(profile_config());
+    store.save_connection(&draft("vpn.example.com")).unwrap();
     let before = store.gateway_selection();
     store.save_connection(&draft("vpn.example.com")).unwrap();
     assert_eq!(store.gateway_selection(), before);

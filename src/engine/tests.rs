@@ -1643,3 +1643,13 @@ fn a_drop_right_after_resume_reconnects_immediately() {
         attempt: 0,
     }));
 }
+
+#[test]
+fn disconnect_without_a_backend_is_not_a_user_stop() {
+    let (mut engine, _official, _gpclient) = test_engine_with_fakes(Backend::None);
+    engine.take_events();
+    engine.disconnect();
+    let events = engine.take_events();
+    assert!(!events.contains(&EngineEvent::UserStop));
+    assert!(!events.contains(&EngineEvent::StateChanged(VpnState::Disconnecting)));
+}

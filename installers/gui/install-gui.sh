@@ -66,6 +66,7 @@ Environment:
 
 System install paths:
   /usr/local/bin/$BIN_NAME
+  /usr/libexec/portalis/portalis-helper
   /usr/libexec/portalis/portalis-privilege-setup
   /usr/share/polkit-1/actions/io.github.md2sa.portalis.policy
   /usr/local/share/applications/$APP_NAME.desktop
@@ -75,7 +76,7 @@ User install paths:
   ~/.local/bin/$BIN_NAME
   ~/.local/share/applications/$APP_NAME.desktop
   ~/.local/share/icons/hicolor/scalable/apps/$APP_NAME.svg
-  (the polkit policy and privilege helper need system paths and are skipped)
+  (the polkit policy and helpers need system paths and are skipped)
 
 The installer never installs packages automatically. Install Rust and the
 GPUI/backend dependencies with your distribution's package manager; see
@@ -313,16 +314,20 @@ install_all() {
     (
         cd -- "$ROOT"
         cargo build --release -p "$BIN_NAME"
+        cargo build --release -p portalis-vpn --bin portalis-helper
     ) || die "cargo build failed"
 
     BIN_SRC="$TARGET_DIR/release/$BIN_NAME"
     [ -x "$BIN_SRC" ] || die "build succeeded but $BIN_SRC is missing or not executable"
+    VPN_HELPER_BIN="$TARGET_DIR/release/portalis-helper"
+    [ -x "$VPN_HELPER_BIN" ] || die "build succeeded but $VPN_HELPER_BIN is missing or not executable"
 
     log "installing $APP_NAME desktop app ($MODE mode)"
     install_file "$BIN_SRC" "$BIN_DIR/$BIN_NAME" 755
     install_file "$DESKTOP_SRC" "$APP_DIR/$APP_NAME.desktop" 644
     install_file "$ICON_SRC" "$ICON_DIR/$APP_NAME.svg" 644
     if [ "$MODE" = system ]; then
+        install_file "$VPN_HELPER_BIN" "$HELPER_DIR/portalis-helper" 755
         install_file "$HELPER_SRC" "$HELPER_DIR/portalis-privilege-setup" 755
         install_file "$POLICY_SRC" "$POLICY_DIR/io.github.md2sa.portalis.policy" 644
     fi
@@ -332,10 +337,11 @@ install_all() {
     log "installed $APP_DIR/$APP_NAME.desktop"
     log "installed $ICON_DIR/$APP_NAME.svg"
     if [ "$MODE" = system ]; then
+        log "installed $HELPER_DIR/portalis-helper"
         log "installed $HELPER_DIR/portalis-privilege-setup"
         log "installed $POLICY_DIR/io.github.md2sa.portalis.policy"
     else
-        log "note: skipping the polkit policy and privilege helper; polkit needs system paths ($SYSTEM_HELPER_DIR and $SYSTEM_POLICY_DIR)"
+        log "note: skipping the polkit policy and helpers; polkit needs system paths ($SYSTEM_HELPER_DIR and $SYSTEM_POLICY_DIR)"
     fi
 
     if [ "$MODE" = system ]; then
@@ -360,6 +366,7 @@ uninstall_all() {
     )
     if [ "$MODE" = system ]; then
         paths+=(
+            "$HELPER_DIR/portalis-helper"
             "$HELPER_DIR/portalis-privilege-setup"
             "$POLICY_DIR/io.github.md2sa.portalis.policy"
         )
@@ -383,7 +390,7 @@ uninstall_all() {
 
     refresh_desktop_database
     if [ "$MODE" != system ]; then
-        log "note: the system polkit policy and privilege helper are left untouched in user mode"
+        log "note: the system polkit policy and helpers are left untouched in user mode"
     fi
     log "configuration in ~/.config/portalis was left untouched"
 }

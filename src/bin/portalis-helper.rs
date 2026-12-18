@@ -35,6 +35,17 @@ fn username_for_uid(uid: u32) -> Option<String> {
 }
 
 fn main() {
+    // pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM before execing the
+    // helper. Clear it so the root gpclient is not orphaned when the app exits;
+    // lifecycle is governed by stdin EOF and the control loop instead.
+    // SAFETY: PR_SET_PDEATHSIG with signal 0 only clears the inherited signal.
+    unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, 0);
+        // A terminal hangup must not kill the helper while it supervises
+        // gpclient; child processes reset this back to SIG_DFL before exec.
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+
     // SAFETY: geteuid has no preconditions and cannot fail.
     if unsafe { libc::geteuid() } != 0 {
         eprintln!("portalis-helper: must be run as root");

@@ -4,12 +4,17 @@
 // Secrets are deliberately absent: gpclient/gpauth only take a key passphrase as `--key-password`,
 // readable by other users via /proc, so encrypted keys are unsupported.
 use serde::{Deserialize, Serialize};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Upper bounds that keep obviously wrong numbers out of the command line.
 pub const MTU_RANGE: (u32, u32) = (576, 9000);
 pub const DPD_RANGE: (u32, u32) = (1, 3600);
 pub const RECONNECT_RANGE: (u32, u32) = (1, 86_400);
+
+// Extra arguments are an allowlist, never a denylist: gpclient has hidden options
+// such as `--csd-wrapper=<script>` that run code as root.
+const ALLOWED_EXTRA_ARGS: &[&str] = &["-v", "-vv", "-vvv", "-q", "--hidpi", "--clean"];
 
 // Passing these again via extra arguments would break the cookie handoff, tunnel lifecycle or
 // gateway selection.
@@ -328,6 +333,54 @@ fn flag_name(arg: &str) -> &str {
     arg.split_once('=').map(|(name, _)| name).unwrap_or(arg)
 }
 
+/// Validate one entry of `extra_args` against the allowlist.
+pub(crate) fn validate_extra_arg(arg: &str) -> Result<(), OptionError> {
+    if arg.is_empty() || arg.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err(OptionError::new(
+            OptionField::ExtraArgs,
+            "Extra arguments cannot contain spaces or control characters.",
+        ));
+    }
+    if !arg.starts_with('-') || arg == "-" || arg == "--" {
+        return Err(OptionError::new(
+            OptionField::ExtraArgs,
+            format!("'{arg}' is not an option. Each extra argument must start with '-'; pass values as --option=value."),
+        ));
+    }
+    if ALLOWED_EXTRA_ARGS.contains(&arg) {
+        return Ok(());
+    }
+    let name = flag_name(arg);
+    if RESERVED_ARGS.contains(&name) {
+        return Err(OptionError::new(
+            OptionField::ExtraArgs,
+            format!("'{name}' is managed by Portalis and cannot be passed as an extra argument."),
+        ));
+    }
+    if let Some(rest) = arg.strip_prefix('-') {
+        if !rest.starts_with('-') && !rest.is_empty() {
+            let short = format!("-{}", rest.chars().next().unwrap());
+            if RESERVED_ARGS.contains(&short.as_str()) {
+                return Err(OptionError::new(
+                    OptionField::ExtraArgs,
+                    format!(
+                        "'{short}' is managed by Portalis and cannot be passed as an extra argument."
+                    ),
+                ));
+            }
+        }
+    }
+    Err(OptionError::new(
+        OptionField::ExtraArgs,
+        format!("'{arg}' is not supported as an extra argument."),
+    ))
+}
+
+/// True when a file's uid/mode make it safe to execute as root.
+pub(crate) fn root_protected(uid: u32, mode: u32) -> bool {
+    uid == 0 && mode & 0o022 == 0
+}
+
 fn is_pem_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     !(lower.ends_with(".p12") || lower.ends_with(".pfx"))
@@ -496,40 +549,7 @@ impl ConnectionOptions {
             }
         }
         for arg in &self.extra_args {
-            if arg.is_empty() || arg.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
-                return Err(OptionError::new(
-                    OptionField::ExtraArgs,
-                    "Extra arguments cannot contain spaces or control characters.",
-                ));
-            }
-            if !arg.starts_with('-') || arg == "-" || arg == "--" {
-                return Err(OptionError::new(
-                    OptionField::ExtraArgs,
-                    format!("'{arg}' is not an option. Each extra argument must start with '-'; pass values as --option=value."),
-                ));
-            }
-            if let Some(shorts) = arg.strip_prefix('-') {
-                if !shorts.starts_with('-') {
-                    if !shorts.is_empty() && shorts.chars().all(|ch| ch == 'v' || ch == 'q') {
-                        continue;
-                    }
-                    return Err(OptionError::new(
-                        OptionField::ExtraArgs,
-                        format!(
-                            "'{arg}' is managed by Portalis and cannot be passed as an extra argument."
-                        ),
-                    ));
-                }
-            }
-            if RESERVED_ARGS.contains(&flag_name(arg)) {
-                return Err(OptionError::new(
-                    OptionField::ExtraArgs,
-                    format!(
-                        "'{}' is managed by Portalis and cannot be passed as an extra argument.",
-                        flag_name(arg)
-                    ),
-                ));
-            }
+            validate_extra_arg(arg)?;
         }
         Ok(())
     }
@@ -545,11 +565,20 @@ impl ConnectionOptions {
             )?;
         }
         if !self.vpnc_script.trim().is_empty() {
-            check_executable(
-                &expand_home(self.vpnc_script.trim()),
-                OptionField::VpncScript,
-                "VPNC script",
-            )?;
+            let path = expand_home(self.vpnc_script.trim());
+            check_executable(&path, OptionField::VpncScript, "VPNC script")?;
+            let metadata = std::fs::metadata(&path).map_err(|error| {
+                OptionError::new(
+                    OptionField::VpncScript,
+                    format!("VPNC script cannot be read: {error}."),
+                )
+            })?;
+            if !root_protected(metadata.uid(), metadata.mode()) {
+                return Err(OptionError::new(
+                    OptionField::VpncScript,
+                    "The VPNC script runs as root, so it must be owned by root and not writable by other users.",
+                ));
+            }
         }
         if !self.certificate.trim().is_empty() {
             check_file(
@@ -700,14 +729,19 @@ mod tests {
     #[test]
     fn extra_args_must_be_plain_options_and_not_managed_flags() {
         let ok = ConnectionOptions {
-            extra_args: split_extra_args("--some-flag  --other=value -q"),
+            extra_args: split_extra_args("-v -vv -vvv -q --hidpi --clean"),
             ..ConnectionOptions::default()
         };
-        assert_eq!(ok.extra_args, vec!["--some-flag", "--other=value", "-q"]);
+        assert_eq!(
+            ok.extra_args,
+            vec!["-v", "-vv", "-vvv", "-q", "--hidpi", "--clean"]
+        );
         assert!(ok.validate().is_ok());
 
         for bad in [
             "vpn.evil.example",
+            "--some-flag",
+            "--other=value",
             "--",
             "-",
             "--cookie-on-stdin",
@@ -732,6 +766,26 @@ mod tests {
             assert_eq!(error.field, OptionField::ExtraArgs, "{bad}");
         }
 
+        for unsupported in [
+            "--some-flag",
+            "--other=value",
+            "--csd-wrapper=/tmp/x",
+            "--csd-user=root",
+            "--background-worker-fd=3",
+        ] {
+            let options = ConnectionOptions {
+                extra_args: vec![unsupported.to_string()],
+                ..ConnectionOptions::default()
+            };
+            let error = options.validate().unwrap_err();
+            assert_eq!(error.field, OptionField::ExtraArgs, "{unsupported}");
+            assert!(
+                error.message.contains("not supported as an extra argument"),
+                "{unsupported}: {}",
+                error.message
+            );
+        }
+
         let options = ConnectionOptions {
             extra_args: vec!["--a b".to_string()],
             ..ConnectionOptions::default()
@@ -748,7 +802,6 @@ mod tests {
     fn extra_args_reject_attached_short_options_and_manage_new_flags() {
         for bad in [
             "-s/tmp/evil.sh",
-            "-vs/tmp/evil.sh",
             "-psecret",
             "-i/tun0",
             "-gGW",
@@ -780,11 +833,33 @@ mod tests {
             );
         }
 
+        for bad in [
+            "-vs/tmp/evil.sh",
+            "--csd-wrapper=/tmp/x",
+            "--csd-user=root",
+            "--background-worker-fd=3",
+        ] {
+            let options = ConnectionOptions {
+                extra_args: vec![bad.to_string()],
+                ..ConnectionOptions::default()
+            };
+            let error = options.validate().unwrap_err();
+            assert_eq!(error.field, OptionField::ExtraArgs, "{bad}");
+            assert!(
+                error.message.contains("not supported as an extra argument"),
+                "{bad}: {}",
+                error.message
+            );
+        }
+
         let options = ConnectionOptions {
-            extra_args: split_extra_args("-v -vv -q --hidpi"),
+            extra_args: split_extra_args("-v -vv -vvv -q --hidpi --clean"),
             ..ConnectionOptions::default()
         };
-        assert_eq!(options.extra_args, vec!["-v", "-vv", "-q", "--hidpi"]);
+        assert_eq!(
+            options.extra_args,
+            vec!["-v", "-vv", "-vvv", "-q", "--hidpi", "--clean"]
+        );
         assert!(options.validate().is_ok());
     }
 
@@ -927,7 +1002,17 @@ mod tests {
         assert_eq!(error.field, OptionField::VpncScript);
         assert!(error.message.contains("does not exist"));
         options.vpnc_script = script.display().to_string();
-        assert!(options.validate_with_files().is_ok());
+        let error = options.validate_with_files().unwrap_err();
+        assert_eq!(error.field, OptionField::VpncScript);
+        assert_eq!(
+            error.message,
+            "The VPNC script runs as root, so it must be owned by root and not writable by other users."
+        );
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert_eq!(
+            options.validate_with_files().unwrap_err().message,
+            "The VPNC script runs as root, so it must be owned by root and not writable by other users."
+        );
         options.hip = false;
         options.vpnc_script = dir.display().to_string();
         assert!(options
@@ -944,6 +1029,17 @@ mod tests {
             .message
             .contains("not a regular file"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn root_protected_predicate_requires_root_owner_and_no_group_or_world_write() {
+        assert!(root_protected(0, 0o755));
+        assert!(root_protected(0, 0o700));
+        assert!(root_protected(0, 0o555));
+        assert!(!root_protected(0, 0o775));
+        assert!(!root_protected(0, 0o757));
+        assert!(!root_protected(0, 0o777));
+        assert!(!root_protected(1000, 0o755));
     }
 
     #[test]

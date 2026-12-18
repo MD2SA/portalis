@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::options::{validate_extra_arg, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE};
 pub use crate::options::{
     AuthBrowser, AuthMethod, ConnectionOptions, CscMode, KnownGateway, OptionError, OptionField,
 };
@@ -250,6 +251,7 @@ struct Migration {
     legacy_migrated: bool,
     legacy_discarded: Vec<&'static str>,
     migrated_extra_args: usize,
+    dropped_extra_args: usize,
     dropped_profiles: usize,
     duplicate_profiles: usize,
     lost_profiles: bool,
@@ -271,6 +273,12 @@ impl Migration {
             notes.push(format!(
                 "moved {} legacy extra argument(s) into connection options",
                 self.migrated_extra_args
+            ));
+        }
+        if self.dropped_extra_args > 0 {
+            notes.push(format!(
+                "dropped {} unsupported legacy extra argument(s)",
+                self.dropped_extra_args
             ));
         }
         if self.dropped_profiles > 0 {
@@ -305,98 +313,203 @@ fn parse_csc_mode(value: &str) -> Option<CscMode> {
     }
 }
 
-fn migrate_extra_args(options: &mut ConnectionOptions) -> usize {
+fn parse_client_os(value: &str) -> Option<ClientOs> {
+    match value.to_ascii_lowercase().as_str() {
+        "linux" => Some(ClientOs::Linux),
+        "windows" => Some(ClientOs::Windows),
+        "mac" | "macos" => Some(ClientOs::Mac),
+        _ => None,
+    }
+}
+
+fn parse_number_in_range(value: &str, range: (u32, u32)) -> Option<u32> {
+    let number: u32 = value.parse().ok()?;
+    (number >= range.0 && number <= range.1).then_some(number)
+}
+
+fn option_value_is_valid(apply: impl FnOnce(&mut ConnectionOptions)) -> bool {
+    let mut probe = ConnectionOptions::default();
+    apply(&mut probe);
+    probe.validate().is_ok()
+}
+
+fn migrate_flag_value(
+    options: &mut ConnectionOptions,
+    client_os: &mut ClientOs,
+    flag: &str,
+    value: &str,
+) -> bool {
+    let value = value.trim();
+    if value.is_empty() {
+        return false;
+    }
+    match flag {
+        "--local-hostname" => {
+            if !option_value_is_valid(|probe| probe.local_hostname = value.to_string()) {
+                return false;
+            }
+            options.local_hostname = value.to_string();
+            true
+        }
+        "--interface" => {
+            if !option_value_is_valid(|probe| probe.interface = value.to_string()) {
+                return false;
+            }
+            options.interface = value.to_string();
+            true
+        }
+        "--script" => {
+            if !option_value_is_valid(|probe| probe.vpnc_script = value.to_string()) {
+                return false;
+            }
+            options.vpnc_script = value.to_string();
+            true
+        }
+        "--csc" => match parse_csc_mode(value) {
+            Some(mode) => {
+                options.csc = mode;
+                true
+            }
+            None => false,
+        },
+        "--mtu" | "-m" => match parse_number_in_range(value, MTU_RANGE) {
+            Some(parsed) => {
+                options.mtu = Some(parsed);
+                true
+            }
+            None => false,
+        },
+        "--force-dpd" => match parse_number_in_range(value, DPD_RANGE) {
+            Some(parsed) => {
+                options.dpd_interval = Some(parsed);
+                true
+            }
+            None => false,
+        },
+        "--reconnect-timeout" => match parse_number_in_range(value, RECONNECT_RANGE) {
+            Some(parsed) => {
+                options.reconnect_timeout = Some(parsed);
+                true
+            }
+            None => false,
+        },
+        "--os" => match parse_client_os(value) {
+            Some(parsed) => {
+                *client_os = parsed;
+                true
+            }
+            None => false,
+        },
+        "--client-version" => {
+            if !option_value_is_valid(|probe| probe.client_version = value.to_string()) {
+                return false;
+            }
+            options.client_version = value.to_string();
+            true
+        }
+        _ => false,
+    }
+}
+
+#[derive(Debug, Default)]
+struct ExtraArgMigration {
+    migrated: usize,
+    dropped: usize,
+}
+
+fn migrate_extra_args(
+    options: &mut ConnectionOptions,
+    client_os: &mut ClientOs,
+) -> ExtraArgMigration {
     let legacy = std::mem::take(&mut options.extra_args);
     let mut remaining = Vec::new();
-    let mut migrated = 0;
+    let mut result = ExtraArgMigration::default();
     let mut iter = legacy.into_iter().peekable();
     while let Some(arg) = iter.next() {
-        match arg.as_str() {
+        let migrated = match arg.as_str() {
             "--disable-ipv6" => {
                 options.disable_ipv6 = true;
-                migrated += 1;
+                true
             }
             "--no-xmlpost" => {
                 options.no_xmlpost = true;
-                migrated += 1;
+                true
+            }
+            "--no-dtls" => {
+                options.no_dtls = true;
+                true
+            }
+            "--ignore-tls-errors" => {
+                options.ignore_tls_errors = true;
+                true
+            }
+            "--fix-openssl" => {
+                options.fix_openssl = true;
+                true
             }
             "-v" => {
                 options.verbose = true;
-                migrated += 1;
+                true
             }
-            "--local-hostname" => {
-                if let Some(value) = iter.peek().filter(|value| !value.starts_with('-')) {
-                    options.local_hostname = value.clone();
-                    iter.next();
-                    migrated += 1;
-                } else {
-                    remaining.push(arg);
-                }
-            }
-            "--interface" => {
-                if let Some(value) = iter.peek().filter(|value| !value.starts_with('-')) {
-                    options.interface = value.clone();
-                    iter.next();
-                    migrated += 1;
-                } else {
-                    remaining.push(arg);
-                }
-            }
-            "--script" => {
-                if let Some(value) = iter.peek().filter(|value| !value.starts_with('-')) {
-                    options.vpnc_script = value.clone();
-                    iter.next();
-                    migrated += 1;
-                } else {
-                    remaining.push(arg);
-                }
-            }
-            "--csc" => {
-                if let Some(mode) = iter.peek().and_then(|value| parse_csc_mode(value)) {
-                    options.csc = mode;
-                    iter.next();
-                    migrated += 1;
-                } else {
-                    remaining.push(arg);
+            "--local-hostname"
+            | "--interface"
+            | "--script"
+            | "--csc"
+            | "--mtu"
+            | "-m"
+            | "--force-dpd"
+            | "--reconnect-timeout"
+            | "--os"
+            | "--client-version" => {
+                let next_value = iter.peek().filter(|value| !value.starts_with('-')).cloned();
+                match next_value {
+                    Some(value) => {
+                        iter.next();
+                        migrate_flag_value(options, client_os, &arg, &value)
+                    }
+                    None => false,
                 }
             }
             _ => {
-                if let Some(value) = arg.strip_prefix("--local-hostname=") {
-                    if !value.is_empty() {
-                        options.local_hostname = value.to_string();
-                        migrated += 1;
-                    } else {
+                let split = arg.split_once('=').filter(|(flag, value)| {
+                    !value.is_empty()
+                        && matches!(
+                            *flag,
+                            "--local-hostname"
+                                | "--interface"
+                                | "--script"
+                                | "--csc"
+                                | "--mtu"
+                                | "-m"
+                                | "--force-dpd"
+                                | "--reconnect-timeout"
+                                | "--os"
+                                | "--client-version"
+                        )
+                });
+                match split {
+                    Some((flag, value)) => migrate_flag_value(options, client_os, flag, value),
+                    None => {
                         remaining.push(arg);
+                        continue;
                     }
-                } else if let Some(value) = arg.strip_prefix("--interface=") {
-                    if !value.is_empty() {
-                        options.interface = value.to_string();
-                        migrated += 1;
-                    } else {
-                        remaining.push(arg);
-                    }
-                } else if let Some(value) = arg.strip_prefix("--script=") {
-                    if !value.is_empty() {
-                        options.vpnc_script = value.to_string();
-                        migrated += 1;
-                    } else {
-                        remaining.push(arg);
-                    }
-                } else if let Some(value) = arg.strip_prefix("--csc=") {
-                    if let Some(mode) = parse_csc_mode(value) {
-                        options.csc = mode;
-                        migrated += 1;
-                    } else {
-                        remaining.push(arg);
-                    }
-                } else {
-                    remaining.push(arg);
                 }
             }
+        };
+        if migrated {
+            result.migrated += 1;
+        } else {
+            result.dropped += 1;
         }
     }
-    options.extra_args = remaining;
-    migrated
+    for arg in remaining {
+        if validate_extra_arg(&arg).is_ok() {
+            options.extra_args.push(arg);
+        } else {
+            result.dropped += 1;
+        }
+    }
+    result
 }
 
 impl Config {
@@ -707,16 +820,24 @@ impl Config {
         }
 
         for profile in &mut self.profiles {
-            let migrated = migrate_extra_args(&mut profile.options);
-            if migrated > 0 {
-                report.migrated_extra_args += migrated;
+            let migrated = migrate_extra_args(&mut profile.options, &mut profile.client_os);
+            if migrated.migrated > 0 {
+                report.migrated_extra_args += migrated.migrated;
+                report.changed = true;
+            }
+            if migrated.dropped > 0 {
+                report.dropped_extra_args += migrated.dropped;
                 report.changed = true;
             }
         }
         if let Some(manual) = &mut self.manual {
-            let migrated = migrate_extra_args(&mut manual.options);
-            if migrated > 0 {
-                report.migrated_extra_args += migrated;
+            let migrated = migrate_extra_args(&mut manual.options, &mut manual.client_os);
+            if migrated.migrated > 0 {
+                report.migrated_extra_args += migrated.migrated;
+                report.changed = true;
+            }
+            if migrated.dropped > 0 {
+                report.dropped_extra_args += migrated.dropped;
                 report.changed = true;
             }
         }

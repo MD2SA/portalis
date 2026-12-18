@@ -353,7 +353,7 @@ extra_args = [
 }
 
 #[test]
-fn unknown_csc_extra_arg_stays_in_extra_args() {
+fn legacy_extra_args_migrate_mtu_dpd_timeout_and_boolean_flags() {
     let mut config: Config = toml::from_str(
         r#"
 active = "work"
@@ -363,15 +363,220 @@ name = "work"
 portal = "vpn.example.com"
 
 [profiles.options]
-extra_args = ["--csc=maybe", "--interface=tun0"]
+extra_args = [
+  "--mtu=1400",
+  "--force-dpd", "30",
+  "--reconnect-timeout=120",
+  "--no-dtls",
+  "--ignore-tls-errors",
+  "--fix-openssl",
+]
+"#,
+    )
+    .unwrap();
+    let report = config.migrate();
+    assert!(report.changed);
+    assert_eq!(report.migrated_extra_args, 6);
+    assert_eq!(report.dropped_extra_args, 0);
+    let options = config.options();
+    assert_eq!(options.mtu, Some(1400));
+    assert_eq!(options.dpd_interval, Some(30));
+    assert_eq!(options.reconnect_timeout, Some(120));
+    assert!(options.no_dtls);
+    assert!(options.ignore_tls_errors);
+    assert!(options.fix_openssl);
+    assert!(options.extra_args.is_empty());
+    assert!(options.validate().is_ok());
+}
+
+#[test]
+fn legacy_extra_args_migrate_short_mtu_os_and_client_version_in_both_forms() {
+    for (args, os) in [
+        (
+            r#"["--mtu", "1300", "--os", "Windows", "--client-version", "6.2.4-49"]"#,
+            ClientOs::Windows,
+        ),
+        (
+            r#"["-m", "1300", "--os=Mac", "--client-version=6.2.4-49"]"#,
+            ClientOs::Mac,
+        ),
+        (
+            r#"["--mtu=1300", "--os=Linux", "--client-version", "6.2.4-49"]"#,
+            ClientOs::Linux,
+        ),
+    ] {
+        let mut config: Config = toml::from_str(&format!(
+            r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = {args}
+"#
+        ))
+        .unwrap();
+        let report = config.migrate();
+        assert!(report.changed);
+        assert_eq!(report.migrated_extra_args, 3, "{args}");
+        assert_eq!(report.dropped_extra_args, 0, "{args}");
+        let options = config.options();
+        assert_eq!(options.mtu, Some(1300));
+        assert_eq!(options.client_version, "6.2.4-49");
+        assert_eq!(config.client_os(), os);
+        assert!(options.extra_args.is_empty());
+        assert!(options.validate().is_ok());
+    }
+
+    // `-m 1300` in combination with the `--mtu` long form above.
+    let mut config: Config = toml::from_str(
+        r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = ["-m", "1300"]
+"#,
+    )
+    .unwrap();
+    config.migrate();
+    assert_eq!(config.options().mtu, Some(1300));
+}
+
+#[test]
+fn legacy_extra_args_migrate_value_flags_in_space_and_equals_forms() {
+    for extra_args in [
+        r#"["--mtu", "1400", "--force-dpd", "15", "--reconnect-timeout", "60", "--os", "Windows", "--client-version", "6.2.4-49"]"#,
+        r#"["-m", "1400", "--force-dpd=15", "--reconnect-timeout=60", "--os=Windows", "--client-version=6.2.4-49"]"#,
+    ] {
+        let mut config: Config = toml::from_str(&format!(
+            r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = {extra_args}
+"#
+        ))
+        .unwrap();
+        let report = config.migrate();
+        assert_eq!(report.migrated_extra_args, 5, "{extra_args}");
+        assert_eq!(report.dropped_extra_args, 0, "{extra_args}");
+        let options = config.options();
+        assert_eq!(options.mtu, Some(1400), "{extra_args}");
+        assert_eq!(options.dpd_interval, Some(15), "{extra_args}");
+        assert_eq!(options.reconnect_timeout, Some(60), "{extra_args}");
+        assert_eq!(config.client_os(), ClientOs::Windows, "{extra_args}");
+        assert_eq!(options.client_version, "6.2.4-49", "{extra_args}");
+        assert!(options.extra_args.is_empty());
+        assert!(options.validate().is_ok());
+    }
+
+    let mut config: Config = toml::from_str(
+        r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = ["-m=1400"]
+"#,
+    )
+    .unwrap();
+    let report = config.migrate();
+    assert_eq!(report.migrated_extra_args, 1);
+    assert_eq!(config.options().mtu, Some(1400));
+}
+
+#[test]
+fn legacy_extra_args_migrate_manual_connection_and_keep_allowed_flags() {
+    let mut config: Config = toml::from_str(
+        r#"
+no_profile = true
+
+[manual]
+portal = "vpn.example.com"
+
+[manual.options]
+extra_args = ["--ignore-tls-errors", "-vv", "--hidpi", "--clean", "--csd-wrapper=/tmp/x"]
 "#,
     )
     .unwrap();
     let report = config.migrate();
     assert!(report.changed);
     assert_eq!(report.migrated_extra_args, 1);
-    assert_eq!(config.options().interface, "tun0");
-    assert_eq!(config.options().extra_args, vec!["--csc=maybe"]);
+    assert_eq!(report.dropped_extra_args, 1);
+    assert!(config.options().ignore_tls_errors);
+    assert_eq!(
+        config.options().extra_args,
+        vec!["-vv", "--hidpi", "--clean"]
+    );
+    assert!(config.options().validate().is_ok());
+}
+
+#[test]
+fn unsupported_and_invalid_legacy_extra_args_are_dropped_with_a_warning() {
+    let path = temp_path();
+    let contents = r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = [
+  "--csc=maybe",
+  "--interface=tun0",
+  "--mtu=0",
+  "--force-dpd=not-a-number",
+  "--os=Haiku",
+  "--csd-wrapper=/tmp/x",
+  "--csd-user=root",
+  "--background-worker-fd=3",
+  "--script=relative.sh",
+  "vpn.attacker.example",
+]
+"#;
+    std::fs::write(&path, contents).unwrap();
+
+    let (config, warning) = Config::load_from(&path);
+    let warning = warning.expect("dropped extra args should warn");
+    assert!(
+        warning.contains("moved 1 legacy extra argument(s) into connection options"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("dropped 9 unsupported legacy extra argument(s)"),
+        "{warning}"
+    );
+    let options = config.options();
+    assert_eq!(options.interface, "tun0");
+    assert_eq!(options.mtu, None);
+    assert_eq!(options.dpd_interval, None);
+    assert_eq!(config.client_os(), ClientOs::Linux);
+    assert_eq!(options.vpnc_script, "");
+    assert!(options.extra_args.is_empty());
+    assert!(options.validate().is_ok());
+    assert!(config.connect_target(ConnectMode::Portal, None).is_ok());
+    assert!(backup_path(&path).exists());
+    assert_eq!(
+        std::fs::read_to_string(backup_path(&path)).unwrap(),
+        contents
+    );
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(backup_path(&path));
 }
 
 #[test]
@@ -575,7 +780,7 @@ fn profile_options_roundtrip_and_reach_the_connect_target() {
         browser: crate::config::AuthBrowser::Firefox,
         fix_openssl: true,
         auth_method: crate::config::AuthMethod::Password,
-        extra_args: vec!["--some-flag".to_string()],
+        extra_args: vec!["--hidpi".to_string()],
         selected_gateway: "gw1.example.com".to_string(),
         known_gateways: vec![KnownGateway {
             name: "East".to_string(),

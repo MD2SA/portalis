@@ -5,7 +5,7 @@
 
 use crate::backend::gpclient::gpclient_connect_args_for;
 use crate::config::{AuthMethod, ConnectTarget};
-use crate::options::expand_home;
+use crate::options::{expand_home, root_protected, OptionField};
 use crate::platform::linux::tools::is_executable_file;
 use crate::platform::{EnvSnapshot, LinuxToolLocator, ManagedChild, ToolId, ToolLocator};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,10 @@ pub const HELPER_PATH: &str = "/usr/libexec/portalis/portalis-helper";
 pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy";
 pub const GPCLIENT_CANDIDATES: &[&str] = &["/usr/bin/gpclient", "/usr/local/bin/gpclient"];
 
-const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+// Payload plus the optional newline must always fit in a fresh 64 KiB pipe
+// buffer, so writing the credential to gpclient's stdin cannot block before the
+// control thread starts and the helper keeps handling the control channel.
+pub const MAX_PAYLOAD_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_LINE_BYTES: usize = 256 * 1024;
 const MAX_CONTROL_LINE_BYTES: usize = 1024;
 const CONTROL_KILL_DELAY: Duration = Duration::from_secs(5);
@@ -243,12 +246,6 @@ pub fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
     Ok(decoded)
 }
 
-// Pure ownership/permission predicates so their policy can be unit-tested
-// without root.
-fn root_protected(uid: u32, mode: u32) -> bool {
-    uid == 0 && mode & 0o022 == 0
-}
-
 fn owner_allowed(uid: u32, invoking_uid: u32) -> bool {
     uid == 0 || uid == invoking_uid
 }
@@ -271,6 +268,20 @@ fn validate_token(name: &str, value: &str, required: bool) -> Result<(), String>
     Ok(())
 }
 
+fn file_error(field: &str) -> String {
+    format!("{field}: file is missing or not allowed")
+}
+
+fn option_field_name(field: OptionField) -> Option<&'static str> {
+    match field {
+        OptionField::HipScript => Some("hip_script"),
+        OptionField::Certificate => Some("certificate"),
+        OptionField::SslKey => Some("ssl_key"),
+        OptionField::VpncScript => Some("vpnc_script"),
+        _ => None,
+    }
+}
+
 fn canonical_metadata(path: &str, label: &str) -> Result<(PathBuf, fs::Metadata), String> {
     let expanded = expand_home(path.trim());
     let canonical = fs::canonicalize(&expanded)
@@ -280,7 +291,7 @@ fn canonical_metadata(path: &str, label: &str) -> Result<(PathBuf, fs::Metadata)
     Ok((canonical, metadata))
 }
 
-fn validate_vpnc_script(script: &str) -> Result<(), String> {
+fn validate_vpnc_script(script: &str) -> Result<PathBuf, String> {
     let (canonical, metadata) = canonical_metadata(script, "vpnc_script")?;
     if !metadata.is_file() {
         return Err("vpnc_script must be a regular file".to_string());
@@ -303,7 +314,7 @@ fn validate_vpnc_script(script: &str) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    Ok(canonical)
 }
 
 fn validate_owned_file(
@@ -311,8 +322,8 @@ fn validate_owned_file(
     label: &str,
     invoking_uid: u32,
     require_regular_file: bool,
-) -> Result<(), String> {
-    let (_canonical, metadata) = canonical_metadata(path, label)?;
+) -> Result<PathBuf, String> {
+    let (canonical, metadata) = canonical_metadata(path, label)?;
     if require_regular_file && !metadata.is_file() {
         return Err(format!("{label} must be a regular file"));
     }
@@ -321,35 +332,70 @@ fn validate_owned_file(
             "{label} must be owned by the invoking user or root"
         ));
     }
-    Ok(())
+    Ok(canonical)
+}
+
+/// Canonical absolute paths resolved by [`validate_request`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CanonicalPaths {
+    pub vpnc_script: Option<PathBuf>,
+    pub certificate: Option<PathBuf>,
+    pub ssl_key: Option<PathBuf>,
+    pub hip_script: Option<PathBuf>,
 }
 
 /// Validate every field of a connect request against the invoking uid.
-pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<(), String> {
-    req.target
-        .options
+pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<CanonicalPaths, String> {
+    let options = &req.target.options;
+    // The app expands `~/` as the invoking user before sending the request. The
+    // helper runs as root and must never resolve a non-absolute path.
+    for (field, value) in [
+        ("certificate", &options.certificate),
+        ("ssl_key", &options.ssl_key),
+        ("hip_script", &options.hip_script),
+        ("vpnc_script", &options.vpnc_script),
+    ] {
+        let path = value.trim();
+        if !path.is_empty() && !path.starts_with('/') {
+            return Err(format!("{field} must be an absolute path"));
+        }
+    }
+    options
         .validate()
         .map_err(|error| format!("invalid connection option: {error}"))?;
-    req.target
-        .options
+    options
         .validate_with_files()
-        .map_err(|error| format!("invalid connection option or file: {error}"))?;
+        .map_err(|error| match option_field_name(error.field) {
+            Some(field) => file_error(field),
+            None => format!("invalid connection option or file: {error}"),
+        })?;
 
     validate_token("host", &req.target.host, true)?;
     validate_token("username", &req.target.username, false)?;
 
-    let options = &req.target.options;
+    let mut paths = CanonicalPaths::default();
     if !options.vpnc_script.trim().is_empty() {
-        validate_vpnc_script(&options.vpnc_script)?;
+        paths.vpnc_script = Some(
+            validate_vpnc_script(&options.vpnc_script).map_err(|_| file_error("vpnc_script"))?,
+        );
     }
     if !options.certificate.trim().is_empty() {
-        validate_owned_file(&options.certificate, "certificate", invoking_uid, true)?;
+        paths.certificate = Some(
+            validate_owned_file(&options.certificate, "certificate", invoking_uid, true)
+                .map_err(|_| file_error("certificate"))?,
+        );
     }
     if !options.ssl_key.trim().is_empty() {
-        validate_owned_file(&options.ssl_key, "ssl_key", invoking_uid, true)?;
+        paths.ssl_key = Some(
+            validate_owned_file(&options.ssl_key, "ssl_key", invoking_uid, true)
+                .map_err(|_| file_error("ssl_key"))?,
+        );
     }
     if !options.hip_script.trim().is_empty() {
-        validate_owned_file(&options.hip_script, "hip_script", invoking_uid, false)?;
+        paths.hip_script = Some(
+            validate_owned_file(&options.hip_script, "hip_script", invoking_uid, false)
+                .map_err(|_| file_error("hip_script"))?,
+        );
     }
 
     let payload = decode_hex(&req.payload_hex)?;
@@ -359,7 +405,25 @@ pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<(), S
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err("payload is too large".to_string());
     }
-    Ok(())
+    Ok(paths)
+}
+
+/// Rewrite the request's configured file options to the canonical paths that
+/// validation approved, so argv cannot point at a swapped symlink.
+pub fn apply_canonical_paths(req: &mut ConnectRequest, paths: &CanonicalPaths) {
+    let options = &mut req.target.options;
+    if let Some(path) = &paths.vpnc_script {
+        options.vpnc_script = path.display().to_string();
+    }
+    if let Some(path) = &paths.certificate {
+        options.certificate = path.display().to_string();
+    }
+    if let Some(path) = &paths.ssl_key {
+        options.ssl_key = path.display().to_string();
+    }
+    if let Some(path) = &paths.hip_script {
+        options.hip_script = path.display().to_string();
+    }
 }
 
 /// Build the exact gpclient argv from the existing shared builder.
@@ -399,9 +463,32 @@ pub fn resolve_gpclient() -> Result<PathBuf, String> {
 
 fn status_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
-        code
+        // 126/127 are reserved for pkexec itself (authorization dismissed or
+        // helper denied); a gpclient exit with those codes must not look like one.
+        if code == 126 || code == 127 {
+            1
+        } else {
+            code
+        }
     } else {
         128 + status.signal().unwrap_or(0)
+    }
+}
+
+fn reset_sighup_to_default() {
+    // SAFETY: signal(2) with SIG_DFL is async-signal-safe.
+    unsafe {
+        libc::signal(libc::SIGHUP, libc::SIG_DFL);
+    }
+}
+
+fn reset_sighup_before_exec(command: &mut Command) {
+    // SAFETY: the pre-exec closure only calls async-signal-safe signal(2).
+    unsafe {
+        command.pre_exec(|| {
+            reset_sighup_to_default();
+            Ok(())
+        });
     }
 }
 
@@ -439,14 +526,16 @@ fn run_disconnect() -> i32 {
             return 1;
         }
     };
-    let status = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .arg("disconnect")
         .env_clear()
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .env("LC_ALL", "C")
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status();
+        .stderr(Stdio::inherit());
+    reset_sighup_before_exec(&mut command);
+    let status = command.status();
     match status {
         Ok(status) => status_code(status),
         Err(error) => {
@@ -506,17 +595,21 @@ fn run_connect<R: BufRead + Send + 'static>(
     };
     let parsed = serde_json::from_slice::<ConnectRequest>(&line);
     line.fill(0);
-    let req = match parsed {
+    let mut req = match parsed {
         Ok(req) => req,
         Err(_) => {
             eprintln!("portalis-helper: invalid request JSON");
             return 1;
         }
     };
-    if let Err(error) = validate_request(&req, invoking_uid) {
-        eprintln!("portalis-helper: invalid request: {error}");
-        return 1;
-    }
+    let canonical = match validate_request(&req, invoking_uid) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("portalis-helper: invalid request: {error}");
+            return 1;
+        }
+    };
+    apply_canonical_paths(&mut req, &canonical);
     let mut payload = match decode_hex(&req.payload_hex) {
         Ok(payload) => payload,
         Err(error) => {
@@ -556,6 +649,7 @@ fn spawn_connect<R: BufRead + Send + 'static>(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .process_group(0);
+    reset_sighup_before_exec(&mut command);
     let mut child: Child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -854,7 +948,218 @@ mod tests {
         let mut req = valid_request();
         req.target.options.vpnc_script = script.display().to_string();
         let error = validate_request(&req, current_uid()).unwrap_err();
-        assert!(error.contains("vpnc_script"));
+        assert_eq!(error, "vpnc_script: file is missing or not allowed");
+    }
+
+    #[test]
+    fn rejects_non_absolute_and_tilde_paths() {
+        let dir = TempDir::new("helper-relative");
+        let cert = dir.write_file("client.pem", b"cert", 0o600);
+        let key = dir.write_file("client.key", b"key", 0o600);
+        let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
+        let uid = current_uid();
+
+        for (field, value) in [
+            ("certificate", "~/client.pem"),
+            ("certificate", "relative.pem"),
+            ("certificate", "~"),
+            ("ssl_key", "~/client.key"),
+            ("hip_script", "~/hip.sh"),
+            ("vpnc_script", "~/vpnc.sh"),
+        ] {
+            let mut req = valid_request();
+            req.target.options.certificate = cert.display().to_string();
+            req.target.options.ssl_key = key.display().to_string();
+            req.target.options.hip = true;
+            req.target.options.hip_script = hip.display().to_string();
+            let target_field = match field {
+                "certificate" => &mut req.target.options.certificate,
+                "ssl_key" => &mut req.target.options.ssl_key,
+                "hip_script" => &mut req.target.options.hip_script,
+                "vpnc_script" => &mut req.target.options.vpnc_script,
+                _ => unreachable!(),
+            };
+            *target_field = value.to_string();
+            let error = validate_request(&req, uid).unwrap_err();
+            assert!(
+                error.starts_with(field) && error.contains("absolute"),
+                "{field} {value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_validation_errors_do_not_leak_existence_or_ownership() {
+        let dir = TempDir::new("helper-generic-errors");
+        let cert = dir.write_file("client.pem", b"cert", 0o600);
+        let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
+        let uid = current_uid();
+
+        let missing = dir.join("does-not-exist.pem");
+        let mut req = valid_request();
+        req.target.options.certificate = missing.display().to_string();
+        let error = validate_request(&req, uid).unwrap_err();
+        assert_eq!(error, "certificate: file is missing or not allowed");
+        assert!(!error.contains(&missing.display().to_string()));
+
+        let mut req = valid_request();
+        req.target.options.hip = true;
+        req.target.options.hip_script = missing.display().to_string();
+        let error = validate_request(&req, uid).unwrap_err();
+        assert_eq!(error, "hip_script: file is missing or not allowed");
+
+        let mut req = valid_request();
+        req.target.options.certificate = cert.display().to_string();
+        req.target.options.ssl_key = dir.join("missing.key").display().to_string();
+        let error = validate_request(&req, uid).unwrap_err();
+        assert_eq!(error, "ssl_key: file is missing or not allowed");
+
+        if uid != 0 {
+            let foreign_uid = if uid == u32::MAX { 1 } else { uid + 1 };
+            let mut req = valid_request();
+            req.target.options.certificate = cert.display().to_string();
+            let error = validate_request(&req, foreign_uid).unwrap_err();
+            assert_eq!(error, "certificate: file is missing or not allowed");
+        }
+
+        let mut req = valid_request();
+        req.target.options.certificate = cert.display().to_string();
+        req.target.options.hip_script = hip.display().to_string();
+        assert!(validate_request(&req, uid).is_ok());
+    }
+
+    #[test]
+    fn canonical_paths_replace_symlinks_before_building_argv() {
+        let dir = TempDir::new("helper-canonical");
+        let cert = dir.write_file("client.pem", b"cert", 0o600);
+        let key = dir.write_file("client.key", b"key", 0o600);
+        let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
+        let cert_link = dir.join("client-link.pem");
+        let key_link = dir.join("client-link.key");
+        let hip_link = dir.join("hip-link.sh");
+        use std::os::unix::fs::symlink;
+        symlink(&cert, &cert_link).unwrap();
+        symlink(&key, &key_link).unwrap();
+        symlink(&hip, &hip_link).unwrap();
+
+        let mut req = valid_request();
+        req.target.options.certificate = cert_link.display().to_string();
+        req.target.options.ssl_key = key_link.display().to_string();
+        req.target.options.hip = true;
+        req.target.options.hip_script = hip_link.display().to_string();
+        // `/bin/sh` is normally a root-owned symlink; use it when available to
+        // cover the root-only vpnc_script path too.
+        let vpnc_candidate = Path::new("/bin/sh");
+        let vpnc_expected = fs::canonicalize(vpnc_candidate).ok().filter(|canonical| {
+            fs::metadata(canonical).is_ok_and(|metadata| {
+                metadata.is_file() && root_protected(metadata.uid(), metadata.mode())
+            }) && canonical.ancestors().skip(1).all(|ancestor| {
+                fs::metadata(ancestor).is_ok_and(|metadata| {
+                    metadata.is_dir() && root_protected(metadata.uid(), metadata.mode())
+                })
+            })
+        });
+        if vpnc_expected.is_some() {
+            req.target.options.vpnc_script = vpnc_candidate.display().to_string();
+        }
+
+        let paths = validate_request(&req, current_uid()).expect("request validates");
+        apply_canonical_paths(&mut req, &paths);
+        let canonical_cert = fs::canonicalize(&cert).unwrap();
+        let canonical_key = fs::canonicalize(&key).unwrap();
+        let canonical_hip = fs::canonicalize(&hip).unwrap();
+        assert_eq!(
+            req.target.options.certificate,
+            canonical_cert.display().to_string()
+        );
+        assert_eq!(
+            req.target.options.ssl_key,
+            canonical_key.display().to_string()
+        );
+        assert_eq!(
+            req.target.options.hip_script,
+            canonical_hip.display().to_string()
+        );
+
+        let argv = build_argv(&req, "alice");
+        assert!(argv.contains(&format!("--certificate={}", canonical_cert.display())));
+        assert!(argv.contains(&format!("--sslkey={}", canonical_key.display())));
+        assert!(argv.contains(&format!("--hip={}", canonical_hip.display())));
+        assert!(!argv
+            .iter()
+            .any(|arg| arg.contains(&cert_link.display().to_string())));
+        if let Some(expected) = &vpnc_expected {
+            assert_eq!(
+                req.target.options.vpnc_script,
+                expected.display().to_string()
+            );
+            assert!(argv.contains(&format!("--script={}", expected.display())));
+        }
+    }
+
+    #[test]
+    fn status_code_remaps_gpclient_126_and_127_to_1() {
+        use std::os::unix::process::ExitStatusExt;
+        for (raw, expected) in [
+            (0, 0),
+            (2 << 8, 2),
+            (125 << 8, 125),
+            (126 << 8, 1),
+            (127 << 8, 1),
+            (libc::SIGKILL, 128 + libc::SIGKILL),
+        ] {
+            // `from_raw` expects a wait status: exit codes live in the high byte.
+
+            assert_eq!(status_code(ExitStatus::from_raw(raw)), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn gpclient_pre_exec_resets_sighup_to_default() {
+        // Child ignores SIGHUP, then runs our reset in pre_exec. If the reset
+        // works, the shell dies from SIGHUP instead of printing "survived".
+        let mut command = Command::new("sh");
+        command.arg("-c").arg("kill -HUP $$; echo survived");
+        // SAFETY: the closure only calls async-signal-safe signal(2).
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                reset_sighup_to_default();
+                Ok(())
+            });
+        }
+        let output = command.output().expect("spawn child");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("survived"));
+        assert_eq!(output.status.signal(), Some(libc::SIGHUP));
+
+        // A child that keeps SIGHUP ignored survives and prints.
+        let mut command = Command::new("sh");
+        command.arg("-c").arg("kill -HUP $$; echo survived");
+        // SAFETY: the closure only calls async-signal-safe signal(2).
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        let output = command.output().expect("spawn child");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("survived"));
+    }
+
+    #[test]
+    fn parent_death_signal_can_be_cleared() {
+        // SAFETY: prctl with PR_SET/GET_PDEATHSIG only touches this process's
+        // parent-death signal.
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            let mut current: libc::c_int = -1;
+            libc::prctl(libc::PR_GET_PDEATHSIG, &mut current);
+            assert_eq!(current, libc::SIGTERM);
+            libc::prctl(libc::PR_SET_PDEATHSIG, 0);
+            let mut cleared: libc::c_int = -1;
+            libc::prctl(libc::PR_GET_PDEATHSIG, &mut cleared);
+            assert_eq!(cleared, 0);
+        }
     }
 
     #[test]

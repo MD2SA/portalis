@@ -1,55 +1,196 @@
 use super::*;
+use crate::desktop::passwordless::{self, Status};
 
 impl SettingsView {
+    pub(super) fn refresh_passwordless(&mut self, cx: &mut Context<Self>) {
+        if self.passwordless_checking || self.passwordless_waiting {
+            return;
+        }
+        self.passwordless_checking = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_executor()
+                .spawn(async { passwordless::status() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.passwordless_checking = false;
+                this.passwordless_status = Some(status);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn passwordless_action(&mut self, enable: bool, cx: &mut Context<Self>) {
+        if self.passwordless_checking || self.passwordless_waiting {
+            return;
+        }
+        self.passwordless_waiting = true;
+        self.feedback = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if enable {
+                        passwordless::enable()
+                    } else {
+                        passwordless::disable()
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.passwordless_waiting = false;
+                this.passwordless_checking = true;
+                this.feedback = Some(passwordless_feedback(enable, result));
+                cx.notify();
+            });
+            let status = cx
+                .background_executor()
+                .spawn(async { passwordless::status() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.passwordless_checking = false;
+                this.passwordless_status = Some(status);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn passwordless_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enable: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(26.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .text_size(px(10.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::text())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::surface_raised()))
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.blur(cx);
+                this.passwordless_action(enable, cx);
+            }))
+    }
+
+    fn passwordless_control(&self, cx: &mut Context<Self>) -> Div {
+        if self.passwordless_waiting {
+            return div()
+                .text_size(px(10.5))
+                .text_color(theme::muted())
+                .child("Waiting for authorization…");
+        }
+        if self.passwordless_checking || self.passwordless_status.is_none() {
+            return div()
+                .text_size(px(10.5))
+                .text_color(theme::muted())
+                .child("Checking…");
+        }
+        match self.passwordless_status.as_ref() {
+            Some(Status::Enabled) => div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::success())
+                        .child("Enabled"),
+                )
+                .child(self.passwordless_button("passwordless-disable", "Disable", false, cx)),
+            Some(Status::NotSetUp) => {
+                div().child(self.passwordless_button("passwordless-enable", "Enable", true, cx))
+            }
+            Some(Status::Unavailable(message)) => ui::read_only_value(message.clone(), 360.0),
+            None => div(),
+        }
+    }
+
     pub(super) fn general_page(&self, cx: &mut Context<Self>) -> Div {
         let config_path = portalis_vpn::config::Config::path()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "Config directory unavailable".to_string());
 
-        div().flex().flex_col().gap(px(22.0)).child(
-            div()
-                .flex()
-                .flex_col()
-                .child(ui::section_heading(
-                    "Diagnostics",
-                    "Logs and configuration file location.",
-                ))
-                .child(ui::card(vec![
-                    ui::setting_row(
-                        "Logs",
-                        "Browse engine and backend output, search, copy or export with secrets redacted.",
-                        div()
-                            .id("diagnostics-open-logs")
-                            .h(px(28.0))
-                            .px(px(12.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.0))
-                            .border_1()
-                            .border_color(theme::border())
-                            .bg(theme::surface())
-                            .text_size(px(10.5))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme::text())
-                            .cursor_pointer()
-                            .hover(|this| this.bg(theme::surface_raised()))
-                            .child("Open logs")
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                crate::desktop::open_logs(cx);
-                            })),
-                        false,
-                    )
-                    .into_any_element(),
-                    ui::setting_row(
-                        "Config file",
-                        "Configuration file read and written by portalis.",
-                        ui::read_only_value(config_path, 360.0),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(ui::section_heading(
+                        "Privileges",
+                        "How Portalis starts gpclient with root privileges.",
+                    ))
+                    .child(ui::card(vec![ui::setting_row(
+                        "Connect without a password",
+                        "Lets Portalis start and stop the VPN without asking for your password. Needs the administrator password once. gpclient runs as root, so this trusts programs running as your user.",
+                        self.passwordless_control(cx),
                         true,
                     )
-                    .into_any_element(),
-                ])),
-        )
+                    .into_any_element()])),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(ui::section_heading(
+                        "Diagnostics",
+                        "Logs and configuration file location.",
+                    ))
+                    .child(ui::card(vec![
+                        ui::setting_row(
+                            "Logs",
+                            "Browse engine and backend output, search, copy or export with secrets redacted.",
+                            div()
+                                .id("diagnostics-open-logs")
+                                .h(px(28.0))
+                                .px(px(12.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(7.0))
+                                .border_1()
+                                .border_color(theme::border())
+                                .bg(theme::surface())
+                                .text_size(px(10.5))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme::text())
+                                .cursor_pointer()
+                                .hover(|this| this.bg(theme::surface_raised()))
+                                .child("Open logs")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    crate::desktop::open_logs(cx);
+                                })),
+                            false,
+                        )
+                        .into_any_element(),
+                        ui::setting_row(
+                            "Config file",
+                            "Configuration file read and written by portalis.",
+                            ui::read_only_value(config_path, 360.0),
+                            true,
+                        )
+                        .into_any_element(),
+                    ])),
+            )
     }
 
     pub(super) fn connection_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {

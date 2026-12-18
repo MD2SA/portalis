@@ -195,7 +195,18 @@ impl HomeView {
                                             .text_size(px(10.0))
                                             .text_color(theme::muted())
                                             .child(description),
-                                    ),
+                                    )
+                                    .when(kind == PromptKind::Sudo, |this| {
+                                        this.child(
+                                            div()
+                                                .text_size(px(9.5))
+                                                .line_height(px(13.0))
+                                                .text_color(theme::muted())
+                                                .child(
+                                                    "Tip: enable “Connect without a password” in Settings › General to skip this.",
+                                                ),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()

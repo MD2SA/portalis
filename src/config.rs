@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use crate::options::{ConnectionOptions, KnownGateway, OptionError, OptionField};
+pub use crate::options::{
+    AuthBrowser, AuthMethod, ConnectionOptions, CscMode, KnownGateway, OptionError, OptionField,
+};
 
 const NEW_FILE_MODE: u32 = 0o600;
 const MAX_SYMLINK_DEPTH: usize = 32;

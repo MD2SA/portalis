@@ -441,6 +441,45 @@ backend = "auto"
 }
 
 #[test]
+fn options_without_new_fields_load_defaults_and_resave_identically() {
+    let original = r#"active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+gateway = ""
+mode = "portal"
+client_os = "linux"
+username = "alice"
+backend = "auto"
+
+[profiles.options]
+hip = true
+no_dtls = true
+"#;
+    let path = temp_path();
+    std::fs::write(&path, original).unwrap();
+    let (config, warning) = Config::load_from(&path);
+    assert!(warning.is_none(), "{warning:?}");
+    let options = config.options();
+    assert!(options.hip && options.no_dtls);
+    assert!(!options.disable_ipv6);
+    assert!(!options.no_xmlpost);
+    assert!(options.local_hostname.is_empty());
+    assert!(options.interface.is_empty());
+    assert!(options.vpnc_script.is_empty());
+    assert_eq!(options.csc, crate::config::CscMode::Auto);
+    assert!(!options.verbose);
+    assert_eq!(options.browser, crate::config::AuthBrowser::Auto);
+    assert!(!options.fix_openssl);
+    assert_eq!(options.auth_method, crate::config::AuthMethod::Sso);
+    config.save_to(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    assert!(!backup_path(&path).exists());
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn profile_options_roundtrip_and_reach_the_connect_target() {
     let path = temp_path();
     let mut config = Config::default();
@@ -458,7 +497,17 @@ fn profile_options_roundtrip_and_reach_the_connect_target() {
         dpd_interval: Some(10),
         reconnect_timeout: Some(60),
         no_dtls: true,
-        extra_args: vec!["--disable-ipv6".to_string()],
+        disable_ipv6: true,
+        no_xmlpost: true,
+        local_hostname: "host.example.com".to_string(),
+        interface: "tun9".to_string(),
+        vpnc_script: "/opt/vpnc.sh".to_string(),
+        csc: crate::config::CscMode::Yes,
+        verbose: true,
+        browser: crate::config::AuthBrowser::Firefox,
+        fix_openssl: true,
+        auth_method: crate::config::AuthMethod::Password,
+        extra_args: vec!["--some-flag".to_string()],
         selected_gateway: "gw1.example.com".to_string(),
         known_gateways: vec![KnownGateway {
             name: "East".to_string(),
@@ -469,7 +518,8 @@ fn profile_options_roundtrip_and_reach_the_connect_target() {
     config.save_to(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("[profiles.options]"), "{text}");
-    assert!(!text.contains("password"));
+    assert!(!text.contains("key_password"), "{text}");
+    assert!(!text.contains("passwd"), "{text}");
 
     let (loaded, warning) = Config::load_from(&path);
     assert!(warning.is_none());

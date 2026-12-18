@@ -198,6 +198,113 @@ fn maps_profile_options_onto_gpclient_and_gpauth_args() {
 }
 
 #[test]
+fn maps_new_connection_options_onto_gpclient_and_gpauth_args() {
+    let options = ConnectionOptions {
+        ignore_tls_errors: true,
+        disable_ipv6: true,
+        no_xmlpost: true,
+        local_hostname: " myhost.example.com ".to_string(),
+        interface: " tun9 ".to_string(),
+        vpnc_script: " /opt/vpnc.sh ".to_string(),
+        csc: CscMode::Yes,
+        verbose: true,
+        browser: AuthBrowser::Chrome,
+        fix_openssl: true,
+        auth_method: crate::config::AuthMethod::Password,
+        ..ConnectionOptions::default()
+    };
+
+    let mut portal = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    portal.options = options.clone();
+    assert_eq!(
+        gpclient_connect_args_for(&portal, None),
+        vec![
+            "--ignore-tls-errors",
+            "connect",
+            "--cookie-on-stdin",
+            "--browser=chrome",
+            "--auto-gateway",
+            "--disable-ipv6",
+            "--no-xmlpost",
+            "--local-hostname=myhost.example.com",
+            "--interface=tun9",
+            "--script=/opt/vpnc.sh",
+            "--csc=yes",
+            "-v",
+            "vpn.example.com",
+        ]
+    );
+    assert_eq!(
+        gpauth_args(&portal),
+        vec![
+            "vpn.example.com",
+            "--browser=chrome",
+            "--ignore-tls-errors",
+            "--fix-openssl",
+        ]
+    );
+
+    let mut gateway = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+    gateway.options = options;
+    assert_eq!(
+        gpclient_connect_args_for(&gateway, None),
+        vec![
+            "--ignore-tls-errors",
+            "connect",
+            "--cookie-on-stdin",
+            "--as-gateway",
+            "--disable-ipv6",
+            "--no-xmlpost",
+            "--local-hostname=myhost.example.com",
+            "--interface=tun9",
+            "--script=/opt/vpnc.sh",
+            "--csc=yes",
+            "-v",
+            "gw.example.com",
+            "--browser=chrome",
+        ]
+    );
+    assert_eq!(
+        gpauth_args(&gateway),
+        vec![
+            "gw.example.com",
+            "--browser=chrome",
+            "--gateway",
+            "--ignore-tls-errors",
+            "--fix-openssl",
+        ]
+    );
+}
+
+#[test]
+fn firefox_browser_and_openssl_fix_are_plumbed() {
+    let mut direct = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+    direct.options.browser = AuthBrowser::Firefox;
+    direct.options.ignore_tls_errors = true;
+    direct.options.fix_openssl = true;
+
+    let gpclient = gpclient_connect_args_for(&direct, None);
+    assert!(gpclient.contains(&"--browser=firefox".to_string()));
+    assert!(!gpclient.iter().any(|arg| arg.contains("fix-openssl")));
+    let gpauth = gpauth_args(&direct);
+    assert!(gpauth.contains(&"--browser=firefox".to_string()));
+    let ignore = gpauth
+        .iter()
+        .position(|arg| arg == "--ignore-tls-errors")
+        .expect("ignore-tls-errors flag");
+    assert_eq!(gpauth[ignore + 1], "--fix-openssl");
+
+    let mut portal = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    portal.options.browser = AuthBrowser::Firefox;
+    assert!(gpclient_connect_args_for(&portal, None).contains(&"--browser=firefox".to_string()));
+    assert!(gpauth_args(&portal).contains(&"--browser=firefox".to_string()));
+    assert!(!gpauth_args(&portal).contains(&"--fix-openssl".to_string()));
+    assert!(!gpclient_connect_args_for(&portal, None)
+        .iter()
+        .any(|arg| arg.contains("fix-openssl")));
+}
+
+#[test]
 fn custom_hip_script_runs_as_the_invoking_user() {
     let mut direct = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
     direct.options.hip = true;

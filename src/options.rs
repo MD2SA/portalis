@@ -39,6 +39,14 @@ const RESERVED_ARGS: &[&str] = &[
     "-p",
     "-h",
     "--help",
+    "--disable-ipv6",
+    "--no-xmlpost",
+    "--local-hostname",
+    "--interface",
+    "-i",
+    "--script",
+    "-s",
+    "--csc",
 ];
 
 /// A gateway the backend reported for a portal, remembered per profile so the user can pick it on the next connect.
@@ -62,6 +70,93 @@ impl KnownGateway {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// Client-side checks support (`gpclient --csc`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CscMode {
+    #[default]
+    Auto,
+    Yes,
+    No,
+}
+
+impl CscMode {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Yes, Self::No];
+
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Yes => "yes",
+            Self::No => "no",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Yes => "Always",
+            Self::No => "Never",
+        }
+    }
+}
+
+/// Browser used for SSO sign-in (`gpclient`/`gpauth --browser`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthBrowser {
+    #[default]
+    Auto,
+    Default,
+    Chrome,
+    Firefox,
+}
+
+impl AuthBrowser {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Default, Self::Chrome, Self::Firefox];
+
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Default => "default",
+            Self::Chrome => "chrome",
+            Self::Firefox => "firefox",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::Default => "System default",
+            Self::Chrome => "Chrome",
+            Self::Firefox => "Firefox",
+        }
+    }
+}
+
+/// How the user signs in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthMethod {
+    #[default]
+    Sso,
+    Password,
+}
+
+impl AuthMethod {
+    pub const ALL: [Self; 2] = [Self::Sso, Self::Password];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sso => "Browser (SSO)",
+            Self::Password => "Username and password",
+        }
+    }
 }
 
 /// Options stored per saved profile (and for the ad-hoc "No profile" connection).
@@ -98,6 +193,36 @@ pub struct ConnectionOptions {
     /// Disable DTLS and ESP (`--no-dtls`).
     #[serde(skip_serializing_if = "is_false")]
     pub no_dtls: bool,
+    /// Do not ask for IPv6 connectivity (`--disable-ipv6`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub disable_ipv6: bool,
+    /// Use the legacy non-XML login POST (`--no-xmlpost`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_xmlpost: bool,
+    /// Hostname reported to the server (`--local-hostname`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub local_hostname: String,
+    /// Tunnel interface name (`--interface`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub interface: String,
+    /// Custom vpnc-script that configures routes and DNS (`--script`). Empty uses gpclient's default.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub vpnc_script: String,
+    /// Client-side checks support (`--csc`).
+    #[serde(skip_serializing_if = "is_default")]
+    pub csc: CscMode,
+    /// Debug-level gpclient logging (`-v`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub verbose: bool,
+    /// Browser used for SSO sign-in (`--browser`).
+    #[serde(skip_serializing_if = "is_default")]
+    pub browser: AuthBrowser,
+    /// Work around the OpenSSL 'unsafe legacy renegotiation' error during sign-in (`gpauth --fix-openssl`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub fix_openssl: bool,
+    /// How the user signs in. Stored only; the password flow is implemented separately.
+    #[serde(skip_serializing_if = "is_default")]
+    pub auth_method: AuthMethod,
     // Passed as argv entries, never through a shell.
     /// Extra `gpclient connect` arguments, passed verbatim as argv entries (never through a shell).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -120,6 +245,9 @@ pub enum OptionField {
     Mtu,
     DpdInterval,
     ReconnectTimeout,
+    LocalHostname,
+    Interface,
+    VpncScript,
     ExtraArgs,
 }
 
@@ -232,6 +360,33 @@ impl ConnectionOptions {
         if !self.selected_gateway.trim().is_empty() {
             names.push("gateway selection");
         }
+        if self.disable_ipv6 {
+            names.push("disable IPv6");
+        }
+        if self.no_xmlpost {
+            names.push("disable XML POST");
+        }
+        if !self.local_hostname.trim().is_empty() {
+            names.push("local hostname");
+        }
+        if !self.interface.trim().is_empty() {
+            names.push("interface name");
+        }
+        if !self.vpnc_script.trim().is_empty() {
+            names.push("VPNC script");
+        }
+        if self.csc != CscMode::Auto {
+            names.push("CSC mode");
+        }
+        if self.verbose {
+            names.push("verbose logging");
+        }
+        if self.browser != AuthBrowser::Auto {
+            names.push("browser choice");
+        }
+        if self.fix_openssl {
+            names.push("OpenSSL fix");
+        }
         names
     }
 
@@ -263,10 +418,49 @@ impl ConnectionOptions {
                 "Client version may only contain letters, digits, '.', '-' and '_' (e.g. 6.2.4-49).",
             ));
         }
+        let local_hostname = self.local_hostname.trim();
+        if !local_hostname.is_empty() {
+            if local_hostname.len() > 253 {
+                return Err(OptionError::new(
+                    OptionField::LocalHostname,
+                    "Local hostname must be 253 characters or fewer.",
+                ));
+            }
+            if local_hostname.starts_with('-')
+                || !local_hostname
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-'))
+            {
+                return Err(OptionError::new(
+                    OptionField::LocalHostname,
+                    "Local hostname may only contain letters, digits, '.' and '-' and cannot start with '-'.",
+                ));
+            }
+        }
+        let interface = self.interface.trim();
+        if !interface.is_empty() {
+            if interface.len() > 15 {
+                return Err(OptionError::new(
+                    OptionField::Interface,
+                    "Interface name must be 15 characters or fewer.",
+                ));
+            }
+            if interface.starts_with('-')
+                || !interface
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+            {
+                return Err(OptionError::new(
+                    OptionField::Interface,
+                    "Interface name may only contain letters, digits, '_', '.' and '-' and cannot start with '-'.",
+                ));
+            }
+        }
         for (field, value) in [
             (OptionField::HipScript, &self.hip_script),
             (OptionField::Certificate, &self.certificate),
             (OptionField::SslKey, &self.ssl_key),
+            (OptionField::VpncScript, &self.vpnc_script),
         ] {
             let value = value.trim();
             if !value.is_empty() && !value.starts_with('/') && !value.starts_with("~/") {
@@ -320,14 +514,18 @@ impl ConnectionOptions {
     pub fn validate_with_files(&self) -> Result<(), OptionError> {
         self.validate()?;
         if self.hip && !self.hip_script.trim().is_empty() {
-            let path = expand_home(self.hip_script.trim());
-            check_file(&path, OptionField::HipScript, "HIP script")?;
-            if !is_executable(&path) {
-                return Err(OptionError::new(
-                    OptionField::HipScript,
-                    "The HIP script is not executable (chmod +x).",
-                ));
-            }
+            check_executable(
+                &expand_home(self.hip_script.trim()),
+                OptionField::HipScript,
+                "HIP script",
+            )?;
+        }
+        if !self.vpnc_script.trim().is_empty() {
+            check_executable(
+                &expand_home(self.vpnc_script.trim()),
+                OptionField::VpncScript,
+                "VPNC script",
+            )?;
         }
         if !self.certificate.trim().is_empty() {
             check_file(
@@ -408,6 +606,17 @@ fn check_file(path: &str, field: OptionField, label: &str) -> Result<(), OptionE
     }
 }
 
+fn check_executable(path: &str, field: OptionField, label: &str) -> Result<(), OptionError> {
+    check_file(path, field, label)?;
+    if !is_executable(path) {
+        return Err(OptionError::new(
+            field,
+            format!("The {label} is not executable (chmod +x)."),
+        ));
+    }
+    Ok(())
+}
+
 fn is_executable(path: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
@@ -467,13 +676,10 @@ mod tests {
     #[test]
     fn extra_args_must_be_plain_options_and_not_managed_flags() {
         let ok = ConnectionOptions {
-            extra_args: split_extra_args("--disable-ipv6  --local-hostname=host -v"),
+            extra_args: split_extra_args("--some-flag  --other=value -q"),
             ..ConnectionOptions::default()
         };
-        assert_eq!(
-            ok.extra_args,
-            vec!["--disable-ipv6", "--local-hostname=host", "-v"]
-        );
+        assert_eq!(ok.extra_args, vec!["--some-flag", "--other=value", "-q"]);
         assert!(ok.validate().is_ok());
 
         for bad in [
@@ -485,6 +691,14 @@ mod tests {
             "--key-password=secret",
             "-p",
             "--browser",
+            "--disable-ipv6",
+            "--no-xmlpost",
+            "--local-hostname=host",
+            "--interface=tun0",
+            "-i",
+            "--script=/tmp/vpnc.sh",
+            "-s",
+            "--csc=yes",
         ] {
             let options = ConnectionOptions {
                 extra_args: vec![bad.to_string()],
@@ -543,6 +757,66 @@ mod tests {
     }
 
     #[test]
+    fn hostname_interface_and_vpnc_script_are_checked() {
+        let options = ConnectionOptions {
+            local_hostname: "host.example.com".to_string(),
+            interface: "tun0".to_string(),
+            vpnc_script: "/opt/vpnc.sh".to_string(),
+            ..ConnectionOptions::default()
+        };
+        assert!(options.validate().is_ok());
+
+        for hostname in [
+            "-host".to_string(),
+            "host name".to_string(),
+            "host_name".to_string(),
+            "a".repeat(254),
+        ] {
+            let options = ConnectionOptions {
+                local_hostname: hostname,
+                ..ConnectionOptions::default()
+            };
+            assert_eq!(
+                options.validate().unwrap_err().field,
+                OptionField::LocalHostname
+            );
+        }
+
+        for interface in [
+            "-tun0".to_string(),
+            "tun 0".to_string(),
+            "tun/0".to_string(),
+            "a".repeat(16),
+        ] {
+            let options = ConnectionOptions {
+                interface,
+                ..ConnectionOptions::default()
+            };
+            assert_eq!(
+                options.validate().unwrap_err().field,
+                OptionField::Interface
+            );
+        }
+
+        for script in ["script.sh", "./script.sh", "~"] {
+            let options = ConnectionOptions {
+                vpnc_script: script.to_string(),
+                ..ConnectionOptions::default()
+            };
+            assert_eq!(
+                options.validate().unwrap_err().field,
+                OptionField::VpncScript
+            );
+        }
+
+        let options = ConnectionOptions {
+            vpnc_script: "~/vpnc.sh".to_string(),
+            ..ConnectionOptions::default()
+        };
+        assert!(options.validate().is_ok());
+    }
+
+    #[test]
     fn file_checks_report_missing_and_non_executable_files() {
         let dir = std::env::temp_dir().join(format!(
             "portalis-options-{}-{}",
@@ -580,6 +854,21 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(options.validate_with_files().is_ok());
 
+        options.vpnc_script = dir.join("missing-vpnc.sh").display().to_string();
+        let error = options.validate_with_files().unwrap_err();
+        assert_eq!(error.field, OptionField::VpncScript);
+        assert!(error.message.contains("does not exist"));
+        options.vpnc_script = script.display().to_string();
+        assert!(options.validate_with_files().is_ok());
+        options.hip = false;
+        options.vpnc_script = dir.display().to_string();
+        assert!(options
+            .validate_with_files()
+            .unwrap_err()
+            .message
+            .contains("not a regular file"));
+        options.vpnc_script.clear();
+
         options.certificate = dir.display().to_string();
         assert!(options
             .validate_with_files()
@@ -601,6 +890,39 @@ mod tests {
             options.unsupported_by_official(),
             vec!["HIP report", "disable DTLS", "gateway selection"]
         );
+    }
+
+    #[test]
+    fn unsupported_by_official_lists_new_options_but_not_auth_method() {
+        let options = ConnectionOptions {
+            disable_ipv6: true,
+            no_xmlpost: true,
+            local_hostname: "host.example.com".to_string(),
+            interface: "tun0".to_string(),
+            vpnc_script: "/opt/vpnc.sh".to_string(),
+            csc: CscMode::Yes,
+            verbose: true,
+            browser: AuthBrowser::Firefox,
+            fix_openssl: true,
+            auth_method: AuthMethod::Password,
+            ..ConnectionOptions::default()
+        };
+        assert_eq!(
+            options.unsupported_by_official(),
+            vec![
+                "disable IPv6",
+                "disable XML POST",
+                "local hostname",
+                "interface name",
+                "VPNC script",
+                "CSC mode",
+                "verbose logging",
+                "browser choice",
+                "OpenSSL fix",
+            ]
+        );
+        let defaults = ConnectionOptions::default();
+        assert!(defaults.unsupported_by_official().is_empty());
     }
 
     #[test]

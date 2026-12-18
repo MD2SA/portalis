@@ -1,14 +1,13 @@
 use super::*;
+use crate::text_field::{scroll_offset_for_caret, CARET_WIDTH};
 
-pub(super) const ADDRESS_CARD_WIDTH: f32 = 320.0;
-pub(super) const ADDRESS_CARD_HEIGHT: f32 = 44.0;
-pub(super) const ADDRESS_FIELD_TEXT_SIZE: f32 = 12.5;
-pub(super) const ADDRESS_FIELD_PAD_X: f32 = 12.0;
-pub(super) const ADDRESS_FIELD_ICON_SIZE: f32 = 15.0;
-pub(super) const ADDRESS_FIELD_GAP: f32 = 9.0;
-pub(super) const ADDRESS_CARET_WIDTH: f32 = 1.5;
-pub(super) const ADDRESS_SCROLL_PAD: f32 = 2.0;
-pub(super) const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
+const ADDRESS_CARD_WIDTH: f32 = 320.0;
+const ADDRESS_CARD_HEIGHT: f32 = 44.0;
+const ADDRESS_FIELD_TEXT_SIZE: f32 = 12.5;
+const ADDRESS_FIELD_PAD_X: f32 = 12.0;
+const ADDRESS_FIELD_ICON_SIZE: f32 = 15.0;
+const ADDRESS_FIELD_GAP: f32 = 9.0;
+const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
 
 pub(super) fn displayed_address(draft: &ConnectionDraft) -> String {
     match draft.mode {
@@ -32,17 +31,6 @@ pub(super) fn empty_address_message(mode: ConnectMode) -> &'static str {
         ConnectMode::Portal => "Portal cannot be empty. Enter a portal host.",
         ConnectMode::Gateway => "Gateway cannot be empty. Enter a gateway host.",
     }
-}
-
-pub(super) fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
-    let viewport = viewport_width.max(1.0);
-    if text_width + ADDRESS_CARET_WIDTH <= viewport {
-        return 0.0;
-    }
-
-    let max_offset = (text_width + ADDRESS_CARET_WIDTH + ADDRESS_SCROLL_PAD - viewport).max(0.0);
-    let centred = caret_x + ADDRESS_CARET_WIDTH * 0.5 - viewport * 0.5;
-    centred.clamp(0.0, max_offset)
 }
 
 pub(super) struct AddressField {
@@ -355,7 +343,7 @@ impl HomeView {
 
         let caret = || {
             div()
-                .w(px(ADDRESS_CARET_WIDTH))
+                .w(px(CARET_WIDTH))
                 .h(px(15.0))
                 .flex_none()
                 .bg(theme::accent())

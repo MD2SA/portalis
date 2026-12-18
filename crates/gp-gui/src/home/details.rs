@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const ERROR_REPORT_LOG_LINES: usize = 30;
+const ERROR_REPORT_LOG_LINES: usize = 30;
 
 pub(super) fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
     let error = snapshot.error.as_deref().unwrap_or("No error recorded");
@@ -36,7 +36,7 @@ pub(super) fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> Stri
     report
 }
 
-pub(super) fn session_expiry_text(snapshot: &EngineSnapshot) -> String {
+fn session_expiry_text(snapshot: &EngineSnapshot) -> String {
     match snapshot.session_expires_at {
         Some(at) => match at.duration_since(std::time::SystemTime::now()) {
             Ok(left) => format!("{} left", portalis_vpn::session::format_remaining(left)),
@@ -47,7 +47,7 @@ pub(super) fn session_expiry_text(snapshot: &EngineSnapshot) -> String {
     }
 }
 
-pub(super) fn details_row(label: &'static str, value: String) -> Div {
+fn details_row(label: &'static str, value: String) -> Div {
     div()
         .flex()
         .items_start()
@@ -73,7 +73,7 @@ pub(super) fn details_row(label: &'static str, value: String) -> Div {
         )
 }
 
-pub(super) fn details_section(title: &'static str, body: Div) -> Div {
+fn details_section(title: &'static str, body: Div) -> Div {
     div()
         .flex()
         .flex_col()

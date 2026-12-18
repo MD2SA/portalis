@@ -8,6 +8,7 @@ mod home;
 mod logs;
 mod servers;
 mod settings;
+mod text_field;
 mod theme;
 mod ui;
 mod worker;

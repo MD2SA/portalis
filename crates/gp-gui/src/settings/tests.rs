@@ -1,6 +1,4 @@
-use super::{
-    scroll_offset_for_caret, ConnectionField, Field, Section, SectionAccess, TextField, CARET_WIDTH,
-};
+use super::{ConnectionField, Field, Section, SectionAccess};
 use portalis_vpn::config::OptionField;
 
 #[test]
@@ -40,73 +38,6 @@ fn every_option_error_maps_to_a_field_on_its_page() {
         assert!(mapped.section() == section);
     }
     assert!(Field::from_connection_field(ConnectionField::Portal) == Field::Portal);
-}
-
-#[test]
-fn text_field_edits_at_the_cursor() {
-    let mut field = TextField::new("ab".to_string());
-
-    field.move_left();
-    field.insert("X");
-    assert_eq!(field.value, "aXb");
-    assert_eq!(field.cursor, 2);
-
-    field.backspace();
-    assert_eq!(field.value, "ab");
-    assert_eq!(field.cursor, 1);
-
-    field.delete();
-    assert_eq!(field.value, "a");
-    assert_eq!(field.cursor, 1);
-
-    field.move_left();
-    field.backspace();
-    assert_eq!(field.value, "a");
-    assert_eq!(field.cursor, 0);
-}
-
-#[test]
-fn text_field_keeps_utf8_boundaries() {
-    let mut field = TextField::new("é🙂".to_string());
-
-    field.backspace();
-    assert_eq!(field.value, "é");
-    assert_eq!(field.cursor, 2);
-
-    field.backspace();
-    assert_eq!(field.value, "");
-    assert_eq!(field.cursor, 0);
-
-    field.insert("漢");
-    assert_eq!(field.value, "漢");
-    assert_eq!(field.cursor, 3);
-}
-
-#[test]
-fn text_field_paste_flattens_control_characters() {
-    let mut field = TextField::new(String::new());
-
-    field.insert("a\nb\tc\r");
-    assert_eq!(field.value, "a b c ");
-    assert_eq!(field.cursor, field.value.len());
-}
-
-#[test]
-fn text_field_scrolls_to_keep_the_caret_visible() {
-    assert_eq!(scroll_offset_for_caret(24.0, 24.0, 100.0), 0.0);
-    assert_eq!(scroll_offset_for_caret(98.0, 98.0, 100.0), 0.0);
-    assert_eq!(scroll_offset_for_caret(0.0, 240.0, 100.0), 0.0);
-
-    let end = scroll_offset_for_caret(240.0, 240.0, 100.0);
-    assert!(end > 0.0, "{end}");
-    let visible_caret = 240.0 - end;
-    assert!((0.0..=100.0).contains(&visible_caret), "{visible_caret}");
-    assert!(visible_caret + CARET_WIDTH <= 100.0, "{visible_caret}");
-
-    let middle = scroll_offset_for_caret(120.0, 240.0, 100.0);
-    assert!(middle > 0.0 && middle < end, "{middle}");
-    let visible_middle = 120.0 - middle;
-    assert!((0.0..=100.0).contains(&visible_middle), "{visible_middle}");
 }
 
 #[test]

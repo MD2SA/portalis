@@ -3,13 +3,14 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, Subscription, TextRun, Window,
+    div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, Hsla, KeyDownEvent, MouseButton,
+    Render, Stateful, Subscription, TextRun, Window,
 };
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{ClientOs, ConnectMode, KnownGateway, OptionField};
 
 use crate::config::{ConfigStore, ConnectionDraft, ConnectionField, OptionsDraft};
+use crate::text_field::*;
 use crate::theme;
 use crate::ui;
 

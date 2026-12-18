@@ -398,8 +398,6 @@ mod quit;
 mod sudo;
 
 use address::*;
-#[cfg(test)]
-use details::*;
 use menu::*;
 use mode_profile::*;
 use notification_view::*;

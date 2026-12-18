@@ -2,6 +2,8 @@ use portalis_vpn::client::{BackendPreference, Details};
 use portalis_vpn::config::ClientOs;
 
 use super::*;
+use crate::home::details::format_error_report;
+use crate::text_field::scroll_offset_for_caret;
 
 fn report_snapshot() -> EngineSnapshot {
     EngineSnapshot {

@@ -1,7 +1,7 @@
 use super::*;
 
 // Waits so a tunnel is never dropped; on timeout it returns to the confirmation.
-pub(super) const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct QuitPending {

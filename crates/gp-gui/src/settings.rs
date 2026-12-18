@@ -516,11 +516,10 @@ impl Render for SettingsView {
     }
 }
 
-fn passwordless_feedback(enable: bool, result: Result<(), String>) -> Feedback {
+fn passwordless_feedback(result: Result<(), String>) -> Feedback {
     match result {
-        Ok(()) if enable => Feedback::success("Passwordless connect enabled"),
-        Ok(()) => Feedback::success("Passwordless connect disabled"),
-        Err(error) => Feedback::error(format!("Passwordless connect: {error}")),
+        Ok(()) => Feedback::success("Old sudo rule removed"),
+        Err(error) => Feedback::error(format!("Remove old sudo rule: {error}")),
     }
 }
 

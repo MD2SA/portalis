@@ -103,17 +103,13 @@ fn only_profile_pages_advertise_an_editable_config() {
 
 #[test]
 fn passwordless_action_feedback_reports_results() {
-    let enabled = passwordless_feedback(true, Ok(()));
-    assert_eq!(enabled.kind, FeedbackKind::Success);
-    assert_eq!(enabled.message, "Passwordless connect enabled");
+    let removed = passwordless_feedback(Ok(()));
+    assert_eq!(removed.kind, FeedbackKind::Success);
+    assert_eq!(removed.message, "Old sudo rule removed");
 
-    let disabled = passwordless_feedback(false, Ok(()));
-    assert_eq!(disabled.kind, FeedbackKind::Success);
-    assert_eq!(disabled.message, "Passwordless connect disabled");
-
-    let failed = passwordless_feedback(true, Err("Cancelled".to_string()));
+    let failed = passwordless_feedback(Err("Cancelled".to_string()));
     assert_eq!(failed.kind, FeedbackKind::Error);
-    assert_eq!(failed.message, "Passwordless connect: Cancelled");
+    assert_eq!(failed.message, "Remove old sudo rule: Cancelled");
 }
 
 #[test]

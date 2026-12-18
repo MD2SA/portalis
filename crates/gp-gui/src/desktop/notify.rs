@@ -135,9 +135,9 @@ impl NoticeTracker {
         }
 
         if self.user_stop {
-            if state == VpnState::Disconnected && !stop_requested {
+            if state == VpnState::Disconnected {
                 self.begin_attempt();
-            } else if matches!(state, VpnState::Disconnecting | VpnState::Disconnected) {
+            } else if state == VpnState::Disconnecting {
                 self.teardown_seen = true;
             }
         }
@@ -375,6 +375,36 @@ mod tests {
                 "vpn"
             )
             .is_empty());
+    }
+
+    #[test]
+    fn cancelling_the_password_prompt_clears_user_stop_after_disconnected() {
+        let mut tracker = NoticeTracker::default();
+        assert!(tracker
+            .observe(
+                VpnState::WaitingBrowser,
+                &[EngineEvent::PasswordRequired],
+                "vpn"
+            )
+            .is_empty());
+        assert!(tracker
+            .observe(
+                VpnState::Disconnected,
+                &[
+                    STOP,
+                    EngineEvent::StateChanged(VpnState::Disconnected),
+                    EngineEvent::Disconnected,
+                ],
+                "vpn"
+            )
+            .is_empty());
+        let error = [EngineEvent::Error("auth failed".to_string())];
+        assert_eq!(
+            tracker.observe(VpnState::Error, &error, "vpn"),
+            vec![Notice::Failed {
+                message: "auth failed".to_string()
+            }]
+        );
     }
 
     #[test]

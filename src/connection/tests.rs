@@ -783,32 +783,40 @@ struct RecordingControl {
     pid_calls: std::sync::Mutex<Vec<(u32, Signal)>>,
     group_calls: std::sync::Mutex<Vec<(u32, Signal)>>,
     fail_esrch: bool,
+    /// When set, each recorded call is also forwarded to this control so a
+    /// real child is actually signalled and can be reaped. `None` keeps the
+    /// record-only behaviour used by the signal-wrapper unit test.
+    inner: Option<Arc<dyn ProcessControl>>,
 }
 
 impl ProcessControl for RecordingControl {
     fn signal_pid(&self, pid: u32, signal: Signal) -> Result<(), SignalError> {
         self.pid_calls.lock().unwrap().push((pid, signal));
         if self.fail_esrch {
-            Err(SignalError::Io {
+            return Err(SignalError::Io {
                 target: pid,
                 raw_os_error: Some(libc::ESRCH),
                 detail: "gone".to_string(),
-            })
-        } else {
-            Ok(())
+            });
+        }
+        match &self.inner {
+            Some(inner) => inner.signal_pid(pid, signal),
+            None => Ok(()),
         }
     }
 
     fn signal_group(&self, pgid: u32, signal: Signal) -> Result<(), SignalError> {
         self.group_calls.lock().unwrap().push((pgid, signal));
         if self.fail_esrch {
-            Err(SignalError::Io {
+            return Err(SignalError::Io {
                 target: pgid,
                 raw_os_error: Some(libc::ESRCH),
                 detail: "gone".to_string(),
-            })
-        } else {
-            Ok(())
+            });
+        }
+        match &self.inner {
+            Some(inner) => inner.signal_group(pgid, signal),
+            None => Ok(()),
         }
     }
 }
@@ -957,14 +965,17 @@ fn process_inspector_maps_states_errors_and_protected_processes() {
 
 #[test]
 fn child_guard_uses_injected_process_control() {
-    use std::os::unix::process::CommandExt;
-
-    let control = Arc::new(RecordingControl::default());
-    let child = Command::new("sleep")
-        .arg("0.15")
-        .process_group(0)
-        .spawn()
-        .expect("spawn test child");
+    // Forward recorded signals to the real control so the child is actually
+    // terminated and reaped; a record-only control never kills the child, so
+    // `report.status` would depend on the child exiting on its own.
+    let control = Arc::new(RecordingControl {
+        inner: Some(linux_platform().0),
+        ..Default::default()
+    });
+    // A long-lived child guarantees it is still alive when `terminate` sends
+    // the initial TERM; a short-lived child (e.g. `sleep 0.15`) can exit
+    // first, which legitimately skips the per-pid TERM and drops the record.
+    let child = grouped_sleeper();
     let pid = child.id();
     let mut guard = ChildGuard::with_process_platform(
         managed_std_child(child, true),
@@ -975,7 +986,7 @@ fn child_guard_uses_injected_process_control() {
 
     let report = guard.terminate().expect("termination report");
 
-    assert!(report.status.is_some(), "child should exit naturally");
+    assert!(report.status.is_some(), "terminated child should be reaped");
     let group_calls = control.group_calls.lock().unwrap().clone();
     let pid_calls = control.pid_calls.lock().unwrap().clone();
     assert_eq!(group_calls.first().copied(), Some((pid, Signal::Term)));
@@ -985,19 +996,21 @@ fn child_guard_uses_injected_process_control() {
 
 #[test]
 fn connection_propagates_platform_adapters_to_owned_children() {
-    use std::os::unix::process::CommandExt;
-
-    let control = Arc::new(RecordingControl::default());
+    // Forward recorded signals to the real control so the child is actually
+    // terminated and reaped; a record-only control never kills the child.
+    let control = Arc::new(RecordingControl {
+        inner: Some(linux_platform().0),
+        ..Default::default()
+    });
     let mut connection = Connection::with_process_platform(
         VpnState::Disconnected,
         control.clone(),
         linux_platform().1,
     );
-    let child = Command::new("sleep")
-        .arg("0.15")
-        .process_group(0)
-        .spawn()
-        .expect("spawn test child");
+    // A long-lived child guarantees it is still alive when `terminate` sends
+    // the initial TERM; a short-lived child (e.g. `sleep 0.15`) can exit
+    // first, which legitimately skips the per-pid TERM and drops the record.
+    let child = grouped_sleeper();
     let pid = child.id();
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
 

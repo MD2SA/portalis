@@ -264,7 +264,7 @@ fn profile_options_save_through_the_draft_and_keep_known_gateways() {
         dpd_interval: "".to_string(),
         reconnect_timeout: "60".to_string(),
         no_dtls: true,
-        extra_args: " --some-flag   -q ".to_string(),
+        extra_args: " --hidpi   -q ".to_string(),
         selected_gateway: "gw1.example.com".to_string(),
         ..OptionsDraft::default()
     };
@@ -276,12 +276,12 @@ fn profile_options_save_through_the_draft_and_keep_known_gateways() {
     assert_eq!(saved.mtu, Some(1400));
     assert_eq!(saved.dpd_interval, None);
     assert_eq!(saved.reconnect_timeout, Some(60));
-    assert_eq!(saved.extra_args, vec!["--some-flag", "-q"]);
+    assert_eq!(saved.extra_args, vec!["--hidpi", "-q"]);
     assert_eq!(saved.selected_gateway, "gw1.example.com");
     assert_eq!(saved.known_gateways, vec![gateway]);
 
     let reloaded = store.connection();
-    assert_eq!(reloaded.options.extra_args, "--some-flag -q");
+    assert_eq!(reloaded.options.extra_args, "--hidpi -q");
     assert_eq!(reloaded.options.mtu, "1400");
     assert!(!store.connection_is_dirty(&reloaded));
 }

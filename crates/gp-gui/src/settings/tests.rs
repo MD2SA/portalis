@@ -142,7 +142,7 @@ fn connection_form_round_trips_every_option() {
             browser: AuthBrowser::Firefox,
             fix_openssl: true,
             auth_method: AuthMethod::Password,
-            extra_args: "--some-flag".to_string(),
+            extra_args: "--hidpi".to_string(),
             selected_gateway: "gw.example.com".to_string(),
         },
     };

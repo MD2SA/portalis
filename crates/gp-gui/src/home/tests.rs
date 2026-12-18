@@ -461,6 +461,26 @@ fn error_report_falls_back_for_empty_context_and_logs() {
 }
 
 #[test]
+fn connected_server_row_uses_direct_gateway_in_gateway_mode() {
+    let mut snapshot = report_snapshot();
+    snapshot.mode = ConnectMode::Gateway;
+    snapshot.portal.clear();
+    snapshot.gateway = "vpn.iscte-iul.pt".to_string();
+    assert_eq!(server_label_for(&snapshot), "vpn.iscte-iul.pt");
+
+    snapshot.gateway.clear();
+    snapshot.portal = "portal.example.com".to_string();
+    assert_eq!(server_label_for(&snapshot), "portal.example.com");
+
+    snapshot.mode = ConnectMode::Portal;
+    snapshot.portal = "portal.example.com".to_string();
+    assert_eq!(server_label_for(&snapshot), "portal.example.com");
+
+    snapshot.portal.clear();
+    assert_eq!(server_label_for(&snapshot), "Not configured");
+}
+
+#[test]
 fn error_report_keeps_only_the_recent_log_tail() {
     let snapshot = report_snapshot();
     let logs = (0..40)

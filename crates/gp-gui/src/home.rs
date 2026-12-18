@@ -343,6 +343,19 @@ fn gateway_label_for(snapshot: &EngineSnapshot) -> String {
     }
 }
 
+/// Host shown in the connected card's **Server** row.
+///
+/// In portal mode this is the portal host. In gateway mode the server address
+/// is the direct gateway (falling back to the portal when gateway is empty),
+/// matching the editable Server address field.
+fn server_label_for(snapshot: &EngineSnapshot) -> String {
+    let server = match snapshot.mode {
+        ConnectMode::Portal => snapshot.portal.clone(),
+        ConnectMode::Gateway => effective_gateway_for(snapshot),
+    };
+    display_or(&server, "Not configured")
+}
+
 pub(crate) fn format_report_context(snapshot: &EngineSnapshot) -> String {
     let profile = display_or(&snapshot.active_profile, "No profile");
     let portal = display_or(&snapshot.portal, "Not configured");
@@ -1050,7 +1063,7 @@ impl HomeView {
                             .flex_1()
                             .truncate()
                             .text_size(px(12.5))
-                            .child(self.portal_display()),
+                            .child(server_label_for(&self.snapshot)),
                     ),
             )
     }

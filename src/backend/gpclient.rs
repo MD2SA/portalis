@@ -5,7 +5,8 @@ use crate::backend::{
     ControlledError, GpclientEarlyExit, GpclientStart, Snapshot, VpnBackend,
 };
 use crate::config::{
-    AuthBrowser, ClientOs, ConnectMode, ConnectTarget, ConnectionOptions, CscMode, KnownGateway,
+    AuthBrowser, AuthMethod, ClientOs, ConnectMode, ConnectTarget, ConnectionOptions, CscMode,
+    KnownGateway,
 };
 use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
 use crate::options::expand_home;
@@ -434,7 +435,16 @@ impl GpclientBackend {
         // with EPIPE. Keep the error: an early exit is classified below, and a
         // child that is still running without its cookie must not be treated
         // as healthy.
-        let write_error = managed.write_stdin(cookie.as_bytes()).err();
+        let write_error = if target.options.auth_method == AuthMethod::Password {
+            // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
+            let mut payload = cookie.as_bytes().to_vec();
+            payload.push(b'\n');
+            let error = managed.write_stdin(&payload).err();
+            payload.fill(0);
+            error
+        } else {
+            managed.write_stdin(cookie.as_bytes()).err()
+        };
 
         let mut guard = ChildGuard::new_group(managed);
         if let Some(status) = wait_for_early_exit(&mut guard, GPCLIENT_START_GRACE) {
@@ -659,6 +669,10 @@ impl VpnBackend for GpclientBackend {
         GpclientBackend::sudo_connect_ready(self)
     }
 
+    fn sudo_connect_ready_for(&self, ignore_tls_errors: bool) -> bool {
+        GpclientBackend::sudo_connect_ready_for(self, ignore_tls_errors)
+    }
+
     fn describe_gpauth(&self, target: &ConnectTarget) -> String {
         GpclientBackend::describe_gpauth(self, target)
     }
@@ -873,7 +887,7 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
         if script.is_empty() {
             // `--hip` takes an optional value; the bare form must never be
             // followed by the positional server, so it is always
-            // followed by `--cookie-on-stdin`.
+            // followed by the stdin flag.
             args.push("--hip".to_string());
         } else {
             args.push(format!("--hip={}", expand_home(script)));
@@ -882,7 +896,12 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
             }
         }
     }
-    args.push("--cookie-on-stdin".to_string());
+    let password_auth = options.auth_method == AuthMethod::Password;
+    if password_auth {
+        args.push("--passwd-on-stdin".to_string());
+    } else {
+        args.push("--cookie-on-stdin".to_string());
+    }
     match target.mode {
         ConnectMode::Portal => {
             // Gateways that reject the portal auth cookie trigger a second SAML
@@ -890,7 +909,9 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
             // portal so that login reuses the browser's SSO session; otherwise
             // gpclient opens its own embedded WebKit window with an empty cookie
             // jar and Okta asks for credentials again.
-            args.push(format!("--browser={}", options.browser.as_arg()));
+            if !password_auth {
+                args.push(format!("--browser={}", options.browser.as_arg()));
+            }
             let gateway = options.selected_gateway.trim();
             if gateway.is_empty() {
                 // Without a gateway selection prompt (stdin carries the
@@ -953,7 +974,7 @@ fn gpclient_connect_args_for(target: &ConnectTarget, hip_user: Option<String>) -
         args.push(target.username.trim().to_string());
     }
     args.push(target.host.trim().to_string());
-    if target.mode == ConnectMode::Gateway {
+    if target.mode == ConnectMode::Gateway && !password_auth {
         // `--browser` takes an optional value. Put it after the positional
         // server so clap cannot mistake the gateway host for a browser name.
         if options.browser == AuthBrowser::Auto {

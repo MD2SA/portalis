@@ -319,6 +319,10 @@ pub trait VpnBackend: Send + Sync {
         false
     }
 
+    fn sudo_connect_ready_for(&self, _ignore_tls_errors: bool) -> bool {
+        self.sudo_connect_ready()
+    }
+
     fn describe_gpauth(&self, target: &ConnectTarget) -> String {
         plain_command("gpauth", &gpclient::gpauth_args(target))
     }

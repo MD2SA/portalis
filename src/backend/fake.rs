@@ -49,6 +49,7 @@ struct FakeState {
     set_ssl_only: Result<(), BackendError>,
     gpclient_auth: Result<AuthResult, BackendError>,
     gpclient_start: Option<Result<GpclientStart, BackendError>>,
+    last_gpclient_stdin: Vec<u8>,
     gpclient_disconnect: Result<(), BackendError>,
     sudo_authenticate: Result<(), BackendError>,
     sudo_connect_ready: bool,
@@ -106,6 +107,7 @@ impl FakeBackend {
                 set_ssl_only: Err(error.clone()),
                 gpclient_auth: Err(error.clone()),
                 gpclient_start: None,
+                last_gpclient_stdin: Vec::new(),
                 gpclient_disconnect: Err(error.clone()),
                 sudo_authenticate: Err(error.clone()),
                 sudo_connect_ready: false,
@@ -170,8 +172,20 @@ impl FakeBackend {
         self.update(|state| state.gpclient_start = Some(result));
     }
 
+    pub fn last_gpclient_stdin(&self) -> Vec<u8> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .last_gpclient_stdin
+            .clone()
+    }
+
     pub fn set_gpclient_disconnect_result(&self, result: Result<(), BackendError>) {
         self.update(|state| state.gpclient_disconnect = result);
+    }
+
+    pub fn set_sudo_connect_ready(&self, ready: bool) {
+        self.update(|state| state.sudo_connect_ready = ready);
     }
 
     pub fn set_session_info(&self, info: Option<SessionInfo>) {
@@ -344,12 +358,13 @@ impl VpnBackend for FakeBackend {
 
     fn gpclient_start(
         &self,
-        _cookie: &str,
+        cookie: &str,
         target: &ConnectTarget,
     ) -> Result<GpclientStart, BackendError> {
         let mut state = self.record(FakeCall::GpclientStart {
             host: target.host.clone(),
         });
+        state.last_gpclient_stdin = cookie.as_bytes().to_vec();
         match state.gpclient_start.take() {
             Some(result) => result,
             None => Err(default_error(self.kind, "gpclient_start")),

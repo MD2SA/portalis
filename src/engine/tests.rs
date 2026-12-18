@@ -278,6 +278,131 @@ fn state_changes_queue_semantic_events() {
     );
 }
 
+fn password_engine() -> (Engine, Arc<FakeBackend>) {
+    let (set, _official, gpclient) = fake_backends(Backend::Gpclient);
+    let mut config = config_with("gpclient");
+    let mut options = config.options();
+    options.auth_method = AuthMethod::Password;
+    config.set_options(options);
+    let mut engine = Engine::with_backends(config, set);
+    engine.connection.reset(VpnState::Disconnected);
+    engine.snapshot =
+        EngineSnapshot::from_config(&engine.config, engine.preference, Backend::Gpclient);
+    engine.snapshot.state = VpnState::Disconnected;
+    engine.events.clear();
+    (engine, gpclient)
+}
+
+#[test]
+fn password_mode_without_username_errors_without_spawning_gpauth() {
+    let (mut engine, gpclient) = password_engine();
+    engine.config.set_username(String::new());
+
+    engine.connect();
+
+    let events = engine.take_events();
+    let message =
+        "Username and password sign-in needs a username; set it in Settings › Connection.";
+    assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+    assert_eq!(engine.snapshot().error.as_deref(), Some(message));
+    assert!(events.contains(&EngineEvent::Error(message.to_string())));
+    assert!(engine.password_pending.is_none());
+    assert!(gpclient.calls().is_empty());
+}
+
+#[test]
+fn password_mode_asks_for_the_password_and_starts_gpclient_with_it() {
+    let (mut engine, gpclient) = password_engine();
+    gpclient.set_sudo_connect_ready(true);
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(sleeper())));
+
+    engine.connect();
+    let events = engine.take_events();
+    assert!(events.contains(&EngineEvent::AuthStarted));
+    assert!(events.contains(&EngineEvent::PasswordRequired));
+    assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+    assert!(engine.password_pending.is_some());
+    assert!(!gpclient
+        .calls()
+        .iter()
+        .any(|call| matches!(call, FakeCall::GpclientAuth { .. })));
+
+    engine
+        .submit_vpn_password(b"secret".to_vec())
+        .expect("submit password");
+    let events = wait_for_events(&mut engine, |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::StateChanged(VpnState::Connecting)))
+    });
+
+    assert!(events.contains(&EngineEvent::Log(
+        "gpclient started in the background".to_string()
+    )));
+    assert!(gpclient.calls().contains(&FakeCall::SudoConnectReady));
+    assert!(gpclient.calls().contains(&FakeCall::GpclientStart {
+        host: "gw.example.com".to_string(),
+    }));
+    assert_eq!(gpclient.last_gpclient_stdin(), b"secret");
+    assert!(!gpclient
+        .calls()
+        .iter()
+        .any(|call| matches!(call, FakeCall::GpclientAuth { .. })));
+    assert!(engine.password_pending.is_none());
+    assert_eq!(engine.snapshot().state, VpnState::Connecting);
+}
+
+#[test]
+fn password_submission_rejects_empty_and_non_utf8_passwords() {
+    let (mut engine, gpclient) = password_engine();
+    assert_eq!(
+        engine.submit_vpn_password(b"secret".to_vec()),
+        Err("no password prompt is active".to_string())
+    );
+
+    engine.connect();
+    engine.take_events();
+    assert_eq!(
+        engine.submit_vpn_password(Vec::new()),
+        Err("password cannot be empty".to_string())
+    );
+    assert_eq!(
+        engine.submit_vpn_password(vec![0xff, 0xfe]),
+        Err("password must be valid UTF-8".to_string())
+    );
+    assert!(engine.password_pending.is_some());
+    assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+    assert!(gpclient.calls().is_empty());
+}
+
+#[test]
+fn cancelling_a_pending_password_returns_to_disconnected_and_asks_again() {
+    let (mut engine, gpclient) = password_engine();
+    engine.connect();
+    engine.take_events();
+    assert!(engine.password_pending.is_some());
+
+    engine.cancel_auth();
+
+    let events = engine.take_events();
+    assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+    assert!(engine.password_pending.is_none());
+    assert!(engine.pending_connect_target.is_none());
+    assert!(!engine.snapshot().auth_cancelling);
+    assert!(events.contains(&EngineEvent::UserStop));
+    assert!(events.contains(&EngineEvent::Log("Authentication cancelled".to_string())));
+    assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));
+    assert!(events.contains(&EngineEvent::Disconnected));
+    assert!(gpclient.calls().is_empty());
+
+    engine.connect();
+    let events = engine.take_events();
+    assert_eq!(engine.snapshot().state, VpnState::WaitingBrowser);
+    assert!(events.contains(&EngineEvent::PasswordRequired));
+    assert!(engine.password_pending.is_some());
+    assert!(gpclient.calls().is_empty());
+}
+
 #[test]
 fn free_auth_result_requests_sudo_without_starting_a_tunnel() {
     let mut engine = test_engine(Backend::Gpclient);

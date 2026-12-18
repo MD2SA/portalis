@@ -321,8 +321,12 @@ impl Connection {
     }
 
     pub fn cancel_sudo(&mut self) -> Option<SudoAction> {
-        let action = self.take_sudo_request()?.action;
+        let SudoRequest { action, cookie } = self.take_sudo_request()?;
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
+        if let Some(cookie) = cookie {
+            let mut bytes = cookie.into_bytes();
+            bytes.fill(0);
+        }
         Some(action)
     }
 

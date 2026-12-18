@@ -38,7 +38,7 @@ fn event_interval(state: VpnState) -> Duration {
     }
 }
 
-// Deliberately not `Debug`: the sudo variant carries the password bytes.
+// Deliberately not `Debug`: the password variants carry secret bytes.
 /// Everything the GUI can ask the engine to do.
 #[derive(Clone)]
 pub enum HomeCommand {
@@ -46,6 +46,7 @@ pub enum HomeCommand {
     Disconnect,
     CancelAuth,
     SubmitSudo(Vec<u8>),
+    SubmitVpnPassword(Vec<u8>),
     Retry,
     SwitchGateway(String),
     ExtendSession,
@@ -125,6 +126,15 @@ impl WorkerHandle {
     pub fn submit_sudo(&self, password: Vec<u8>) {
         if let Err(error) = self.commands.send(HomeCommand::SubmitSudo(password)) {
             if let HomeCommand::SubmitSudo(mut bytes) = error.0 {
+                bytes.fill(0);
+            }
+        }
+    }
+
+    /// Hand a VPN username/password sign-in password to the engine worker.
+    pub fn submit_vpn_password(&self, password: Vec<u8>) {
+        if let Err(error) = self.commands.send(HomeCommand::SubmitVpnPassword(password)) {
+            if let HomeCommand::SubmitVpnPassword(mut bytes) = error.0 {
                 bytes.fill(0);
             }
         }
@@ -300,6 +310,11 @@ fn handle_command(engine: &mut Engine, command: HomeCommand, messages: &Sender<W
         HomeCommand::CancelAuth => engine.cancel_auth(),
         HomeCommand::SubmitSudo(password) => {
             if let Err(error) = engine.submit_sudo(password) {
+                let _ = messages.send(WorkerMessage::CommandFailed(error));
+            }
+        }
+        HomeCommand::SubmitVpnPassword(password) => {
+            if let Err(error) = engine.submit_vpn_password(password) {
                 let _ = messages.send(WorkerMessage::CommandFailed(error));
             }
         }

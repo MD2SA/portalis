@@ -210,7 +210,7 @@ fn maps_new_connection_options_onto_gpclient_and_gpauth_args() {
         verbose: true,
         browser: AuthBrowser::Chrome,
         fix_openssl: true,
-        auth_method: crate::config::AuthMethod::Password,
+        auth_method: crate::config::AuthMethod::Sso,
         ..ConnectionOptions::default()
     };
 
@@ -274,6 +274,55 @@ fn maps_new_connection_options_onto_gpclient_and_gpauth_args() {
             "--fix-openssl",
         ]
     );
+}
+
+#[test]
+fn password_auth_uses_passwd_on_stdin_without_browser() {
+    let options = ConnectionOptions {
+        browser: AuthBrowser::Chrome,
+        auth_method: crate::config::AuthMethod::Password,
+        ..ConnectionOptions::default()
+    };
+    let mut portal = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    portal.options = options.clone();
+    assert_eq!(
+        gpclient_connect_args_for(&portal, None),
+        vec![
+            "connect",
+            "--passwd-on-stdin",
+            "--auto-gateway",
+            "vpn.example.com"
+        ]
+    );
+
+    let mut selected = portal.clone();
+    selected.options.selected_gateway = "gw2.example.com".to_string();
+    assert_eq!(
+        gpclient_connect_args_for(&selected, None),
+        vec![
+            "connect",
+            "--passwd-on-stdin",
+            "--gateway=gw2.example.com",
+            "vpn.example.com"
+        ]
+    );
+
+    let mut gateway = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+    gateway.username = "alice".to_string();
+    gateway.options = options;
+    let args = gpclient_connect_args_for(&gateway, None);
+    assert_eq!(
+        args,
+        vec![
+            "connect",
+            "--passwd-on-stdin",
+            "--as-gateway",
+            "--user",
+            "alice",
+            "gw.example.com"
+        ]
+    );
+    assert!(!args.iter().any(|arg| arg.contains("browser")));
 }
 
 #[test]
@@ -1014,6 +1063,45 @@ fn gpclient_start_distinguishes_real_early_failure_from_sudo_password() {
             panic!("failing gpclient was reported as a running tunnel");
         }
     }
+}
+
+#[test]
+fn gpclient_start_password_mode_sends_a_line_and_omits_browser() {
+    let dir = TempDir::new("gpclient-start-password");
+    let marker = dir.join("stdin");
+    let args_marker = dir.join("args");
+    let script = format!(
+        "echo \"$*\" >> '{}'\ncase \"$*\" in\n  *--help*) exit 0 ;;\nesac\ncat > '{}'\nexit 3",
+        args_marker.display(),
+        marker.display()
+    );
+    let env = EnvSnapshot::new().with("XDG_CACHE_HOME", dir.join("cache"));
+    let (backend, _) = start_fixture(&dir, env, &script);
+    let mut target = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    target.options.auth_method = crate::config::AuthMethod::Password;
+    match backend
+        .gpclient_start("secret", &target)
+        .expect("early exit result")
+    {
+        GpclientStart::EarlyExit(exit) => assert_eq!(exit.status.code(), Some(3)),
+        GpclientStart::Running(child) => {
+            let mut guard = ChildGuard::new_group(child);
+            let _ = guard.terminate();
+            panic!("password start was reported as a running tunnel");
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(&marker).expect("stdin payload"),
+        "secret\n"
+    );
+    let invoked = std::fs::read_to_string(&args_marker).unwrap_or_default();
+    let line = invoked
+        .lines()
+        .find(|line| line.starts_with("-n "))
+        .expect("sudo invocation");
+    assert!(line.contains("connect --passwd-on-stdin"));
+    assert!(!line.contains("--browser"));
+    assert!(!line.contains("--cookie-on-stdin"));
 }
 
 #[test]

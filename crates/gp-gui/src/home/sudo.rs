@@ -15,11 +15,15 @@ impl HomeView {
         }
 
         // Move the buffer into the worker: no clone, and the engine zeroes the
-        // bytes after `sudo -S -v` finishes.
+        // bytes after the worker finishes.
+        let kind = prompt.kind;
         let password = std::mem::take(&mut prompt.password);
         prompt.busy = true;
         prompt.error = None;
-        self.worker.submit_sudo(password.into_bytes());
+        match kind {
+            PromptKind::Sudo => self.worker.submit_sudo(password.into_bytes()),
+            PromptKind::VpnPassword => self.worker.submit_vpn_password(password.into_bytes()),
+        }
         cx.notify();
     }
 
@@ -87,6 +91,16 @@ impl HomeView {
         }
     }
 
+    fn vpn_password_description(&self) -> String {
+        let username = self.snapshot.username.trim();
+        let portal = self.snapshot.portal.trim();
+        if username.is_empty() || portal.is_empty() {
+            "Enter your VPN password.".to_string()
+        } else {
+            format!("Enter the password for {username} on {portal}.")
+        }
+    }
+
     pub(super) fn sudo_modal(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(prompt) = self.events.prompt.as_ref() else {
             return div();
@@ -96,7 +110,24 @@ impl HomeView {
         let empty = prompt.password.is_empty();
         let busy = prompt.busy;
         let can_submit = !busy && !empty;
+        let kind = prompt.kind;
         let purpose = prompt.purpose.label();
+        let title = match kind {
+            PromptKind::Sudo => "sudo password",
+            PromptKind::VpnPassword => "VPN password",
+        };
+        let description = match kind {
+            PromptKind::Sudo => format!("Required to {purpose} the tunnel"),
+            PromptKind::VpnPassword => self.vpn_password_description(),
+        };
+        let busy_label = match kind {
+            PromptKind::Sudo => "Authenticating…",
+            PromptKind::VpnPassword => "Signing in…",
+        };
+        let submit_label = match kind {
+            PromptKind::Sudo => "Continue",
+            PromptKind::VpnPassword => "Sign in",
+        };
         let focused = self.sudo_focus.is_focused(window);
 
         div()
@@ -157,13 +188,13 @@ impl HomeView {
                                             .text_size(px(12.5))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(theme::text())
-                                            .child("sudo password"),
+                                            .child(title),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(10.0))
                                             .text_color(theme::muted())
-                                            .child(format!("Required to {purpose} the tunnel")),
+                                            .child(description),
                                     ),
                             )
                             .child(
@@ -216,7 +247,7 @@ impl HomeView {
                                     .text_size(px(13.0))
                                     .text_color(if empty { theme::muted() } else { theme::text() })
                                     .child(if busy {
-                                        "Authenticating…".to_string()
+                                        busy_label.to_string()
                                     } else if empty {
                                         "Password".to_string()
                                     } else {
@@ -292,9 +323,9 @@ impl HomeView {
                                             }))
                                     })
                                     .child(if busy {
-                                        "Authenticating…"
+                                        busy_label.to_string()
                                     } else {
-                                        "Continue"
+                                        submit_label.to_string()
                                     }),
                             ),
                     )

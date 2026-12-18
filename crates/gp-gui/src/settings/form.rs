@@ -12,11 +12,14 @@ pub(super) enum Field {
     Mtu,
     DpdInterval,
     ReconnectTimeout,
+    LocalHostname,
+    Interface,
+    VpncScript,
     ExtraArgs,
 }
 
 impl Field {
-    const ALL: [Field; 11] = [
+    const ALL: [Field; 14] = [
         Field::Portal,
         Field::Username,
         Field::Gateway,
@@ -27,6 +30,9 @@ impl Field {
         Field::Mtu,
         Field::DpdInterval,
         Field::ReconnectTimeout,
+        Field::LocalHostname,
+        Field::Interface,
+        Field::VpncScript,
         Field::ExtraArgs,
     ];
 
@@ -42,6 +48,9 @@ impl Field {
             Field::Mtu => "openconnect-mtu",
             Field::DpdInterval => "openconnect-dpd",
             Field::ReconnectTimeout => "openconnect-reconnect",
+            Field::LocalHostname => "openconnect-local-hostname",
+            Field::Interface => "openconnect-interface",
+            Field::VpncScript => "openconnect-vpnc-script",
             Field::ExtraArgs => "openconnect-extra-args",
         }
     }
@@ -58,6 +67,9 @@ impl Field {
             Field::Mtu => "Default",
             Field::DpdInterval => "Server default",
             Field::ReconnectTimeout => "300",
+            Field::LocalHostname => "my-laptop",
+            Field::Interface => "tun0",
+            Field::VpncScript => "/usr/libexec/gpclient/vpnc-script",
             Field::ExtraArgs => "--disable-ipv6 --local-hostname=host",
         }
     }
@@ -70,6 +82,9 @@ impl Field {
             | Field::Mtu
             | Field::DpdInterval
             | Field::ReconnectTimeout
+            | Field::LocalHostname
+            | Field::Interface
+            | Field::VpncScript
             | Field::ExtraArgs => Section::Connection,
             Field::HipScript => Section::Hip,
             Field::Certificate | Field::SslKey | Field::ClientVersion => Section::Authentication,
@@ -88,10 +103,9 @@ impl Field {
                 OptionField::Mtu => Field::Mtu,
                 OptionField::DpdInterval => Field::DpdInterval,
                 OptionField::ReconnectTimeout => Field::ReconnectTimeout,
-                // TODO(ui): dedicated field
-                OptionField::LocalHostname | OptionField::Interface | OptionField::VpncScript => {
-                    Field::ExtraArgs
-                }
+                OptionField::LocalHostname => Field::LocalHostname,
+                OptionField::Interface => Field::Interface,
+                OptionField::VpncScript => Field::VpncScript,
                 OptionField::ExtraArgs => Field::ExtraArgs,
             },
         }
@@ -115,16 +129,23 @@ pub(super) struct ConnectionForm {
     dpd_interval: TextField,
     reconnect_timeout: TextField,
     pub(super) no_dtls: bool,
+    pub(super) disable_ipv6: bool,
+    pub(super) no_xmlpost: bool,
+    local_hostname: TextField,
+    interface: TextField,
+    vpnc_script: TextField,
+    pub(super) csc: CscMode,
+    pub(super) verbose: bool,
+    pub(super) browser: AuthBrowser,
+    pub(super) fix_openssl: bool,
+    pub(super) auth_method: AuthMethod,
     extra_args: TextField,
     pub(super) selected_gateway: String,
-    // Options without form controls yet; preserved until dedicated fields exist.
-    preserved_options: OptionsDraft,
 }
 
 impl ConnectionForm {
     pub(super) fn from_draft(draft: ConnectionDraft) -> Self {
         let options = draft.options;
-        let preserved_options = options.clone();
         Self {
             portal: TextField::new(draft.portal),
             username: TextField::new(draft.username),
@@ -142,15 +163,23 @@ impl ConnectionForm {
             dpd_interval: TextField::new(options.dpd_interval),
             reconnect_timeout: TextField::new(options.reconnect_timeout),
             no_dtls: options.no_dtls,
+            disable_ipv6: options.disable_ipv6,
+            no_xmlpost: options.no_xmlpost,
+            local_hostname: TextField::new(options.local_hostname),
+            interface: TextField::new(options.interface),
+            vpnc_script: TextField::new(options.vpnc_script),
+            csc: options.csc,
+            verbose: options.verbose,
+            browser: options.browser,
+            fix_openssl: options.fix_openssl,
+            auth_method: options.auth_method,
             extra_args: TextField::new(options.extra_args),
             selected_gateway: options.selected_gateway,
-            preserved_options,
         }
     }
 
     pub(super) fn apply_draft(&mut self, draft: ConnectionDraft) {
         let options = draft.options;
-        self.preserved_options = options.clone();
         self.portal.set(draft.portal);
         self.username.set(draft.username);
         self.gateway.set(draft.gateway);
@@ -167,8 +196,22 @@ impl ConnectionForm {
         self.dpd_interval.set(options.dpd_interval);
         self.reconnect_timeout.set(options.reconnect_timeout);
         self.no_dtls = options.no_dtls;
+        self.disable_ipv6 = options.disable_ipv6;
+        self.no_xmlpost = options.no_xmlpost;
+        self.local_hostname.set(options.local_hostname);
+        self.interface.set(options.interface);
+        self.vpnc_script.set(options.vpnc_script);
+        self.csc = options.csc;
+        self.verbose = options.verbose;
+        self.browser = options.browser;
+        self.fix_openssl = options.fix_openssl;
+        self.auth_method = options.auth_method;
         self.extra_args.set(options.extra_args);
         self.selected_gateway = options.selected_gateway;
+    }
+
+    pub(super) fn username_is_empty(&self) -> bool {
+        self.username.value.trim().is_empty()
     }
 
     pub(super) fn ensure_focus(&mut self, cx: &App) {
@@ -189,6 +232,9 @@ impl ConnectionForm {
             Field::Mtu => &self.mtu,
             Field::DpdInterval => &self.dpd_interval,
             Field::ReconnectTimeout => &self.reconnect_timeout,
+            Field::LocalHostname => &self.local_hostname,
+            Field::Interface => &self.interface,
+            Field::VpncScript => &self.vpnc_script,
             Field::ExtraArgs => &self.extra_args,
         }
     }
@@ -205,6 +251,9 @@ impl ConnectionForm {
             Field::Mtu => &mut self.mtu,
             Field::DpdInterval => &mut self.dpd_interval,
             Field::ReconnectTimeout => &mut self.reconnect_timeout,
+            Field::LocalHostname => &mut self.local_hostname,
+            Field::Interface => &mut self.interface,
+            Field::VpncScript => &mut self.vpnc_script,
             Field::ExtraArgs => &mut self.extra_args,
         }
     }
@@ -228,9 +277,18 @@ impl ConnectionForm {
                 dpd_interval: self.dpd_interval.value.clone(),
                 reconnect_timeout: self.reconnect_timeout.value.clone(),
                 no_dtls: self.no_dtls,
+                disable_ipv6: self.disable_ipv6,
+                no_xmlpost: self.no_xmlpost,
+                local_hostname: self.local_hostname.value.clone(),
+                interface: self.interface.value.clone(),
+                vpnc_script: self.vpnc_script.value.clone(),
+                csc: self.csc,
+                verbose: self.verbose,
+                browser: self.browser,
+                fix_openssl: self.fix_openssl,
+                auth_method: self.auth_method,
                 extra_args: self.extra_args.value.clone(),
                 selected_gateway: self.selected_gateway.clone(),
-                ..self.preserved_options.clone()
             },
         }
     }

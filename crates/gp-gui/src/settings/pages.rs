@@ -258,34 +258,97 @@ impl SettingsView {
     }
 
     pub(super) fn authentication_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let auth_method = self.form.auth_method;
+        let mut rows = vec![ui::setting_row(
+            "Sign-in method",
+            "How you sign in to the portal: browser single sign-on, or a username and password typed in portalis.",
+            self.selector(
+                "auth-method",
+                &[
+                    (AuthMethod::Sso, AuthMethod::Sso.label()),
+                    (AuthMethod::Password, AuthMethod::Password.label()),
+                ],
+                auth_method,
+                |this, method| this.form.auth_method = method,
+                cx,
+            ),
+            false,
+        )
+        .into_any_element()];
+        if auth_method == AuthMethod::Sso {
+            rows.push(
+                ui::setting_row(
+                    "Browser",
+                    "Browser that opens for single sign-on (--browser).",
+                    self.selector(
+                        "auth-browser",
+                        &[
+                            (AuthBrowser::Auto, AuthBrowser::Auto.label()),
+                            (AuthBrowser::Default, AuthBrowser::Default.label()),
+                            (AuthBrowser::Chrome, AuthBrowser::Chrome.label()),
+                            (AuthBrowser::Firefox, AuthBrowser::Firefox.label()),
+                        ],
+                        self.form.browser,
+                        |this, browser| this.form.browser = browser,
+                        cx,
+                    ),
+                    false,
+                )
+                .into_any_element(),
+            );
+        }
+        rows.extend([
+            ui::setting_row(
+                "Client certificate",
+                "PKCS#12 (.p12/.pfx) bundle or PEM certificate (--certificate).",
+                self.field_control(Field::Certificate, 320.0, window, cx),
+                false,
+            )
+            .into_any_element(),
+            ui::setting_row(
+                "Private key",
+                "Separate PEM key for a PEM certificate (--sslkey). Leave empty for PKCS#12.",
+                self.field_control(Field::SslKey, 320.0, window, cx),
+                false,
+            )
+            .into_any_element(),
+            ui::setting_row(
+                "Client version",
+                "GlobalProtect version reported to the server (--client-version).",
+                self.field_control(Field::ClientVersion, 220.0, window, cx),
+                true,
+            )
+            .into_any_element(),
+            ui::setting_row(
+                "Fix OpenSSL renegotiation",
+                "Work around 'unsafe legacy renegotiation' errors on older servers (--fix-openssl).",
+                self.toggle(
+                    "auth-fix-openssl",
+                    self.form.fix_openssl,
+                    |this, value| this.form.fix_openssl = value,
+                    cx,
+                ),
+                false,
+            )
+            .into_any_element(),
+        ]);
         self.editable_page(
             (
                 "Client identity",
                 "Passed to both gpauth and gpclient for the current profile.",
             ),
-            vec![
-                ui::setting_row(
-                    "Client certificate",
-                    "PKCS#12 (.p12/.pfx) bundle or PEM certificate (--certificate).",
-                    self.field_control(Field::Certificate, 320.0, window, cx),
-                    false,
-                )
-                .into_any_element(),
-                ui::setting_row(
-                    "Private key",
-                    "Separate PEM key for a PEM certificate (--sslkey). Leave empty for PKCS#12.",
-                    self.field_control(Field::SslKey, 320.0, window, cx),
-                    false,
-                )
-                .into_any_element(),
-                ui::setting_row(
-                    "Client version",
-                    "GlobalProtect version reported to the server (--client-version).",
-                    self.field_control(Field::ClientVersion, 220.0, window, cx),
-                    true,
-                )
-                .into_any_element(),
-            ],
+            rows,
+        )
+        .when(
+            auth_method == AuthMethod::Password && self.form.username_is_empty(),
+            |this| {
+                this.child(self.note(
+                    theme::warning(),
+                    "Username required",
+                    "Username and password sign-in needs a username; set it on the Connection page."
+                        .to_string(),
+                ))
+            },
         )
         .child(self.note(
             theme::accent(),
@@ -404,6 +467,7 @@ impl SettingsView {
     }
 
     fn openconnect_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let csc = self.form.csc;
         div()
             .flex()
             .flex_col()
@@ -441,8 +505,82 @@ impl SettingsView {
                 )
                 .into_any_element(),
                 ui::setting_row(
+                    "Disable IPv6",
+                    "Do not request IPv6 connectivity (--disable-ipv6).",
+                    self.toggle(
+                        "openconnect-disable-ipv6",
+                        self.form.disable_ipv6,
+                        |this, value| this.form.disable_ipv6 = value,
+                        cx,
+                    ),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Legacy login (no XML POST)",
+                    "Use the older login form some portals require (--no-xmlpost).",
+                    self.toggle(
+                        "openconnect-no-xmlpost",
+                        self.form.no_xmlpost,
+                        |this, value| this.form.no_xmlpost = value,
+                        cx,
+                    ),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Local hostname",
+                    "Hostname reported to the server (--local-hostname). Empty uses this machine's name.",
+                    self.field_control(Field::LocalHostname, 220.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Tunnel interface",
+                    "Name of the tunnel network interface (--interface). Empty lets gpclient choose.",
+                    self.field_control(Field::Interface, 120.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "VPNC script",
+                    "Script that sets routes and DNS (--script). Empty uses gpclient's default; must be executable.",
+                    self.field_control(Field::VpncScript, 320.0, window, cx),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Client-side checks (CSC)",
+                    "Run the server's client-side checks (--csc).",
+                    self.selector(
+                        "openconnect-csc",
+                        &[
+                            (CscMode::Auto, CscMode::Auto.label()),
+                            (CscMode::Yes, CscMode::Yes.label()),
+                            (CscMode::No, CscMode::No.label()),
+                        ],
+                        csc,
+                        |this, csc| this.form.csc = csc,
+                        cx,
+                    ),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
+                    "Debug logging",
+                    "More detailed gpclient output in Logs (-v).",
+                    self.toggle(
+                        "openconnect-verbose",
+                        self.form.verbose,
+                        |this, value| this.form.verbose = value,
+                        cx,
+                    ),
+                    false,
+                )
+                .into_any_element(),
+                ui::setting_row(
                     "Extra arguments",
-                    "More gpclient connect options, separated by spaces. Each must start with '-'; write values as --option=value. Passed directly, never through a shell.",
+                    "Advanced: other gpclient connect options not covered above, separated by spaces. Each must start with '-'; write values as --option=value. Passed directly, never through a shell.",
                     self.field_control(Field::ExtraArgs, 320.0, window, cx),
                     true,
                 )

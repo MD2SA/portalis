@@ -1,5 +1,7 @@
 use super::{ConnectionField, Field, Section, SectionAccess};
-use portalis_vpn::config::OptionField;
+use crate::config::{ConnectionDraft, OptionsDraft};
+use portalis_vpn::client::BackendPreference;
+use portalis_vpn::config::{AuthBrowser, AuthMethod, ClientOs, ConnectMode, CscMode, OptionField};
 
 #[test]
 fn every_option_error_maps_to_a_field_on_its_page() {
@@ -25,6 +27,21 @@ fn every_option_error_maps_to_a_field_on_its_page() {
         (
             OptionField::ReconnectTimeout,
             Field::ReconnectTimeout,
+            Section::Connection,
+        ),
+        (
+            OptionField::LocalHostname,
+            Field::LocalHostname,
+            Section::Connection,
+        ),
+        (
+            OptionField::Interface,
+            Field::Interface,
+            Section::Connection,
+        ),
+        (
+            OptionField::VpncScript,
+            Field::VpncScript,
             Section::Connection,
         ),
         (
@@ -82,4 +99,42 @@ fn only_profile_pages_advertise_an_editable_config() {
             .footer_message()
             .contains("does not edit the active connection profile"));
     }
+}
+
+#[test]
+fn connection_form_round_trips_every_option() {
+    let draft = ConnectionDraft {
+        portal: "vpn.example.com".to_string(),
+        username: "alice".to_string(),
+        gateway: "gw.example.com".to_string(),
+        mode: ConnectMode::Portal,
+        client_os: ClientOs::Linux,
+        backend: BackendPreference::Gpclient,
+        options: OptionsDraft {
+            hip: true,
+            hip_script: "/opt/hip.sh".to_string(),
+            certificate: "/opt/client.pem".to_string(),
+            ssl_key: "/opt/client.key".to_string(),
+            ignore_tls_errors: true,
+            client_version: "6.2.4-49".to_string(),
+            mtu: "1400".to_string(),
+            dpd_interval: "30".to_string(),
+            reconnect_timeout: "120".to_string(),
+            no_dtls: true,
+            disable_ipv6: true,
+            no_xmlpost: true,
+            local_hostname: "my-laptop".to_string(),
+            interface: "tun0".to_string(),
+            vpnc_script: "/usr/libexec/gpclient/vpnc-script".to_string(),
+            csc: CscMode::Yes,
+            verbose: true,
+            browser: AuthBrowser::Firefox,
+            fix_openssl: true,
+            auth_method: AuthMethod::Password,
+            extra_args: "--some-flag".to_string(),
+            selected_gateway: "gw.example.com".to_string(),
+        },
+    };
+    let form = super::ConnectionForm::from_draft(draft.clone());
+    assert_eq!(form.draft(), draft);
 }

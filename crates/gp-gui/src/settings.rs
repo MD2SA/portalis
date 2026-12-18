@@ -7,7 +7,9 @@ use gpui::{
     Render, Stateful, Subscription, TextRun, Window,
 };
 use portalis_vpn::client::BackendPreference;
-use portalis_vpn::config::{ClientOs, ConnectMode, KnownGateway, OptionField};
+use portalis_vpn::config::{
+    AuthBrowser, AuthMethod, ClientOs, ConnectMode, CscMode, KnownGateway, OptionField,
+};
 
 use crate::config::{ConfigStore, ConnectionDraft, ConnectionField, OptionsDraft};
 use crate::text_field::*;

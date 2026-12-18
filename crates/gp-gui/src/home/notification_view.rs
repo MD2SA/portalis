@@ -1,0 +1,199 @@
+use super::*;
+
+pub(super) fn reconcile_notification(
+    notification: &mut Option<HomeNotification>,
+    last_error: &mut Option<String>,
+    state: VpnState,
+    snapshot_error: Option<&str>,
+    error_event: Option<&str>,
+    prompt_open: bool,
+    prompt_owns_error: bool,
+) -> bool {
+    let mut replaced = false;
+    if let Some(message) = error_event {
+        if prompt_owns_error {
+            // The sudo modal shows this error itself; remember it so closing
+            // the prompt cannot surface the same lockout as a stale toast.
+            *last_error = Some(snapshot_error.unwrap_or(message).to_string());
+        } else {
+            *notification = Some(HomeNotification::from_error(state, message));
+            *last_error = Some(message.to_string());
+            replaced = true;
+        }
+    }
+
+    match snapshot_error {
+        Some(error) => {
+            if last_error.as_deref() != Some(error) {
+                if prompt_open {
+                    *last_error = Some(error.to_string());
+                } else {
+                    *notification = Some(HomeNotification::from_error(state, error));
+                    *last_error = Some(error.to_string());
+                    replaced = true;
+                }
+            }
+        }
+        None if error_event.is_none() => {
+            // Error cleared: drop any stale notice and allow a future failure
+            // with the same text to notify again.
+            if notification.is_some() {
+                replaced = true;
+            }
+            *notification = None;
+            *last_error = None;
+        }
+        None => {}
+    }
+
+    replaced
+}
+
+impl HomeView {
+    // Sibling of the base content so it never consumes layout height or moves Connect.
+    pub(super) fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let notification = self.notification.clone()?;
+        let tone = notification.tone_color();
+        let has_error = self.snapshot.error.is_some();
+        let copy_label = if self.notification_copied {
+            "Copied"
+        } else {
+            "Copy error"
+        };
+
+        Some(
+            div()
+                .id("home-notification")
+                .absolute()
+                .top(px(50.0))
+                .left(px(20.0))
+                .right(px(20.0))
+                .occlude()
+                .overflow_hidden()
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(tone.alpha(0.38))
+                .bg(theme::surface())
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), px(14.0), theme::shadow_soft()).blur_radius(px(28.0)),
+                    BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+                ])
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .items_stretch()
+                        .child(div().w(px(3.0)).flex_none().bg(tone))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .p(px(10.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(ui::icon("icons/info.svg", 14.0, tone))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .text_size(px(11.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme::text())
+                                                .child(notification.title),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("home-notification-dismiss")
+                                                .size(px(22.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(5.0))
+                                                .cursor_pointer()
+                                                .hover(|this| this.bg(theme::surface_raised()))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.dismiss_notification(cx);
+                                                }))
+                                                .child(ui::icon(
+                                                    "icons/x.svg",
+                                                    12.0,
+                                                    theme::muted(),
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .line_height(px(14.0))
+                                        .text_color(theme::muted())
+                                        .line_clamp(2)
+                                        .child(notification.message),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .gap(px(6.0))
+                                        .child(Self::action_button(
+                                            "home-notification-retry",
+                                            "Retry",
+                                            !self.state().is_busy() && self.snapshot.installed,
+                                            |this, cx| {
+                                                this.dismiss_notification(cx);
+                                                this.worker.retry();
+                                            },
+                                            cx,
+                                        ))
+                                        .child(Self::copy_button(
+                                            "home-notification-copy",
+                                            copy_label,
+                                            24.0,
+                                            has_error,
+                                            HomeView::copy_error,
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("home-notification-details")
+                                                .h(px(24.0))
+                                                .px(px(9.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(6.0))
+                                                .border_1()
+                                                .border_color(theme::border())
+                                                .bg(theme::surface_raised())
+                                                .text_size(px(9.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme::text())
+                                                .cursor_pointer()
+                                                .hover(|this| {
+                                                    this.border_color(theme::accent_line())
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.open_details(cx);
+                                                }))
+                                                .child("Details"),
+                                        ),
+                                ),
+                        ),
+                ),
+        )
+    }
+
+    fn dismiss_notification(&mut self, cx: &mut Context<Self>) {
+        if self.notification.take().is_some() {
+            self.notification_copied = false;
+            cx.notify();
+        }
+    }
+}

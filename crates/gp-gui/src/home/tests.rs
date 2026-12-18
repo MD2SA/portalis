@@ -625,21 +625,21 @@ fn password_required_opens_the_vpn_password_prompt() {
 }
 
 #[test]
-fn password_auth_titles_browser_waiting_as_password() {
+fn vpn_password_prompt_titles_browser_waiting_as_password() {
     assert_eq!(
-        state_title_label_for(VpnState::WaitingBrowser, false, AuthMethod::Password),
+        state_title_label_for(VpnState::WaitingBrowser, false, true),
         "Waiting for password"
     );
     assert_eq!(
-        state_title_label_for(VpnState::WaitingBrowser, false, AuthMethod::Sso),
+        state_title_label_for(VpnState::WaitingBrowser, false, false),
         VpnState::WaitingBrowser.label()
     );
     assert_eq!(
-        state_title_label_for(VpnState::WaitingBrowser, true, AuthMethod::Password),
+        state_title_label_for(VpnState::WaitingBrowser, true, true),
         "Cancelling…"
     );
     assert_eq!(
-        state_title_label_for(VpnState::Connecting, false, AuthMethod::Password),
+        state_title_label_for(VpnState::Connecting, false, true),
         "Connecting"
     );
 }

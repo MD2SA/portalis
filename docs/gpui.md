@@ -454,32 +454,18 @@ validates; it rejects a VPNC `--script` that is not root-owned and not writable
 by group or others, and it runs HIP scripts as your normal user rather than as
 root.
 
-The sudoers setup remains the fallback on systems without polkit, or when using
-`doas`: open **Settings** › **General** › **Connect without a password** and
-choose **Enable**. Portalis authenticates you with your administrator password
-once and installs a narrow sudoers rule for your user and the resolved
-`gpclient` path in `/etc/sudoers.d/portalis-<user>`. After that, connect and
-disconnect run without a sudo password prompt. Choose **Disable** to remove the
-rule.
+The old "option A" sudoers setup is retired: a `NOPASSWD` rule for `gpclient`
+let any process running as your user pass arbitrary flags such as
+`--script=/path` to `gpclient` as root, without a password.
+`/usr/libexec/portalis/portalis-privilege-setup` can only remove old rules
+(`disable <user>`); it cannot create one.
 
-Security trade-off: `gpclient` runs as root and accepts options such as
-`--script` and `--hip` that run executables as root. Allowing your user to run
-`gpclient` without a password therefore effectively lets your user — and any
-program running as your user — obtain root through `gpclient`. This is the
-same trust level as the paid GlobalProtect GUI's `gpservice`.
-
-For `doas` or custom setups, the manual sudoers fallback is below (replace
-`youruser` and the path with the resolved values):
-
-```bash
-GPCLIENT="$(command -v gpclient)"
-echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT --fix-openssl connect *, $GPCLIENT --ignore-tls-errors connect *, $GPCLIENT --ignore-tls-errors --fix-openssl connect *, $GPCLIENT disconnect, $GPCLIENT disconnect *" |
-    sudo tee /etc/sudoers.d/portalis
-sudo chmod 440 /etc/sudoers.d/portalis
-sudo visudo -cf /etc/sudoers.d/portalis
-```
-
-This is optional. Without it, the app prompts for your password once per sudo
+If an old `/etc/sudoers.d/portalis-<user>` rule from a previous version is
+still installed, **Settings** › **General** › **Connect without a password**
+shows a warning and a **Remove old sudo rule** button, which runs
+`pkexec portalis-privilege-setup disable <user>`. When the packaged helper is
+not installed, install the Portalis package to connect without a password.
+Without the helper the app prompts for your sudo password once per sudo
 timestamp (typically 15 minutes).
 
 ### doas does not work

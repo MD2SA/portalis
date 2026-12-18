@@ -31,7 +31,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/portalis-privilege-test.XXXXXX")
 SUDOERS_DIR="$TMP/sudoers.d"
 mkdir -p "$SUDOERS_DIR"
 
-# Pick an existing non-root username to exercise enable/disable/status.
+# Pick an existing non-root username to exercise disable/status/enable.
 if [ "$(id -u)" -ne 0 ]; then
     TEST_USER=$(id -un)
 else
@@ -49,8 +49,8 @@ while id -u "$MISSING_USER" >/dev/null 2>&1; do
     MISSING_USER="${MISSING_USER}_x"
 done
 
-# Find an executable owned by root and not group/world-writable. Use a symlink
-# to it so path resolution is exercised as well.
+# Find an executable owned by root and not group/world-writable to build the
+# legacy rule contents exactly as the old enable command wrote them.
 ROOT_EXEC=""
 for candidate in /usr/bin/true /bin/true /usr/bin/env /bin/ls; do
     [ -f "$candidate" ] && [ -x "$candidate" ] || continue
@@ -72,6 +72,7 @@ done
 
 LINK_PATH="$TMP/gpclient"
 ln -s "$ROOT_EXEC" "$LINK_PATH"
+DEST="$SUDOERS_DIR/portalis-$TEST_USER"
 
 run_helper() {
     env -u PKEXEC_UID \
@@ -96,7 +97,7 @@ assert_fails() {
 # --- validation failures ---------------------------------------------------
 assert_fails "no arguments"
 assert_fails "unknown command" bogus "$TEST_USER"
-assert_fails "enable missing path" enable "$TEST_USER"
+assert_fails "disable missing user" disable
 assert_fails "status extra argument" status "$TEST_USER" extra
 assert_fails "invalid uppercase username" status "BadUser"
 assert_fails "invalid leading dash username" status "-bad"
@@ -104,27 +105,8 @@ assert_fails "invalid dotted username" status "bad.user"
 assert_fails "invalid long username" status "abcdefghijklmnopqrstuvwxyzabcdefg"
 assert_fails "nonexistent username" status "$MISSING_USER"
 assert_fails "root username" status root
-
-for bad in "relative/gpclient" "/opt/gp client" "/opt/gp,client" "/opt/gp:client" \
-    "/opt/gp\\client" "/opt/gp'client" "/opt/gp\"client" "/opt/gp*client"; do
-    assert_fails "invalid gpclient path '$bad'" enable "$TEST_USER" "$bad"
-done
-assert_fails "nonexistent gpclient" enable "$TEST_USER" "/nonexistent/portalis/gpclient"
-assert_fails "directory as gpclient" enable "$TEST_USER" "$TMP"
-
-# A user-owned executable is not acceptable (when running as non-root).
-if [ "$(id -u)" -ne 0 ]; then
-    USER_EXEC="$TMP/user-gpclient"
-    printf '#!/bin/sh\nexit 0\n' >"$USER_EXEC"
-    chmod 755 "$USER_EXEC"
-    assert_fails "non-root-owned gpclient" enable "$TEST_USER" "$USER_EXEC"
-else
-    # As root a fresh file is root-owned; make it group/world-writable instead.
-    OPEN_EXEC="$TMP/open-gpclient"
-    printf '#!/bin/sh\nexit 0\n' >"$OPEN_EXEC"
-    chmod 777 "$OPEN_EXEC"
-    assert_fails "group/world-writable gpclient" enable "$TEST_USER" "$OPEN_EXEC"
-fi
+assert_fails "disable nonexistent username" disable "$MISSING_USER"
+assert_fails "disable root username" disable root
 
 # When PKEXEC_UID is set, the test overrides must be ignored (so the
 # unprivileged test runner is rejected by the root check).
@@ -139,73 +121,63 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 pass "validation failures rejected"
 
-# --- status before enable --------------------------------------------------
+# --- enable is retired -----------------------------------------------------
+assert_enable_retired() {
+    label=$1
+    shift
+    out="$TMP/out"
+    err="$TMP/err"
+    set +e
+    run_helper "$@" >"$out" 2>"$err"
+    rc=$?
+    set -e
+    [ "$rc" -eq 2 ] || fail "$label: expected exit 2, got $rc ($(cat "$err"))"
+    expected="portalis-privilege-setup: the sudoers rule is retired; Portalis connects through portalis-helper (polkit)"
+    actual=$(cat "$err")
+    [ "$actual" = "$expected" ] ||
+        fail "$label: expected '$expected', got '$actual'"
+}
+
+assert_enable_retired "enable" enable "$TEST_USER" "$LINK_PATH"
+[ ! -e "$DEST" ] || fail "enable created $DEST"
+leftovers=$(find "$SUDOERS_DIR" -mindepth 1 -print)
+[ -z "$leftovers" ] || fail "enable left files behind: $leftovers"
+assert_enable_retired "enable extra argument" enable "$TEST_USER" "$LINK_PATH" extra
+leftovers=$(find "$SUDOERS_DIR" -mindepth 1 -print)
+[ -z "$leftovers" ] || fail "enable extra argument left files behind: $leftovers"
+pass "enable fails with exit 2 and creates nothing"
+
+# --- status before any rule ------------------------------------------------
 expected="disabled"
 actual=$(run_helper status "$TEST_USER")
-[ "$actual" = "$expected" ] || fail "status before enable: expected '$expected', got '$actual'"
-pass "status reports disabled before enable"
+[ "$actual" = "$expected" ] || fail "status before rule: expected '$expected', got '$actual'"
+pass "status reports disabled without a rule"
 
-# --- visudo handling -------------------------------------------------------
-if ! command -v visudo >/dev/null 2>&1; then
-    printf 'NOTE: visudo not found; using a no-op visudo stub for the enable test\n'
-    STUB_BIN="$TMP/stub-bin"
-    mkdir -p "$STUB_BIN"
-    printf '#!/bin/sh\nexit 0\n' >"$STUB_BIN/visudo"
-    chmod 755 "$STUB_BIN/visudo"
-    PATH="$STUB_BIN:$PATH"
-    export PATH
-fi
-
-# --- enable ----------------------------------------------------------------
-run_helper enable "$TEST_USER" "$LINK_PATH"
-DEST="$SUDOERS_DIR/portalis-$TEST_USER"
-[ -f "$DEST" ] || fail "enable did not create $DEST"
-
-EXPECTED_FILE="$TMP/expected"
+# --- disable removes a pre-existing legacy rule ----------------------------
 printf '%s\n' \
     "# Managed by Portalis (portalis-privilege-setup). Remove with: portalis-privilege-setup disable $TEST_USER" \
     "$TEST_USER ALL=(root) NOPASSWD: $ROOT_EXEC connect *, $ROOT_EXEC --fix-openssl connect *, $ROOT_EXEC --ignore-tls-errors connect *, $ROOT_EXEC --ignore-tls-errors --fix-openssl connect *, $ROOT_EXEC disconnect, $ROOT_EXEC disconnect *" \
-    >"$EXPECTED_FILE"
-if ! cmp -s "$EXPECTED_FILE" "$DEST"; then
-    diff -u "$EXPECTED_FILE" "$DEST" >&2 || true
-    fail "enable wrote unexpected sudoers contents"
-fi
-mode=$(stat -c '%a' "$DEST")
-[ "$mode" = 440 ] || fail "sudoers file mode: expected 440, got $mode"
-leftovers=$(find "$SUDOERS_DIR" -name '.portalis.*' -print)
-[ -z "$leftovers" ] || fail "temporary sudoers files left behind: $leftovers"
-pass "enable writes exact sudoers rule (mode 0440, resolved path)"
+    >"$DEST"
+chmod 0440 "$DEST"
 
 expected="enabled"
 actual=$(run_helper status "$TEST_USER")
-[ "$actual" = "$expected" ] || fail "status after enable: expected '$expected', got '$actual'"
-pass "status reports enabled after enable"
+[ "$actual" = "$expected" ] || fail "status with legacy rule: expected '$expected', got '$actual'"
 
-# --- visudo failure --------------------------------------------------------
-FAIL_BIN="$TMP/fail-bin"
-mkdir -p "$FAIL_BIN"
-printf '#!/bin/sh\necho "stub visudo: invalid" >&2\nexit 1\n' >"$FAIL_BIN/visudo"
-chmod 755 "$FAIL_BIN/visudo"
-before=$(cat "$DEST")
-set +e
-PATH="$FAIL_BIN:$PATH" run_helper enable "$TEST_USER" "$LINK_PATH" \
-    >"$TMP/out" 2>"$TMP/err"
-rc=$?
-set -e
-[ "$rc" -eq 2 ] || fail "visudo failure: expected exit 2, got $rc"
-[ "$(cat "$DEST")" = "$before" ] || fail "visudo failure changed installed rule"
-leftovers=$(find "$SUDOERS_DIR" -name '.portalis.*' -print)
-[ -z "$leftovers" ] || fail "visudo failure left temporary file behind: $leftovers"
-pass "visudo failure exits 2 and installs nothing"
-
-# --- disable ---------------------------------------------------------------
 run_helper disable "$TEST_USER"
 [ ! -e "$DEST" ] || fail "disable did not remove $DEST"
-run_helper disable "$TEST_USER"
 
 expected="disabled"
 actual=$(run_helper status "$TEST_USER")
 [ "$actual" = "$expected" ] || fail "status after disable: expected '$expected', got '$actual'"
-pass "disable removes the rule and status reports disabled"
+pass "disable removes the legacy rule and status reports disabled"
+
+# --- disable is idempotent -------------------------------------------------
+run_helper disable "$TEST_USER"
+[ ! -e "$DEST" ] || fail "second disable created $DEST"
+expected="disabled"
+actual=$(run_helper status "$TEST_USER")
+[ "$actual" = "$expected" ] || fail "status after second disable: expected '$expected', got '$actual'"
+pass "disable is idempotent"
 
 printf 'ALL PASS\n'

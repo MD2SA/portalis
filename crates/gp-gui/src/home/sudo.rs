@@ -27,12 +27,16 @@ impl HomeView {
         cx.notify();
     }
 
-    fn cancel_sudo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cancel_prompt(&mut self, cx: &mut Context<Self>) {
         if self.events.prompt.take().is_some() {
             self.worker.cancel_auth();
         }
-        window.focus(&self.root_focus, cx);
         cx.notify();
+    }
+
+    fn cancel_sudo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_prompt(cx);
+        window.focus(&self.root_focus, cx);
     }
 
     fn on_sudo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -203,7 +207,7 @@ impl HomeView {
                                                 .line_height(px(13.0))
                                                 .text_color(theme::muted())
                                                 .child(
-                                                    "Tip: enable “Connect without a password” in Settings › General to skip this.",
+                                                    "Tip: install the Portalis package to connect without a sudo password (Settings › General).",
                                                 ),
                                         )
                                     }),

@@ -8,7 +8,7 @@ use gpui::{
     div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
     Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, TextRun, Window,
 };
-use portalis_vpn::config::{normalize_server, AuthMethod, ConnectMode, KnownGateway};
+use portalis_vpn::config::{normalize_server, ConnectMode, KnownGateway};
 use portalis_vpn::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use portalis_vpn::model::VpnState;
 
@@ -109,10 +109,9 @@ fn state_title_label(state: VpnState, auth_cancelling: bool) -> &'static str {
 fn state_title_label_for(
     state: VpnState,
     auth_cancelling: bool,
-    auth_method: AuthMethod,
+    vpn_password_prompt: bool,
 ) -> &'static str {
-    if state == VpnState::WaitingBrowser && !auth_cancelling && auth_method == AuthMethod::Password
-    {
+    if state == VpnState::WaitingBrowser && !auth_cancelling && vpn_password_prompt {
         "Waiting for password"
     } else {
         state_title_label(state, auth_cancelling)
@@ -1014,7 +1013,7 @@ impl HomeView {
             )
     }
 
-    fn state_title(&self, cx: &mut Context<Self>) -> Div {
+    fn state_title(&self) -> Div {
         let state = self.state();
         let color = if state.is_busy()
             || matches!(
@@ -1025,7 +1024,11 @@ impl HomeView {
         } else {
             theme::text()
         };
-        let auth_method = self.store.read(cx).connection().options.auth_method;
+        let vpn_password_prompt = self
+            .events
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
 
         div()
             .mt(px(14.0))
@@ -1036,7 +1039,7 @@ impl HomeView {
             .child(state_title_label_for(
                 state,
                 self.snapshot.auth_cancelling,
-                auth_method,
+                vpn_password_prompt,
             ))
     }
 
@@ -1253,7 +1256,7 @@ impl HomeView {
             .items_center()
             .pt(px(14.0))
             .child(self.status_orb(cx))
-            .child(self.state_title(cx))
+            .child(self.state_title())
             .child(div().flex_1())
             .child(self.server_block(window, cx))
             .child(self.primary_button(cx))

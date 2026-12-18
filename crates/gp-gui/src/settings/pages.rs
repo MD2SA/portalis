@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::passwordless::{self, Status};
+use crate::desktop::passwordless;
 
 impl SettingsView {
     pub(super) fn refresh_passwordless(&mut self, cx: &mut Context<Self>) {
@@ -22,7 +22,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn passwordless_action(&mut self, enable: bool, cx: &mut Context<Self>) {
+    fn passwordless_action(&mut self, cx: &mut Context<Self>) {
         if self.passwordless_checking || self.passwordless_waiting {
             return;
         }
@@ -32,18 +32,12 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    if enable {
-                        passwordless::enable()
-                    } else {
-                        passwordless::disable()
-                    }
-                })
+                .spawn(async { passwordless::disable() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.passwordless_waiting = false;
                 this.passwordless_checking = true;
-                this.feedback = Some(passwordless_feedback(enable, result));
+                this.feedback = Some(passwordless_feedback(result));
                 cx.notify();
             });
             let status = cx
@@ -63,7 +57,6 @@ impl SettingsView {
         &self,
         id: &'static str,
         label: &'static str,
-        enable: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
@@ -84,7 +77,7 @@ impl SettingsView {
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.blur(cx);
-                this.passwordless_action(enable, cx);
+                this.passwordless_action(cx);
             }))
     }
 
@@ -101,32 +94,52 @@ impl SettingsView {
                 .text_color(theme::muted())
                 .child("Checking…");
         }
-        match self.passwordless_status.as_ref() {
-            Some(Status::Helper) => div().flex().items_center().child(
-                div()
-                    .text_size(px(10.5))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(theme::success())
-                    .child("Enabled — Portalis helper (polkit)"),
-            ),
-            Some(Status::Enabled) => div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
+        let Some(status) = self.passwordless_status.as_ref() else {
+            return div();
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(6.0))
+            .when(status.helper, |this| {
+                this.child(
                     div()
                         .text_size(px(10.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::success())
-                        .child("Enabled"),
+                        .child("Enabled — Portalis helper (polkit)"),
                 )
-                .child(self.passwordless_button("passwordless-disable", "Disable", false, cx)),
-            Some(Status::NotSetUp) => {
-                div().child(self.passwordless_button("passwordless-enable", "Enable", true, cx))
-            }
-            Some(Status::Unavailable(message)) => ui::read_only_value(message.clone(), 360.0),
-            None => div(),
-        }
+            })
+            .when(!status.helper, |this| {
+                this.child(ui::read_only_value(
+                    "Install the Portalis package to connect without a password",
+                    360.0,
+                ))
+            })
+            .when(status.legacy_rule, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .max_w(px(210.0))
+                                .text_size(px(10.0))
+                                .line_height(px(13.0))
+                                .text_color(theme::warning())
+                                .child(
+                                    "An old sudo rule from a previous version is still installed",
+                                ),
+                        )
+                        .child(self.passwordless_button(
+                            "passwordless-remove-old",
+                            "Remove old sudo rule",
+                            cx,
+                        )),
+                )
+            })
     }
 
     pub(super) fn general_page(&self, cx: &mut Context<Self>) -> Div {
@@ -148,7 +161,7 @@ impl SettingsView {
                     ))
                     .child(ui::card(vec![ui::setting_row(
                         "Connect without a password",
-                        "Packaged installs connect without a password through the Portalis helper. Otherwise, set up a sudo rule once with the administrator password.",
+                        "Packaged installs connect without a password through the Portalis helper.",
                         self.passwordless_control(cx),
                         true,
                     )
@@ -529,7 +542,7 @@ impl SettingsView {
             this.child(self.note(
                 theme::error(),
                 "Certificate checks are disabled for this profile",
-                "Anyone between you and the server can impersonate the portal or gateway and capture your sign-in. Only use this to diagnose a known server, and turn it off afterwards. gpclient also needs this flag before its connect subcommand, so a sudoers rule limited to \"gpclient connect *\" no longer matches and sudo asks for your password.".to_string(),
+                "Anyone between you and the server can impersonate the portal or gateway and capture your sign-in. Only use this to diagnose a known server, and turn it off afterwards. gpclient also needs this flag before its connect subcommand.".to_string(),
             ))
         })
         .child(self.note(

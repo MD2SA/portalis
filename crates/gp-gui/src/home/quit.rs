@@ -84,18 +84,30 @@ impl HomeView {
         if self.quit_pending.is_none() {
             return false;
         }
-        if self.events.prompt.is_some() {
-            // Disconnect needs credentials; let the sudo modal take over and
-            // ask the user to quit again afterwards.
-            self.quit_pending = None;
-            self.quit_prompt = false;
-            self.logs.update(cx, |store, cx| {
-                store.mutate(cx, |logs| {
-                    logs.push_now("Disconnect needs sudo; finish the prompt, then quit");
-                });
-            });
-            cx.notify();
-            return false;
+        if let Some(kind) = self.events.prompt.as_ref().map(|prompt| prompt.kind) {
+            match kind {
+                PromptKind::Sudo => {
+                    // Disconnect needs credentials; let the sudo modal take over
+                    // and ask the user to quit again afterwards.
+                    self.quit_pending = None;
+                    self.quit_prompt = false;
+                    self.logs.update(cx, |store, cx| {
+                        store.mutate(cx, |logs| {
+                            logs.push_now("Disconnect needs sudo; finish the prompt, then quit");
+                        });
+                    });
+                    cx.notify();
+                    return false;
+                }
+                PromptKind::VpnPassword => {
+                    // Cancel the sign-in like the modal's Cancel button so the
+                    // typed password is dropped, then let the quit continue.
+                    self.cancel_prompt(cx);
+                    if let Some(pending) = self.quit_pending.as_mut() {
+                        pending.cancel_sent = true;
+                    }
+                }
+            }
         }
 
         let state = self.snapshot.state;

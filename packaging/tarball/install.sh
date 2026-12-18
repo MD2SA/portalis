@@ -12,6 +12,8 @@ HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 PREFIX=""
 MODE="system"
 UNINSTALL=0
+HELPER_DEST=/usr/libexec/portalis/portalis-privilege-setup
+POLICY_DEST=/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy
 
 usage() {
     cat <<EOF
@@ -76,6 +78,9 @@ FILES="$BIN_DIR/portalis $DATA_DIR/applications/portalis.desktop $DATA_DIR/icons
 for size in $SIZES; do
     FILES="$FILES $DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png"
 done
+if [ "$MODE" = system ]; then
+    FILES="$FILES $HELPER_DEST $POLICY_DEST"
+fi
 
 refresh_caches() {
     if command -v update-desktop-database >/dev/null 2>&1; then
@@ -94,6 +99,9 @@ if [ "$UNINSTALL" -eq 1 ]; then
         fi
     done
     refresh_caches
+    if [ "$MODE" != system ]; then
+        echo "note: the system polkit policy and privilege helper are only installed/removed by a system install"
+    fi
     echo "configuration in ~/.config/portalis was left untouched"
     exit 0
 fi
@@ -122,6 +130,12 @@ for size in $SIZES; do
     put "$HERE/share/icons/hicolor/${size}x${size}/apps/portalis.png" \
         "$DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png" 644
 done
+if [ "$MODE" = system ]; then
+    put "$HERE/libexec/portalis/portalis-privilege-setup" "$HELPER_DEST" 755
+    put "$HERE/share/polkit-1/actions/io.github.md2sa.portalis.policy" "$POLICY_DEST" 644
+else
+    echo "note: skipping the polkit policy and privilege helper: polkit needs system paths (/usr/libexec/portalis and /usr/share/polkit-1/actions)"
+fi
 refresh_caches
 
 if command -v ldd >/dev/null 2>&1 && ldd "$BIN_DIR/portalis" 2>&1 | grep -q 'not found'; then

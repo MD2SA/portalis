@@ -5,8 +5,10 @@ Not affiliated with Palo Alto Networks.
 
 Contents
   bin/portalis                 the desktop app
+  libexec/portalis/            passwordless sudo helper (system install only)
   share/applications/        desktop entry (portalis.desktop)
   share/icons/hicolor/       icons (SVG and PNG)
+  share/polkit-1/actions/    polkit policy (system install only)
   install.sh                 copies the files above into place
   LICENSE*                   MIT (app), OFL-1.1 (Inter font), ISC (Lucide icons)
 

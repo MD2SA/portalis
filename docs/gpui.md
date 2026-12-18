@@ -443,12 +443,26 @@ first because it can differ by distribution and install method:
 command -v gpclient
 ```
 
-To avoid the prompt, allow the user to run only that path without a password
-(replace `youruser` and the path with the resolved values):
+### Connect without a password
+
+Open **Settings** › **General** › **Connect without a password** and choose
+**Enable**. Portalis asks for your administrator password once through polkit
+and installs a narrow sudoers rule for your user and the resolved `gpclient`
+path in `/etc/sudoers.d/portalis-<user>`. After that, connect and disconnect
+run without a sudo password prompt. Choose **Disable** to remove the rule.
+
+Security trade-off: `gpclient` runs as root and accepts options such as
+`--script` and `--hip` that run executables as root. Allowing your user to run
+`gpclient` without a password therefore effectively lets your user — and any
+program running as your user — obtain root through `gpclient`. This is the
+same trust level as the paid GlobalProtect GUI's `gpservice`.
+
+For `doas` or custom setups, the manual sudoers fallback is below (replace
+`youruser` and the path with the resolved values):
 
 ```bash
 GPCLIENT="$(command -v gpclient)"
-echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT disconnect" |
+echo "youruser ALL=(root) NOPASSWD: $GPCLIENT connect *, $GPCLIENT --ignore-tls-errors connect *, $GPCLIENT disconnect, $GPCLIENT disconnect *" |
     sudo tee /etc/sudoers.d/portalis
 sudo chmod 440 /etc/sudoers.d/portalis
 sudo visudo -cf /etc/sudoers.d/portalis

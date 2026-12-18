@@ -19,6 +19,10 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly ROOT
 readonly DESKTOP_SRC="$ROOT/installers/gui/$APP_NAME.desktop"
 readonly ICON_SRC="$ROOT/installers/gui/$APP_NAME.svg"
+readonly HELPER_SRC="$ROOT/installers/gui/portalis-privilege-setup"
+readonly POLICY_SRC="$ROOT/installers/gui/io.github.md2sa.portalis.policy"
+readonly SYSTEM_HELPER_DIR="/usr/libexec/portalis"
+readonly SYSTEM_POLICY_DIR="/usr/share/polkit-1/actions"
 
 MODE="system"
 MODE_SET=0
@@ -28,6 +32,8 @@ BIN_SRC=""
 BIN_DIR=""
 APP_DIR=""
 ICON_DIR=""
+HELPER_DIR=""
+POLICY_DIR=""
 INSTALL_TMP=""
 # Elevation helper for system mode, selected by resolve_priv_helper.
 PRIV_CMD=()
@@ -60,6 +66,8 @@ Environment:
 
 System install paths:
   /usr/local/bin/$BIN_NAME
+  /usr/libexec/portalis/portalis-privilege-setup
+  /usr/share/polkit-1/actions/io.github.md2sa.portalis.policy
   /usr/local/share/applications/$APP_NAME.desktop
   /usr/local/share/icons/hicolor/scalable/apps/$APP_NAME.svg
 
@@ -67,6 +75,7 @@ User install paths:
   ~/.local/bin/$BIN_NAME
   ~/.local/share/applications/$APP_NAME.desktop
   ~/.local/share/icons/hicolor/scalable/apps/$APP_NAME.svg
+  (the polkit policy and privilege helper need system paths and are skipped)
 
 The installer never installs packages automatically. Install Rust and the
 GPUI/backend dependencies with your distribution's package manager; see
@@ -163,11 +172,15 @@ resolve_paths() {
         BIN_DIR="/usr/local/bin"
         APP_DIR="/usr/local/share/applications"
         ICON_DIR="/usr/local/share/icons/hicolor/scalable/apps"
+        HELPER_DIR="$SYSTEM_HELPER_DIR"
+        POLICY_DIR="$SYSTEM_POLICY_DIR"
     else
         [ -n "${HOME:-}" ] || die "HOME is not set; cannot resolve the --user install paths"
         BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
         APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
         ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+        HELPER_DIR=""
+        POLICY_DIR=""
     fi
 }
 
@@ -291,6 +304,10 @@ install_all() {
 
     [ -f "$DESKTOP_SRC" ] || die "missing desktop entry: $DESKTOP_SRC"
     [ -f "$ICON_SRC" ] || die "missing icon: $ICON_SRC"
+    if [ "$MODE" = system ]; then
+        [ -f "$HELPER_SRC" ] || die "missing privilege helper: $HELPER_SRC"
+        [ -f "$POLICY_SRC" ] || die "missing polkit policy: $POLICY_SRC"
+    fi
 
     log "building $BIN_NAME (release) in $TARGET_DIR"
     (
@@ -305,11 +322,21 @@ install_all() {
     install_file "$BIN_SRC" "$BIN_DIR/$BIN_NAME" 755
     install_file "$DESKTOP_SRC" "$APP_DIR/$APP_NAME.desktop" 644
     install_file "$ICON_SRC" "$ICON_DIR/$APP_NAME.svg" 644
+    if [ "$MODE" = system ]; then
+        install_file "$HELPER_SRC" "$HELPER_DIR/portalis-privilege-setup" 755
+        install_file "$POLICY_SRC" "$POLICY_DIR/io.github.md2sa.portalis.policy" 644
+    fi
     refresh_desktop_database
 
     log "installed $BIN_DIR/$BIN_NAME"
     log "installed $APP_DIR/$APP_NAME.desktop"
     log "installed $ICON_DIR/$APP_NAME.svg"
+    if [ "$MODE" = system ]; then
+        log "installed $HELPER_DIR/portalis-privilege-setup"
+        log "installed $POLICY_DIR/io.github.md2sa.portalis.policy"
+    else
+        log "note: skipping the polkit policy and privilege helper; polkit needs system paths ($SYSTEM_HELPER_DIR and $SYSTEM_POLICY_DIR)"
+    fi
 
     if [ "$MODE" = system ]; then
         log "run 'portalis' or launch portalis from the application menu"
@@ -331,6 +358,12 @@ uninstall_all() {
         "$APP_DIR/$APP_NAME.desktop"
         "$ICON_DIR/$APP_NAME.svg"
     )
+    if [ "$MODE" = system ]; then
+        paths+=(
+            "$HELPER_DIR/portalis-privilege-setup"
+            "$POLICY_DIR/io.github.md2sa.portalis.policy"
+        )
+    fi
     local path
     local removed=0
 
@@ -349,6 +382,9 @@ uninstall_all() {
     fi
 
     refresh_desktop_database
+    if [ "$MODE" != system ]; then
+        log "note: the system polkit policy and privilege helper are left untouched in user mode"
+    fi
     log "configuration in ~/.config/portalis was left untouched"
 }
 

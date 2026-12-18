@@ -1,0 +1,201 @@
+#!/bin/sh
+#
+# portalis-privilege-setup - manage the passwordless sudoers rule that lets
+# Portalis run the free backend's gpclient connect/disconnect commands.
+#
+# This script is launched as root through pkexec (polkit action
+# io.github.md2sa.portalis.privilege-setup). It is POSIX sh on purpose.
+#
+# Usage:
+#   portalis-privilege-setup enable <username> <gpclient-path>
+#   portalis-privilege-setup disable <username>
+#   portalis-privilege-setup status <username>
+#
+set -eu
+
+usage() {
+    cat <<'EOF' >&2
+Usage: portalis-privilege-setup enable <username> <gpclient-path>
+       portalis-privilege-setup disable <username>
+       portalis-privilege-setup status <username>
+EOF
+}
+
+die() {
+    printf 'portalis-privilege-setup: %s\n' "$*" >&2
+    exit 1
+}
+
+# pkexec sets PKEXEC_UID. When it is present the test overrides below are
+# ignored, so an invoking user cannot redirect writes or skip the root check.
+PKEXEC_ACTIVE=0
+if [ -n "${PKEXEC_UID:-}" ]; then
+    PKEXEC_ACTIVE=1
+    SUDOERS_DIR=/etc/sudoers.d
+    SKIP_ROOT_CHECK=0
+else
+    SUDOERS_DIR="${PORTALIS_SUDOERS_DIR:-/etc/sudoers.d}"
+    SKIP_ROOT_CHECK="${PORTALIS_SKIP_ROOT_CHECK:-0}"
+fi
+
+if [ "$(id -u)" != 0 ] && [ "$SKIP_ROOT_CHECK" != 1 ]; then
+    die "must be run as root (use pkexec)"
+fi
+
+valid_username() {
+    vuser=$1
+    [ -n "$vuser" ] || return 1
+    [ "${#vuser}" -le 32 ] || return 1
+    vname=$vuser
+    case "$vname" in
+        *"\$") vname="${vname%\$}" ;;
+    esac
+    case "$vname" in
+        '' | *[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;
+    esac
+    case "$vname" in
+        [abcdefghijklmnopqrstuvwxyz_]*) return 0 ;;
+    esac
+    return 1
+}
+
+validate_user() {
+    user=$1
+    if ! valid_username "$user"; then
+        die "invalid username: $user"
+    fi
+    uid=$(id -u "$user" 2>/dev/null) || die "user does not exist: $user"
+    [ "$uid" != 0 ] || die "refusing to configure passwordless sudo for root"
+    if [ "$PKEXEC_ACTIVE" = 1 ]; then
+        [ "$uid" = "${PKEXEC_UID:-}" ] ||
+            die "username does not match the invoking pkexec user"
+    fi
+}
+
+valid_gpclient_path() {
+    vpath=$1
+    case "$vpath" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "$vpath" in
+        *[[:space:]]* | *[[:cntrl:]]* | *','* | *':'* | *"\\"* | *"'"* | *'"'* | *"*"*)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+validate_gpclient() {
+    path=$1
+    if ! valid_gpclient_path "$path"; then
+        die "invalid gpclient path: $path"
+    fi
+    resolved=$(readlink -f "$path" 2>/dev/null) || die "cannot resolve gpclient path: $path"
+    [ -n "$resolved" ] || die "cannot resolve gpclient path: $path"
+    if ! valid_gpclient_path "$resolved"; then
+        die "resolved gpclient path contains unsupported characters: $resolved"
+    fi
+    [ -f "$resolved" ] || die "gpclient path is not a regular file: $resolved"
+    [ -x "$resolved" ] || die "gpclient path is not executable: $resolved"
+    meta=$(stat -c '%u %a' "$resolved" 2>/dev/null) ||
+        die "cannot inspect gpclient path: $resolved"
+    owner=${meta%% *}
+    mode=${meta#* }
+    [ "$owner" = 0 ] || die "gpclient path must be owned by root: $resolved"
+    case "$mode" in
+        '' | *[!0-7]*) die "unsupported gpclient permissions on $resolved: $mode" ;;
+    esac
+    mode_num=$((0$mode))
+    if [ $((mode_num & 0022)) -ne 0 ]; then
+        die "gpclient path must not be group/world-writable: $resolved"
+    fi
+    GPCLIENT_PATH=$resolved
+}
+
+cleanup() {
+    if [ -n "${tmp:-}" ]; then
+        rm -f "$tmp" 2>/dev/null || true
+    fi
+}
+
+do_enable() {
+    user=$1
+    path=$2
+    validate_user "$user"
+    validate_gpclient "$path"
+    command -v visudo >/dev/null 2>&1 ||
+        die "sudo/visudo not found; Portalis passwordless setup needs sudo"
+    [ -d "$SUDOERS_DIR" ] || die "sudoers directory not found: $SUDOERS_DIR"
+
+    dest="$SUDOERS_DIR/portalis-$user"
+    tmp=""
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    tmp=$(mktemp "$SUDOERS_DIR/.portalis.XXXXXX") ||
+        die "cannot create temporary file in $SUDOERS_DIR"
+    printf '%s\n' \
+        "# Managed by Portalis (portalis-privilege-setup). Remove with: portalis-privilege-setup disable $user" \
+        "$user ALL=(root) NOPASSWD: $GPCLIENT_PATH connect *, $GPCLIENT_PATH --ignore-tls-errors connect *, $GPCLIENT_PATH disconnect, $GPCLIENT_PATH disconnect *" \
+        >"$tmp" || die "cannot write temporary sudoers file"
+    chmod 0440 "$tmp" || die "cannot set permissions on temporary sudoers file"
+    if ! visudo -cf "$tmp"; then
+        printf 'portalis-privilege-setup: visudo validation failed; nothing installed\n' >&2
+        exit 2
+    fi
+    mv -f "$tmp" "$dest" || die "cannot install $dest"
+    tmp=""
+    trap - EXIT HUP INT TERM
+}
+
+do_disable() {
+    user=$1
+    validate_user "$user"
+    rm -f "$SUDOERS_DIR/portalis-$user" || die "cannot remove sudoers rule for $user"
+}
+
+do_status() {
+    user=$1
+    validate_user "$user"
+    if [ -e "$SUDOERS_DIR/portalis-$user" ]; then
+        printf 'enabled\n'
+    else
+        printf 'disabled\n'
+    fi
+}
+
+[ "$#" -ge 1 ] || {
+    usage
+    exit 1
+}
+
+command=$1
+shift
+case "$command" in
+enable)
+    [ "$#" -eq 2 ] || {
+        usage
+        exit 1
+    }
+    do_enable "$1" "$2"
+    ;;
+disable)
+    [ "$#" -eq 1 ] || {
+        usage
+        exit 1
+    }
+    do_disable "$1"
+    ;;
+status)
+    [ "$#" -eq 1 ] || {
+        usage
+        exit 1
+    }
+    do_status "$1"
+    ;;
+*)
+    printf 'portalis-privilege-setup: unknown command: %s\n' "$command" >&2
+    usage
+    exit 1
+    ;;
+esac

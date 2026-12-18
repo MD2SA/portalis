@@ -59,6 +59,8 @@ check() {
 package() {
   cd "portalis-$pkgver"
   install -Dm755 target/release/portalis -t "$pkgdir/usr/bin/"
+  install -Dm755 installers/gui/portalis-privilege-setup -t "$pkgdir/usr/libexec/portalis/"
+  install -Dm644 installers/gui/io.github.md2sa.portalis.policy -t "$pkgdir/usr/share/polkit-1/actions/"
   install -Dm644 installers/gui/portalis.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 installers/gui/portalis.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   local size

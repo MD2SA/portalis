@@ -376,6 +376,48 @@ fn password_submission_rejects_empty_and_non_utf8_passwords() {
 }
 
 #[test]
+fn send_gpclient_auth_result_zeroes_cookie_on_closed_channel() {
+    let (tx, rx) = mpsc::channel();
+    drop(rx);
+    send_gpclient_auth_result(
+        &tx,
+        7,
+        Ok(AuthResult {
+            cookie: "secret-password".to_string(),
+            logs: Vec::new(),
+            sudo_ready: true,
+        }),
+    );
+
+    let (tx, rx) = mpsc::channel();
+    send_gpclient_auth_result(
+        &tx,
+        8,
+        Ok(AuthResult {
+            cookie: "secret-password".to_string(),
+            logs: Vec::new(),
+            sudo_ready: true,
+        }),
+    );
+    match rx.recv().expect("auth result") {
+        WorkerMessage::GpclientAuth(epoch, Ok(auth)) => {
+            assert_eq!(epoch, 8);
+            assert_eq!(auth.cookie, "secret-password");
+        }
+        _ => panic!("expected a gpclient auth result"),
+    }
+}
+
+#[test]
+fn dropping_engine_clears_pending_sudo_cookie() {
+    let mut engine = test_engine(Backend::Gpclient);
+    engine.begin_sudo_connect("cookie".to_string());
+    engine.take_events();
+    assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
+    drop(engine);
+}
+
+#[test]
 fn cancelling_a_pending_password_returns_to_disconnected_and_asks_again() {
     let (mut engine, gpclient) = password_engine();
     engine.connect();

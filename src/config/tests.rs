@@ -307,6 +307,74 @@ portal = "vpn.example.com"
 }
 
 #[test]
+fn legacy_extra_args_are_migrated_into_connection_options() {
+    let path = temp_path();
+    let contents = r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = [
+  "--disable-ipv6",
+  "--no-xmlpost",
+  "--local-hostname=host.example.com",
+  "--interface=tun0",
+  "--script=/opt/vpnc.sh",
+  "--csc=yes",
+  "-v",
+]
+"#;
+    std::fs::write(&path, contents).unwrap();
+
+    let (config, warning) = Config::load_from(&path);
+    let warning = warning.expect("legacy extra args should be reported");
+    assert!(
+        warning.contains("moved 7 legacy extra argument(s) into connection options"),
+        "{warning}"
+    );
+    let options = config.options();
+    assert!(options.disable_ipv6);
+    assert!(options.no_xmlpost);
+    assert_eq!(options.local_hostname, "host.example.com");
+    assert_eq!(options.interface, "tun0");
+    assert_eq!(options.vpnc_script, "/opt/vpnc.sh");
+    assert_eq!(options.csc, CscMode::Yes);
+    assert!(options.verbose);
+    assert!(options.extra_args.is_empty());
+    assert!(options.validate().is_ok());
+    assert!(config.connect_target(ConnectMode::Portal, None).is_ok());
+    assert!(backup_path(&path).exists());
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(backup_path(&path));
+}
+
+#[test]
+fn unknown_csc_extra_arg_stays_in_extra_args() {
+    let mut config: Config = toml::from_str(
+        r#"
+active = "work"
+
+[[profiles]]
+name = "work"
+portal = "vpn.example.com"
+
+[profiles.options]
+extra_args = ["--csc=maybe", "--interface=tun0"]
+"#,
+    )
+    .unwrap();
+    let report = config.migrate();
+    assert!(report.changed);
+    assert_eq!(report.migrated_extra_args, 1);
+    assert_eq!(config.options().interface, "tun0");
+    assert_eq!(config.options().extra_args, vec!["--csc=maybe"]);
+}
+
+#[test]
 fn default_config_has_no_profile() {
     let config = Config::default();
     assert!(config.active_profile().is_none());

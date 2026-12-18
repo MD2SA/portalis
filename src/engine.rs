@@ -141,6 +141,18 @@ fn zero_string(value: &mut String) {
     bytes.fill(0);
 }
 
+fn send_gpclient_auth_result(
+    tx: &Sender<WorkerMessage>,
+    epoch: u64,
+    result: Result<AuthResult, String>,
+) {
+    if let Err(mpsc::SendError(WorkerMessage::GpclientAuth(_, Ok(mut auth)))) =
+        tx.send(WorkerMessage::GpclientAuth(epoch, result))
+    {
+        zero_string(&mut auth.cookie);
+    }
+}
+
 fn active_profile_name(config: &Config) -> String {
     config
         .active_profile()
@@ -283,6 +295,7 @@ impl Drop for Engine {
         // Do not leave a gpauth/globalprotect worker running with no frontend
         // to report to. The child tunnel is terminated by ChildGuard on drop.
         let _ = self.connection.cancel_auth();
+        let _ = self.connection.cancel_sudo();
     }
 }
 
@@ -576,15 +589,13 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let sudo_ready = backends
-                .gpclient()
-                .sudo_connect_ready_for(target.options.ignore_tls_errors);
+            let sudo_ready = backends.gpclient().sudo_connect_ready_for(&target.options);
             let result = AuthResult {
                 cookie: password,
                 logs: Vec::new(),
                 sudo_ready,
             };
-            let _ = tx.send(WorkerMessage::GpclientAuth(epoch, Ok(result)));
+            send_gpclient_auth_result(&tx, epoch, Ok(result));
         });
         Ok(())
     }
@@ -685,7 +696,7 @@ impl Engine {
                 .gpclient()
                 .gpclient_auth(&target, control)
                 .map_err(|error| error.to_string());
-            let _ = tx.send(WorkerMessage::GpclientAuth(epoch, result));
+            send_gpclient_auth_result(&tx, epoch, result);
         });
     }
 
@@ -852,16 +863,17 @@ impl Engine {
     }
 
     fn sudo_authenticated(&mut self) {
-        let Some(request) = self.connection.take_sudo_request() else {
+        let Some(mut request) = self.connection.take_sudo_request() else {
             return;
         };
         self.sudo_inflight = None;
         self.clear_error();
         self.push_log("sudo authenticated");
 
-        match request.action {
+        let action = request.action;
+        match action {
             SudoAction::Connect => {
-                if let Some(cookie) = request.cookie {
+                if let Some(cookie) = request.cookie.take() {
                     self.start_gpclient(cookie);
                 } else {
                     self.connection.disconnected();

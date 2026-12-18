@@ -70,7 +70,7 @@ impl Field {
             Field::LocalHostname => "my-laptop",
             Field::Interface => "tun0",
             Field::VpncScript => "/usr/libexec/gpclient/vpnc-script",
-            Field::ExtraArgs => "--disable-ipv6 --local-hostname=host",
+            Field::ExtraArgs => "--hidpi",
         }
     }
 

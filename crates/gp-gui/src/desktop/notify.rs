@@ -61,10 +61,13 @@ pub struct NoticeTracker {
     connected: bool,
     // A persistent error repeated by consecutive updates is reported once.
     last_failure: Option<String>,
-    // Set by the engine's `UserStop` event and kept until the next connection is established:
-    // Retry, gateway switch and credential clears reconnect without a Connect click, and the
-    // resulting disconnect or cancellation error is expected and must stay silent.
+    // Set by the engine's `UserStop` event and kept only for the teardown itself: the resulting
+    // disconnect or cancellation error is expected and must stay silent. It ends once the state
+    // reaches Disconnected or a new attempt starts after the teardown, because Retry, gateway
+    // switch and credential clears start a new sign-in without a Connect click.
     user_stop: bool,
+    // Disconnecting or Disconnected was observed since the stop.
+    teardown_seen: bool,
 }
 
 impl NoticeTracker {
@@ -79,6 +82,13 @@ impl NoticeTracker {
             .iter()
             .any(|event| matches!(event, EngineEvent::UserStop));
         self.user_stop |= stop_requested;
+        let new_attempt = matches!(
+            state,
+            VpnState::Connecting | VpnState::WaitingBrowser | VpnState::WaitingSudo
+        );
+        if self.user_stop && !stop_requested && self.teardown_seen && new_attempt {
+            self.begin_attempt();
+        }
         let user_stop = self.user_stop;
         let error = events.iter().rev().find_map(|event| match event {
             EngineEvent::Error(message) => Some(message.clone()),
@@ -111,7 +121,7 @@ impl NoticeTracker {
             });
             self.last_failure = None;
             if !stop_requested {
-                self.user_stop = false;
+                self.begin_attempt();
             }
         }
 
@@ -124,6 +134,14 @@ impl NoticeTracker {
             }
         }
 
+        if self.user_stop {
+            if state == VpnState::Disconnected && !stop_requested {
+                self.begin_attempt();
+            } else if matches!(state, VpnState::Disconnecting | VpnState::Disconnected) {
+                self.teardown_seen = true;
+            }
+        }
+
         self.connected = now_connected;
         notices
     }
@@ -132,6 +150,7 @@ impl NoticeTracker {
     pub fn begin_attempt(&mut self) {
         self.last_failure = None;
         self.user_stop = false;
+        self.teardown_seen = false;
     }
 }
 
@@ -234,6 +253,41 @@ mod tests {
         assert!(tracker
             .observe(VpnState::Disconnected, &[], "vpn")
             .is_empty());
+    }
+
+    #[test]
+    fn failure_after_a_retry_teardown_is_notified() {
+        let mut tracker = NoticeTracker::default();
+        connected(&mut tracker);
+        assert!(tracker
+            .observe(VpnState::Disconnecting, &[STOP], "vpn")
+            .is_empty());
+        assert!(tracker
+            .observe(VpnState::Disconnected, &[EngineEvent::Disconnected], "vpn")
+            .is_empty());
+        assert!(tracker.observe(VpnState::Connecting, &[], "vpn").is_empty());
+        let error = [EngineEvent::Error("auth failed".to_string())];
+        assert_eq!(
+            tracker.observe(VpnState::Error, &error, "vpn"),
+            vec![Notice::Failed {
+                message: "auth failed".to_string()
+            }]
+        );
+        // A later auto-reconnect failure is reported too.
+        let later = [EngineEvent::Error("timeout".to_string())];
+        assert_eq!(tracker.observe(VpnState::Error, &later, "vpn").len(), 1);
+    }
+
+    #[test]
+    fn failure_after_a_teardown_that_skips_disconnected_is_notified() {
+        let mut tracker = NoticeTracker::default();
+        connected(&mut tracker);
+        tracker.observe(VpnState::Disconnecting, &[STOP], "vpn");
+        assert!(tracker
+            .observe(VpnState::WaitingBrowser, &[], "vpn")
+            .is_empty());
+        let error = [EngineEvent::Error("auth failed".to_string())];
+        assert_eq!(tracker.observe(VpnState::Error, &error, "vpn").len(), 1);
     }
 
     #[test]

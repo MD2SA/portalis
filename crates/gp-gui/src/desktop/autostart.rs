@@ -33,8 +33,9 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
-/// Bare `portalis` when the running binary is the one on PATH, so the entry survives upgrades
-/// and moves; otherwise the absolute path.
+/// Bare `portalis` when the running binary is the one on PATH and lives in a standard system
+/// directory (the graphical session's autostart PATH may lack `~/.cargo/bin` or `~/.local/bin`),
+/// so the entry survives upgrades and moves; otherwise the absolute path.
 fn exec_target() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("Could not find the portalis binary: {error}"))?;
@@ -43,38 +44,61 @@ fn exec_target() -> Result<PathBuf, String> {
     Ok(choose_target(&exe, on_path))
 }
 
+const SYSTEM_BIN_DIRS: &[&str] = &["/usr/bin", "/usr/local/bin", "/bin"];
+
 fn choose_target(exe: &Path, path_candidates: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+    choose_target_in(exe, path_candidates, SYSTEM_BIN_DIRS)
+}
+
+fn choose_target_in(
+    exe: &Path,
+    path_candidates: impl IntoIterator<Item = PathBuf>,
+    system_dirs: &[&str],
+) -> PathBuf {
     let exe_real = fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
     let found = path_candidates
         .into_iter()
         .find(|candidate| candidate.is_file())
         .and_then(|candidate| fs::canonicalize(candidate).ok());
-    if found.as_deref() == Some(exe_real.as_path()) {
+    let in_system_dir = exe_real
+        .parent()
+        .is_some_and(|dir| system_dirs.iter().any(|system| dir == Path::new(system)));
+    if in_system_dir && found.as_deref() == Some(exe_real.as_path()) {
         PathBuf::from(BIN_NAME)
     } else {
         exe.to_path_buf()
     }
 }
 
-/// The `Exec=` command word of an entry, unquoted; `None` if there is no usable `Exec=` line.
-fn stored_command(text: &str) -> Option<String> {
-    let value = text.lines().find_map(|line| line.strip_prefix("Exec="))?;
-    let value = value.trim();
-    let command = if let Some(rest) = value.strip_prefix('"') {
+/// Split an `Exec=` value into its unquoted command word and the verbatim remainder.
+fn split_command(value: &str) -> Option<(String, &str)> {
+    let value = value.trim_start();
+    let (command, rest) = if let Some(quoted) = value.strip_prefix('"') {
         let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(c) = chars.next() {
+        let mut chars = quoted.char_indices();
+        let mut end = quoted.len();
+        while let Some((index, c)) = chars.next() {
             match c {
-                '"' => break,
-                '\\' => out.extend(chars.next()),
+                '"' => {
+                    end = index + 1;
+                    break;
+                }
+                '\\' => out.extend(chars.next().map(|(_, c)| c)),
                 c => out.push(c),
             }
         }
-        out
+        (out, &quoted[end..])
     } else {
-        value.split_whitespace().next()?.to_string()
+        let end = value.find(char::is_whitespace).unwrap_or(value.len());
+        (value[..end].to_string(), &value[end..])
     };
-    (!command.is_empty()).then(|| command.replace("%%", "%"))
+    (!command.is_empty()).then(|| (command.replace("%%", "%"), rest))
+}
+
+/// The `Exec=` command word of an entry, unquoted; `None` if there is no usable `Exec=` line.
+fn stored_command(text: &str) -> Option<String> {
+    let value = text.lines().find_map(|line| line.strip_prefix("Exec="))?;
+    split_command(value).map(|(command, _)| command)
 }
 
 /// A bare command is resolved through PATH by the desktop, so only absolute paths can go stale.
@@ -104,19 +128,40 @@ pub fn repair_if_stale() {
     }
 }
 
+/// Replace the command word of the `[Desktop Entry]` `Exec=` line, keeping its arguments and every
+/// other group untouched. A missing line is inserted at the end of that group.
 fn replace_exec(text: &str, exe: &Path) -> String {
-    let mut out: Vec<String> = text
-        .lines()
-        .map(|line| {
-            if line.starts_with("Exec=") {
-                format!("Exec={}", exec_arg(exe))
-            } else {
-                line.to_string()
+    let mut out: Vec<String> = Vec::new();
+    let mut in_entry = false;
+    let mut found = false;
+    let mut insert_at = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_entry = trimmed == "[Desktop Entry]";
+            out.push(line.to_string());
+            if in_entry {
+                insert_at = Some(out.len());
             }
-        })
-        .collect();
-    if !out.iter().any(|line| line.starts_with("Exec=")) {
-        out.push(format!("Exec={}", exec_arg(exe)));
+            continue;
+        }
+        if in_entry && !found && line.starts_with("Exec=") {
+            found = true;
+            let rest = split_command(&line["Exec=".len()..]).map_or("", |(_, rest)| rest);
+            out.push(format!("Exec={}{rest}", exec_arg(exe)));
+        } else {
+            out.push(line.to_string());
+        }
+        if in_entry && !trimmed.is_empty() {
+            insert_at = Some(out.len());
+        }
+    }
+    if !found {
+        let exec = format!("Exec={}", exec_arg(exe));
+        match insert_at {
+            Some(index) => out.insert(index, exec),
+            None => out.extend(["[Desktop Entry]".to_string(), exec]),
+        }
     }
     out.join("\n") + "\n"
 }
@@ -205,12 +250,19 @@ mod tests {
         fs::write(other.join("portalis"), "").unwrap();
 
         let on_path = vec![dir.join("missing").join("portalis"), bin.join("portalis")];
+        // Not a system directory: PATH may differ in the graphical session.
         assert_eq!(
             choose_target(&bin.join("portalis"), on_path.clone()),
+            bin.join("portalis")
+        );
+        let bin_real = fs::canonicalize(&bin).unwrap();
+        let system = [bin_real.to_str().unwrap()];
+        assert_eq!(
+            choose_target_in(&bin.join("portalis"), on_path.clone(), &system),
             Path::new("portalis")
         );
         assert_eq!(
-            choose_target(&other.join("portalis"), on_path),
+            choose_target_in(&other.join("portalis"), on_path, &system),
             other.join("portalis")
         );
         assert_eq!(
@@ -247,6 +299,33 @@ mod tests {
         assert_eq!(
             replace_exec(custom, Path::new("/new/p")),
             "[Desktop Entry]\nExec=/new/p\nX-Custom=1\n"
+        );
+    }
+
+    #[test]
+    fn replace_exec_keeps_arguments_and_other_groups() {
+        let text = "[Desktop Entry]\nExec=\"/old dir/p\" --hidden %%u\nName=x\n\n\
+                    [Desktop Action new]\nExec=/old/p --new\n";
+        assert_eq!(
+            replace_exec(text, Path::new("/new/p")),
+            "[Desktop Entry]\nExec=/new/p --hidden %%u\nName=x\n\n\
+             [Desktop Action new]\nExec=/old/p --new\n"
+        );
+        assert_eq!(
+            replace_exec(
+                "[Desktop Entry]\nExec=/old/p --a  b\n",
+                Path::new("portalis")
+            ),
+            "[Desktop Entry]\nExec=portalis --a  b\n"
+        );
+    }
+
+    #[test]
+    fn replace_exec_inserts_into_the_desktop_entry_group() {
+        let text = "[Desktop Entry]\nName=x\n\n[Desktop Action new]\nExec=/a\n";
+        assert_eq!(
+            replace_exec(text, Path::new("/new/p")),
+            "[Desktop Entry]\nName=x\nExec=/new/p\n\n[Desktop Action new]\nExec=/a\n"
         );
     }
 

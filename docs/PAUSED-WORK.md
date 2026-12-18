@@ -22,7 +22,6 @@ Still open:
 Done in `main` (`78841d5`, `367efb2`). Still open:
 
 1. Test network/resume reconnect against a real suspend.
-2. The "Switch gateway" buttons live in Connection Details (Recovery); the gateway selector in Settings does not call `switch_gateway()` because Settings has no engine access.
 
 ## Packaging
 

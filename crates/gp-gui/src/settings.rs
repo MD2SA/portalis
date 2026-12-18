@@ -1444,7 +1444,7 @@ impl SettingsView {
                         if mode == ConnectMode::Portal {
                             ui::setting_row(
                                 "Gateway",
-                                "Gateway used after portal sign-in. Gateways appear here once a connection has reported them; Auto tries them in priority order.",
+                                "Gateway used after portal sign-in. Gateways appear here once a connection has reported them; Auto tries them in priority order. Saving a different gateway while connected reconnects to it.",
                                 self.gateway_picker(cx),
                                 false,
                             )

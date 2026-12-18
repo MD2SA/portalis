@@ -29,8 +29,6 @@ mod tail;
 mod toolbar;
 pub use buffer::*;
 pub use filter::*;
-#[cfg(test)]
-use search::*;
 pub use tail::*;
 
 const TAIL_PUMP_INTERVAL: Duration = Duration::from_millis(250);

@@ -1,3 +1,4 @@
+use super::search::{backspace_at, delete_at, insert_at};
 use super::*;
 
 fn backend_label() -> Arc<str> {

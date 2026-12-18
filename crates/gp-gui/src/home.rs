@@ -12,7 +12,7 @@ use portalis_vpn::config::{normalize_server, ConnectMode, KnownGateway};
 use portalis_vpn::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use portalis_vpn::model::VpnState;
 
-use crate::config::{ConfigStore, ConnectionDraft};
+use crate::config::{gateway_to_switch_to, ConfigStore, ConnectionDraft, GatewaySelection};
 use crate::logs::{LogBuffer, LogLevel, LogStore};
 use crate::theme;
 use crate::ui;
@@ -704,6 +704,7 @@ pub struct HomeView {
     store: Entity<ConfigStore>,
     logs: Entity<LogStore>,
     config_revision: u64,
+    gateway_selection: GatewaySelection,
     credential_clears: u64,
     worker: WorkerHandle,
     snapshot: EngineSnapshot,
@@ -747,6 +748,7 @@ impl HomeView {
         let snapshot = engine.snapshot().clone();
         let worker = WorkerHandle::spawn(engine);
         let credential_clears = store.read(cx).credential_clears();
+        let gateway_selection = store.read(cx).gateway_selection();
         let root_focus = cx.focus_handle();
         let sudo_focus = cx.focus_handle();
         let address_focus = cx.focus_handle();
@@ -825,6 +827,7 @@ impl HomeView {
             store,
             logs,
             config_revision,
+            gateway_selection,
             credential_clears,
             worker,
             snapshot,
@@ -855,9 +858,14 @@ impl HomeView {
     }
 
     fn apply_config(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
-        let (revision, config, draft) = {
+        let (revision, config, draft, selection) = {
             let store = store.read(cx);
-            (store.revision(), store.config().clone(), store.connection())
+            (
+                store.revision(),
+                store.config().clone(),
+                store.connection(),
+                store.gateway_selection(),
+            )
         };
         if revision == self.config_revision {
             return;
@@ -865,6 +873,17 @@ impl HomeView {
         self.config_revision = revision;
         self.address.sync(displayed_address(&draft));
         self.worker.replace_config(config);
+        let previous = std::mem::replace(&mut self.gateway_selection, selection);
+        let can_switch = self.state() == VpnState::Connected && self.snapshot.can_switch_gateway;
+        if let Some(host) = gateway_to_switch_to(
+            &previous,
+            &self.gateway_selection,
+            &self.snapshot.details.gateway,
+            can_switch,
+        ) {
+            self.user_stop = true;
+            self.worker.switch_gateway(host);
+        }
         cx.notify();
     }
 

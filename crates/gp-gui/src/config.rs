@@ -239,6 +239,27 @@ impl ConfigBackend for DiskConfig {
     }
 }
 
+/// The gateway preference of the active connection, as Home last applied it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewaySelection {
+    profile: Option<String>,
+    gateway: String,
+}
+
+/// The gateway to reconnect to now, or `None` when the new choice is only a preference for the next connect.
+pub fn gateway_to_switch_to(
+    previous: &GatewaySelection,
+    next: &GatewaySelection,
+    live: &str,
+    can_switch: bool,
+) -> Option<String> {
+    let host = normalize_server(&next.gateway);
+    let same_connection = previous.profile == next.profile;
+    let changed = !normalize_server(&previous.gateway).eq_ignore_ascii_case(&host);
+    let already_live = normalize_server(live).eq_ignore_ascii_case(&host);
+    (can_switch && same_connection && changed && !host.is_empty() && !already_live).then_some(host)
+}
+
 /// The single config owner shared by Home and Settings.
 pub struct ConfigStore {
     view: ConfigView,
@@ -271,6 +292,13 @@ impl ConfigStore {
     /// Ask Home's engine to drop its in-memory cookie too.
     pub fn request_credential_clear(&mut self) {
         self.credential_clears += 1;
+    }
+
+    pub fn gateway_selection(&self) -> GatewaySelection {
+        GatewaySelection {
+            profile: self.view.profile.clone(),
+            gateway: self.view.config().options().selected_gateway,
+        }
     }
 
     /// Monotonic version of the in-memory config snapshot.
@@ -859,6 +887,84 @@ mod tests {
         let revision = store.revision();
         assert!(store.save_manual_as_profile("other").is_err());
         assert_eq!(store.revision(), revision);
+    }
+
+    fn selection(profile: Option<&str>, gateway: &str) -> GatewaySelection {
+        GatewaySelection {
+            profile: profile.map(str::to_string),
+            gateway: gateway.to_string(),
+        }
+    }
+
+    #[test]
+    fn gateway_switch_needs_a_changed_named_gateway_on_the_same_connection() {
+        let before = selection(Some("work"), "gw1.example.com");
+        let after = selection(Some("work"), " https://gw2.example.com/ ");
+        let switch = |previous: &GatewaySelection, next: &GatewaySelection, live, can| {
+            gateway_to_switch_to(previous, next, live, can)
+        };
+
+        assert_eq!(
+            switch(&before, &after, "gw1.example.com", true),
+            Some("gw2.example.com".to_string())
+        );
+        assert_eq!(
+            switch(&selection(Some("work"), ""), &after, "", true),
+            Some("gw2.example.com".to_string())
+        );
+
+        assert_eq!(switch(&before, &after, "gw1.example.com", false), None);
+        assert_eq!(switch(&before, &before, "gw1.example.com", true), None);
+        assert_eq!(
+            switch(
+                &before,
+                &selection(Some("work"), "GW1.example.com"),
+                "",
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            switch(
+                &before,
+                &selection(Some("work"), ""),
+                "gw1.example.com",
+                true
+            ),
+            None
+        );
+        assert_eq!(switch(&before, &after, "gw2.example.com", true), None);
+        assert_eq!(
+            switch(
+                &before,
+                &selection(Some("home"), "gw2.example.com"),
+                "",
+                true
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn saving_a_new_selected_gateway_changes_the_store_selection() {
+        let (mut store, _) = store(profile_config());
+        let before = store.gateway_selection();
+        store.save_connection(&draft("vpn.example.com")).unwrap();
+        assert_eq!(store.gateway_selection(), before);
+
+        let mut next = draft("vpn.example.com");
+        next.options.selected_gateway = "gw2.example.com".to_string();
+        store.save_connection(&next).unwrap();
+
+        let after = store.gateway_selection();
+        assert_eq!(
+            gateway_to_switch_to(&before, &after, "gw1.example.com", true),
+            Some("gw2.example.com".to_string())
+        );
+        assert_eq!(
+            gateway_to_switch_to(&before, &after, "gw1.example.com", false),
+            None
+        );
     }
 
     #[test]

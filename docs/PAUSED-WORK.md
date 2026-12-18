@@ -11,9 +11,6 @@ Done: tray (ksni) with state icon and menu, hide-to-tray only when a tray host r
 Still open:
 
 1. Test on KDE and GNOME (AppIndicator extension); only Hyprland (quickshell as SNI host) was smoke-tested, and no real notification was observed on the bus.
-2. Check the contrast of the light theme.
-3. The tray icon is a generated pixmap, not the themed app icon.
-4. Autostart writes the current executable path; it is not updated if the binary moves.
 
 ## Session lifecycle: leftovers (engine and UI are merged)
 

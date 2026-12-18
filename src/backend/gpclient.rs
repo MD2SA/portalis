@@ -11,6 +11,7 @@ use crate::config::{
 use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
 use crate::helper::{
     encode_hex, find_pkexec, helper_available_for, ConnectRequest, HelperChild, HELPER_PATH,
+    MAX_PAYLOAD_BYTES,
 };
 use crate::options::expand_home;
 use crate::platform::{
@@ -458,65 +459,76 @@ impl GpclientBackend {
             .stderr(SpawnStdio::File(log_err))
             .env("LC_ALL", "C");
         let helper_mode = self.helper_path.is_some();
-        let (managed, write_error): (Box<dyn ManagedChild>, Option<std::io::Error>) =
-            if let Some(helper) = self.helper_path.clone() {
-                let pkexec = self.resolve_pkexec()?;
-                let spec = SpawnSpec::from_parts(
-                    &pkexec,
-                    [helper.into_os_string(), "connect".into()],
-                    options,
-                );
-                let spawned = self.platform.commands.spawn(&spec).map_err(|error| {
-                    BackendError::failed(format!("failed to run portalis-helper: {error}"))
-                })?;
-                let mut child = HelperChild::new(spawned);
-                let mut request = ConnectRequest {
-                    target: target.clone(),
-                    payload_hex: encode_hex(cookie.as_bytes()),
-                };
-                let result = serde_json::to_vec(&request);
-                let mut hex_bytes = std::mem::take(&mut request.payload_hex).into_bytes();
-                hex_bytes.fill(0);
-                let mut line = match result {
-                    Ok(mut line) => {
-                        line.push(b'\n');
-                        line
-                    }
-                    Err(error) => {
-                        return Err(BackendError::failed(format!(
-                            "failed to encode portalis-helper request: {error}"
-                        )))
-                    }
-                };
-                let error = child.write_initial(&line).err();
-                line.fill(0);
-                (Box::new(child) as Box<dyn ManagedChild>, error)
-            } else {
-                let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
-                let mut managed = self
-                    .platform
-                    .privileges
-                    .spawn_privileged(&binary, &gpclient_connect_args(target), options)
-                    .map_err(|error| {
-                        BackendError::failed(format!("failed to run sudo gpclient: {error}"))
-                    })?;
-
-                // If sudo exits before gpclient reads the cookie the write can fail
-                // with EPIPE. Keep the error: an early exit is classified below, and a
-                // child that is still running without its cookie must not be treated
-                // as healthy.
-                let write_error = if target.options.auth_method == AuthMethod::Password {
-                    // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
-                    let mut payload = cookie.as_bytes().to_vec();
-                    payload.push(b'\n');
-                    let error = managed.write_stdin(&payload).err();
-                    payload.fill(0);
-                    error
-                } else {
-                    managed.write_stdin(cookie.as_bytes()).err()
-                };
-                (managed, write_error)
+        let (managed, write_error): (Box<dyn ManagedChild>, Option<std::io::Error>) = if let Some(
+            helper,
+        ) =
+            self.helper_path.clone()
+        {
+            if cookie.len() > MAX_PAYLOAD_BYTES {
+                return Err(BackendError::failed(format!(
+                        "credential is too large for portalis-helper ({} bytes; maximum {MAX_PAYLOAD_BYTES})",
+                        cookie.len()
+                    )));
+            }
+            let mut request_target = target.clone();
+            expand_target_paths(&mut request_target.options);
+            let pkexec = self.resolve_pkexec()?;
+            let spec = SpawnSpec::from_parts(
+                &pkexec,
+                [helper.into_os_string(), "connect".into()],
+                options,
+            );
+            let spawned = self.platform.commands.spawn(&spec).map_err(|error| {
+                BackendError::failed(format!("failed to run portalis-helper: {error}"))
+            })?;
+            let mut child = HelperChild::new(spawned);
+            let mut request = ConnectRequest {
+                target: request_target,
+                payload_hex: encode_hex(cookie.as_bytes()),
             };
+            let result = serde_json::to_vec(&request);
+            let mut hex_bytes = std::mem::take(&mut request.payload_hex).into_bytes();
+            hex_bytes.fill(0);
+            let mut line = match result {
+                Ok(mut line) => {
+                    line.push(b'\n');
+                    line
+                }
+                Err(error) => {
+                    return Err(BackendError::failed(format!(
+                        "failed to encode portalis-helper request: {error}"
+                    )))
+                }
+            };
+            let error = child.write_initial(&line).err();
+            line.fill(0);
+            (Box::new(child) as Box<dyn ManagedChild>, error)
+        } else {
+            let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
+            let mut managed = self
+                .platform
+                .privileges
+                .spawn_privileged(&binary, &gpclient_connect_args(target), options)
+                .map_err(|error| {
+                    BackendError::failed(format!("failed to run sudo gpclient: {error}"))
+                })?;
+
+            // If sudo exits before gpclient reads the cookie the write can fail
+            // with EPIPE. Keep the error: an early exit is classified below, and a
+            // child that is still running without its cookie must not be treated
+            // as healthy.
+            let write_error = if target.options.auth_method == AuthMethod::Password {
+                // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
+                let mut payload = cookie.as_bytes().to_vec();
+                payload.push(b'\n');
+                let error = managed.write_stdin(&payload).err();
+                payload.fill(0);
+                error
+            } else {
+                managed.write_stdin(cookie.as_bytes()).err()
+            };
+            (managed, write_error)
+        };
 
         let mut guard = ChildGuard::new_group(managed);
         if let Some(status) = wait_for_early_exit(&mut guard, GPCLIENT_START_GRACE) {
@@ -974,6 +986,21 @@ fn push_shared_option_args(args: &mut Vec<String>, options: &ConnectionOptions) 
         let key = options.ssl_key.trim();
         if !key.is_empty() {
             args.push(format!("--sslkey={}", expand_home(key)));
+        }
+    }
+}
+
+// Expand `~/` as the invoking user before sending paths to the root helper.
+fn expand_target_paths(options: &mut ConnectionOptions) {
+    for value in [
+        &mut options.certificate,
+        &mut options.ssl_key,
+        &mut options.hip_script,
+        &mut options.vpnc_script,
+    ] {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            *value = expand_home(trimmed);
         }
     }
 }

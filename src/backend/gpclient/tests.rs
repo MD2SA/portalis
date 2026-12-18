@@ -5,7 +5,7 @@ use crate::backend::test_support::{
 };
 use crate::backend::AUTH_CANCELLED;
 use crate::connection::managed_std_child;
-use crate::helper::{decode_hex, ConnectRequest, HELPER_PATH};
+use crate::helper::{decode_hex, ConnectRequest, HELPER_PATH, MAX_PAYLOAD_BYTES};
 use crate::platform::linux::test_support::{
     fake_output, write_fake_executable, FakeRunner, TempDir,
 };
@@ -1664,6 +1664,86 @@ fn helper_mode_spawns_pkexec_helper_writes_request_and_stops_via_stdin() {
     assert!(report.status.unwrap().success());
     let control = std::fs::read_to_string(&control_marker).expect("control lines");
     assert_eq!(control, "stop\n");
+}
+
+#[test]
+fn helper_mode_expands_tilde_paths_before_serializing_request() {
+    let dir = TempDir::new("gpclient-helper-tilde");
+    let request_marker = dir.join("request");
+    let script = format!(
+        "IFS= read -r line\n\
+         printf '%s' \"$line\" > '{}'\n\
+         while IFS= read -r cmd; do\n\
+           [ \"$cmd\" = stop ] && exit 0\n\
+         done\n\
+         exit 0",
+        request_marker.display()
+    );
+    let (backend, _) = helper_fixture(&dir, &script);
+    let mut target = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    target.options.certificate = "~/certs/client.pem".to_string();
+    target.options.ssl_key = "~/certs/client.key".to_string();
+    target.options.hip = true;
+    target.options.hip_script = "~/bin/hip.sh".to_string();
+    target.options.vpnc_script = "~/bin/vpnc.sh".to_string();
+
+    let child = match backend.gpclient_start("cookie-value", &target).unwrap() {
+        GpclientStart::Running(child) => child,
+        GpclientStart::EarlyExit(exit) => panic!("helper reported early exit: {exit:?}"),
+    };
+    let request_text = std::fs::read_to_string(&request_marker).expect("request line");
+    let request: ConnectRequest =
+        serde_json::from_str(&request_text).expect("ConnectRequest JSON line");
+    assert_eq!(
+        request.target.options.certificate,
+        expand_home("~/certs/client.pem")
+    );
+    assert_eq!(
+        request.target.options.ssl_key,
+        expand_home("~/certs/client.key")
+    );
+    assert_eq!(
+        request.target.options.hip_script,
+        expand_home("~/bin/hip.sh")
+    );
+    assert_eq!(
+        request.target.options.vpnc_script,
+        expand_home("~/bin/vpnc.sh")
+    );
+    for value in [
+        &request.target.options.certificate,
+        &request.target.options.ssl_key,
+        &request.target.options.hip_script,
+        &request.target.options.vpnc_script,
+    ] {
+        assert!(!value.contains('~'));
+        assert!(value.starts_with('/'));
+    }
+
+    let mut guard = ChildGuard::new_group(child);
+    let _ = guard.terminate();
+}
+
+#[test]
+fn helper_mode_rejects_oversized_cookie_or_password_before_spawning() {
+    for auth_method in [
+        crate::config::AuthMethod::Sso,
+        crate::config::AuthMethod::Password,
+    ] {
+        let dir = TempDir::new("gpclient-helper-oversized");
+        let marker = dir.join("spawned");
+        let script = format!("touch '{}'\nexit 0", marker.display());
+        let (backend, _) = helper_fixture(&dir, &script);
+        let mut target = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+        target.options.auth_method = auth_method;
+        let oversized = "x".repeat(MAX_PAYLOAD_BYTES + 1);
+        let error = backend
+            .gpclient_start(&oversized, &target)
+            .expect_err("oversized credential must be rejected");
+        assert!(matches!(error, BackendError::Failed { .. }));
+        assert!(error.message().contains("too large"), "{}", error.message());
+        assert!(!marker.exists(), "pkexec must not be spawned");
+    }
 }
 
 #[test]

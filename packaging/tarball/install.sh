@@ -13,6 +13,7 @@ PREFIX=""
 MODE="system"
 UNINSTALL=0
 HELPER_DEST=/usr/libexec/portalis/portalis-privilege-setup
+VPN_HELPER_DEST=/usr/libexec/portalis/portalis-helper
 POLICY_DEST=/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy
 
 usage() {
@@ -79,7 +80,7 @@ for size in $SIZES; do
     FILES="$FILES $DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png"
 done
 if [ "$MODE" = system ]; then
-    FILES="$FILES $HELPER_DEST $POLICY_DEST"
+    FILES="$FILES $HELPER_DEST $VPN_HELPER_DEST $POLICY_DEST"
 fi
 
 refresh_caches() {
@@ -100,7 +101,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     done
     refresh_caches
     if [ "$MODE" != system ]; then
-        echo "note: the system polkit policy and privilege helper are only installed/removed by a system install"
+        echo "note: the system polkit policy and helpers are only installed/removed by a system install"
     fi
     echo "configuration in ~/.config/portalis was left untouched"
     exit 0
@@ -131,10 +132,12 @@ for size in $SIZES; do
         "$DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png" 644
 done
 if [ "$MODE" = system ]; then
+    [ -f "$HERE/libexec/portalis/portalis-helper" ] || die "libexec/portalis/portalis-helper not found next to install.sh"
+    put "$HERE/libexec/portalis/portalis-helper" "$VPN_HELPER_DEST" 755
     put "$HERE/libexec/portalis/portalis-privilege-setup" "$HELPER_DEST" 755
     put "$HERE/share/polkit-1/actions/io.github.md2sa.portalis.policy" "$POLICY_DEST" 644
 else
-    echo "note: skipping the polkit policy and privilege helper: polkit needs system paths (/usr/libexec/portalis and /usr/share/polkit-1/actions)"
+    echo "note: skipping the polkit policy and helpers: polkit needs system paths (/usr/libexec/portalis and /usr/share/polkit-1/actions)"
 fi
 refresh_caches
 

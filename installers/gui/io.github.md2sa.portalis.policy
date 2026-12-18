@@ -14,4 +14,15 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/portalis/portalis-privilege-setup</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
+  <action id="io.github.md2sa.portalis.helper">
+    <description>Start and stop the GlobalProtect VPN</description>
+    <message>Allow Portalis to start and stop the VPN</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/portalis/portalis-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
 </policyconfig>

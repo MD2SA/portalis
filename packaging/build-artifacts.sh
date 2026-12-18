@@ -47,6 +47,14 @@ log "building portalis $VERSION (release, stripped) in $TARGET_DIR"
 BIN="$TARGET_DIR/release/portalis"
 [ -x "$BIN" ] || die "build finished but $BIN is missing"
 
+log "building portalis-helper $VERSION (release, stripped) in $TARGET_DIR"
+(
+    cd -- "$ROOT"
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p portalis-vpn --bin portalis-helper
+)
+HELPER_BIN="$TARGET_DIR/release/portalis-helper"
+[ -x "$HELPER_BIN" ] || die "build finished but $HELPER_BIN is missing"
+
 GLIBC_MAX="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)"
 log "highest glibc symbol version: ${GLIBC_MAX:-unknown}"
 
@@ -56,6 +64,7 @@ if want tarball; then
     log "assembling $name.tar.gz"
     rm -rf "$stage"
     install -Dm755 "$BIN" "$stage/bin/portalis"
+    install -Dm755 "$HELPER_BIN" "$stage/libexec/portalis/portalis-helper"
     install -Dm755 "$ROOT/installers/gui/portalis-privilege-setup" "$stage/libexec/portalis/portalis-privilege-setup"
     install -Dm644 "$ROOT/installers/gui/io.github.md2sa.portalis.policy" "$stage/share/polkit-1/actions/io.github.md2sa.portalis.policy"
     install -Dm644 "$ROOT/installers/gui/portalis.desktop" "$stage/share/applications/portalis.desktop"

@@ -49,6 +49,7 @@ recommends = "mesa-vulkan-drivers | vulkan-icd, fontconfig, sudo | doas"
 suggests = "globalprotect-openconnect, libegl1"
 assets = [
     ["target/release/portalis", "usr/bin/", "755"],
+    ["target/release/portalis-helper", "usr/libexec/portalis/", "755"],
     ["../../installers/gui/portalis-privilege-setup", "usr/libexec/portalis/", "755"],
     ["../../installers/gui/io.github.md2sa.portalis.policy", "usr/share/polkit-1/actions/", "644"],
     ["../../installers/gui/portalis.desktop", "usr/share/applications/", "644"],
@@ -77,6 +78,7 @@ url = "https://github.com/MD2SA/portalis"
 auto-req = "builtin"
 assets = [
     { source = "target/release/portalis", dest = "/usr/bin/portalis", mode = "755" },
+    { source = "target/release/portalis-helper", dest = "/usr/libexec/portalis/portalis-helper", mode = "755" },
     { source = "../../installers/gui/portalis-privilege-setup", dest = "/usr/libexec/portalis/portalis-privilege-setup", mode = "755" },
     { source = "../../installers/gui/io.github.md2sa.portalis.policy", dest = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy", mode = "644" },
     { source = "../../installers/gui/portalis.desktop", dest = "/usr/share/applications/portalis.desktop", mode = "644" },

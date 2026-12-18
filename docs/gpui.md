@@ -445,11 +445,22 @@ command -v gpclient
 
 ### Connect without a password
 
-Open **Settings** › **General** › **Connect without a password** and choose
-**Enable**. Portalis asks for your administrator password once through polkit
-and installs a narrow sudoers rule for your user and the resolved `gpclient`
-path in `/etc/sudoers.d/portalis-<user>`. After that, connect and disconnect
-run without a sudo password prompt. Choose **Disable** to remove the rule.
+Packaged installs (`deb`, `rpm`, Arch packages and the system tarball install)
+include `/usr/libexec/portalis/portalis-helper`, launched through the
+`io.github.md2sa.portalis.helper` polkit action. In an active local session
+polkit lets that helper start and stop the VPN with no password prompt at all.
+The helper only runs the `gpclient` command line that Portalis builds and
+validates; it rejects a VPNC `--script` that is not root-owned and not writable
+by group or others, and it runs HIP scripts as your normal user rather than as
+root.
+
+The sudoers setup remains the fallback on systems without polkit, or when using
+`doas`: open **Settings** › **General** › **Connect without a password** and
+choose **Enable**. Portalis authenticates you with your administrator password
+once and installs a narrow sudoers rule for your user and the resolved
+`gpclient` path in `/etc/sudoers.d/portalis-<user>`. After that, connect and
+disconnect run without a sudo password prompt. Choose **Disable** to remove the
+rule.
 
 Security trade-off: `gpclient` runs as root and accepts options such as
 `--script` and `--hip` that run executables as root. Allowing your user to run

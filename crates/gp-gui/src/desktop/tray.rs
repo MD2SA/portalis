@@ -124,7 +124,8 @@ impl ksni::Tray for GpTray {
 
     // Hosts prefer a non-empty name over the pixmap, so an empty name selects the pixmap. The
     // themed app icon carries no state, so only the idle state uses it; the others keep the
-    // coloured pixmaps that show the tunnel state at a glance.
+    // coloured pixmaps that show the tunnel state at a glance. The pixmap is always provided as a
+    // fallback for hosts that cannot resolve the icon name; hosts that can resolve it ignore it.
     fn icon_name(&self) -> String {
         if self.uses_app_icon() {
             APP_ICON.to_string()
@@ -134,9 +135,6 @@ impl ksni::Tray for GpTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        if self.uses_app_icon() {
-            return Vec::new();
-        }
         icons(TrayIconKind::for_state(self.model.state)).to_vec()
     }
 
@@ -446,6 +444,20 @@ mod tests {
         ];
         for (state, kind) in cases {
             assert_eq!(TrayIconKind::for_state(state), kind, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn pixmaps_are_always_provided_even_when_the_app_icon_name_is_used() {
+        for state in [VpnState::Disconnected, VpnState::Connected, VpnState::Error] {
+            let tray = GpTray {
+                model: TrayModel {
+                    state,
+                    ..TrayModel::default()
+                },
+                commands: std::sync::mpsc::channel().0,
+            };
+            assert!(!tray.icon_pixmap().is_empty(), "{state:?}");
         }
     }
 

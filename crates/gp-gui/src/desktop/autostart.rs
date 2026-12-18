@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const FILE_NAME: &str = "portalis.desktop";
+const BIN_NAME: &str = "portalis";
 
 pub fn path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("autostart").join(FILE_NAME))
@@ -26,12 +27,98 @@ fn is_enabled_at(path: &Path) -> bool {
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     let path = path().ok_or("No config directory is available")?;
     if enabled {
-        let exe = std::env::current_exe()
-            .map_err(|error| format!("Could not find the portalis binary: {error}"))?;
-        write_entry(&path, &exe)
+        write_entry(&path, &exec_target()?)
     } else {
         remove_entry(&path)
     }
+}
+
+/// Bare `portalis` when the running binary is the one on PATH, so the entry survives upgrades
+/// and moves; otherwise the absolute path.
+fn exec_target() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("Could not find the portalis binary: {error}"))?;
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let on_path = std::env::split_paths(&path_var).map(|dir| dir.join(BIN_NAME));
+    Ok(choose_target(&exe, on_path))
+}
+
+fn choose_target(exe: &Path, path_candidates: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+    let exe_real = fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let found = path_candidates
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .and_then(|candidate| fs::canonicalize(candidate).ok());
+    if found.as_deref() == Some(exe_real.as_path()) {
+        PathBuf::from(BIN_NAME)
+    } else {
+        exe.to_path_buf()
+    }
+}
+
+/// The `Exec=` command word of an entry, unquoted; `None` if there is no usable `Exec=` line.
+fn stored_command(text: &str) -> Option<String> {
+    let value = text.lines().find_map(|line| line.strip_prefix("Exec="))?;
+    let value = value.trim();
+    let command = if let Some(rest) = value.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => out.extend(chars.next()),
+                c => out.push(c),
+            }
+        }
+        out
+    } else {
+        value.split_whitespace().next()?.to_string()
+    };
+    (!command.is_empty()).then(|| command.replace("%%", "%"))
+}
+
+/// A bare command is resolved through PATH by the desktop, so only absolute paths can go stale.
+fn entry_is_stale(text: &str, exists: impl Fn(&Path) -> bool) -> bool {
+    match stored_command(text) {
+        Some(command) if command.starts_with('/') => !exists(Path::new(&command)),
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// Rewrite an enabled entry whose absolute `Exec=` no longer exists. Other lines are kept.
+pub fn repair_if_stale() {
+    let Some(path) = path() else { return };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    if !is_enabled_at(&path) || !entry_is_stale(&text, Path::is_file) {
+        return;
+    }
+    let Ok(target) = exec_target() else { return };
+    let rewritten = replace_exec(&text, &target);
+    if rewritten != text {
+        if let Err(error) = fs::write(&path, rewritten) {
+            eprintln!("portalis: could not update the autostart entry: {error}");
+        }
+    }
+}
+
+fn replace_exec(text: &str, exe: &Path) -> String {
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("Exec=") {
+                format!("Exec={}", exec_arg(exe))
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    if !out.iter().any(|line| line.starts_with("Exec=")) {
+        out.push(format!("Exec={}", exec_arg(exe)));
+    }
+    out.join("\n") + "\n"
 }
 
 fn write_entry(path: &Path, exe: &Path) -> Result<(), String> {
@@ -92,7 +179,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entry_uses_the_absolute_binary_and_quotes_when_needed() {
+    fn entry_uses_the_given_binary_and_quotes_when_needed() {
         let plain = desktop_entry(Path::new("/usr/local/bin/portalis"));
         assert!(plain.contains("\nExec=/usr/local/bin/portalis\n"));
         assert!(plain.starts_with("[Desktop Entry]\nType=Application\n"));
@@ -104,6 +191,62 @@ mod tests {
         assert_eq!(
             exec_arg(Path::new("/opt/100%/portalis")),
             "/opt/100%%/portalis"
+        );
+    }
+
+    #[test]
+    fn target_is_bare_only_when_the_running_binary_is_on_path() {
+        let dir = std::env::temp_dir().join(format!("portalis-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (bin, other) = (dir.join("bin"), dir.join("other"));
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(bin.join("portalis"), "").unwrap();
+        fs::write(other.join("portalis"), "").unwrap();
+
+        let on_path = vec![dir.join("missing").join("portalis"), bin.join("portalis")];
+        assert_eq!(
+            choose_target(&bin.join("portalis"), on_path.clone()),
+            Path::new("portalis")
+        );
+        assert_eq!(
+            choose_target(&other.join("portalis"), on_path),
+            other.join("portalis")
+        );
+        assert_eq!(
+            choose_target(&other.join("portalis"), Vec::new()),
+            other.join("portalis")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stored_command_unquotes_and_staleness_ignores_bare_names() {
+        assert_eq!(
+            stored_command("[Desktop Entry]\nExec=/usr/bin/portalis --x\n").as_deref(),
+            Some("/usr/bin/portalis")
+        );
+        assert_eq!(
+            stored_command("Exec=\"/home/a b/portalis\" %%u\n").as_deref(),
+            Some("/home/a b/portalis")
+        );
+        assert_eq!(stored_command("Name=x\n"), None);
+
+        assert!(entry_is_stale("Exec=/gone/portalis\n", |_| false));
+        assert!(!entry_is_stale("Exec=/here/portalis\n", |_| true));
+        assert!(!entry_is_stale("Exec=portalis\n", |_| false));
+        assert!(entry_is_stale("Name=x\n", |_| true));
+    }
+
+    #[test]
+    fn replace_exec_changes_only_the_exec_line() {
+        let old = desktop_entry(Path::new("/old/portalis"));
+        let new = replace_exec(&old, Path::new("portalis"));
+        assert_eq!(new, desktop_entry(Path::new("portalis")));
+        let custom = "[Desktop Entry]\nExec=/old/p\nX-Custom=1\n";
+        assert_eq!(
+            replace_exec(custom, Path::new("/new/p")),
+            "[Desktop Entry]\nExec=/new/p\nX-Custom=1\n"
         );
     }
 

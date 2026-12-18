@@ -45,6 +45,7 @@ impl Global for Desktop {}
 
 /// Build Home, start the tray/portal/notification threads and open the first window(s).
 pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, settings_only: bool) {
+    autostart::repair_if_stale();
     let prefs = DesktopPrefs::load();
 
     let (portal_tx, portal_rx) = mpsc::channel();

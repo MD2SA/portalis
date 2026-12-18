@@ -1,6 +1,7 @@
 //! StatusNotifierItem tray icon (KDE, GNOME with AppIndicator, waybar, …).
 //!
 
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::OnceLock;
 use std::thread;
@@ -121,7 +122,19 @@ impl ksni::Tray for GpTray {
         }
     }
 
+    // Hosts prefer a non-empty name over the pixmap, so an empty name selects the fallback.
+    fn icon_name(&self) -> String {
+        if app_icon_installed() {
+            APP_ICON.to_string()
+        } else {
+            String::new()
+        }
+    }
+
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        if app_icon_installed() {
+            return Vec::new();
+        }
         icons(TrayIconKind::for_state(self.model.state)).to_vec()
     }
 
@@ -279,6 +292,47 @@ pub fn spawn() -> Receiver<TraySpawn> {
 /// How long startup waits for the tray before deciding whether Home can start hidden.
 pub const STARTUP_WAIT: Duration = Duration::from_millis(1500);
 
+/// Packaging installs only this one icon (hicolor), so every state shares it; the error state
+/// still switches to the attention pixmap.
+const APP_ICON: &str = "portalis";
+
+fn app_icon_installed() -> bool {
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+    *INSTALLED.get_or_init(|| icon_in_dirs(&data_dirs(), APP_ICON))
+}
+
+fn data_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = dirs::data_dir().into_iter().collect();
+    let system = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
+    dirs.extend(
+        system
+            .split(':')
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from),
+    );
+    dirs
+}
+
+fn icon_in_dirs(data_dirs: &[PathBuf], name: &str) -> bool {
+    data_dirs.iter().any(|dir| {
+        let hicolor = dir.join("icons").join("hicolor");
+        let Ok(sizes) = std::fs::read_dir(hicolor) else {
+            return false;
+        };
+        sizes.flatten().any(|size| {
+            ["png", "svg"].iter().any(|ext| {
+                size.path()
+                    .join("apps")
+                    .join(format!("{name}.{ext}"))
+                    .is_file()
+            })
+        })
+    })
+}
+
 const ICON_SIZES: [i32; 3] = [22, 32, 48];
 
 fn icons(kind: TrayIconKind) -> &'static [ksni::Icon] {
@@ -351,6 +405,22 @@ fn render_icon(kind: TrayIconKind, size: i32) -> ksni::Icon {
 mod tests {
     use super::*;
     use ksni::Tray;
+
+    #[test]
+    fn icon_lookup_finds_hicolor_png_or_svg_only() {
+        let root = std::env::temp_dir().join(format!("portalis-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let apps = root.join("icons/hicolor/48x48/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        assert!(!icon_in_dirs(std::slice::from_ref(&root), "portalis"));
+        std::fs::write(apps.join("portalis.png"), b"x").unwrap();
+        assert!(icon_in_dirs(
+            &[PathBuf::from("/nonexistent"), root.clone()],
+            "portalis"
+        ));
+        assert!(!icon_in_dirs(std::slice::from_ref(&root), "other"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn every_state_maps_to_an_icon() {

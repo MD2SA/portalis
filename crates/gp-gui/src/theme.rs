@@ -93,7 +93,7 @@ const LIGHT: Palette = Palette {
     border: 0xd4d4d8,
     text: 0x18181b,
     muted: 0x52525b,
-    accent: 0x2563eb,
+    accent: 0x2360e8,
     accent_hover: 0x1d4ed8,
     success: 0x15803d,
     warning: 0x9a5b05,
@@ -307,6 +307,61 @@ mod tests {
             assert!(contrast(0xffffff, palette.accent_hover) >= 4.5);
         }
         assert!(contrast(0xffffff, LIGHT.accent) >= 4.5);
+    }
+
+    // Alpha-composites `fg` at `alpha` over `bg`, like the `*_soft` tokens paint.
+    fn tint(fg: u32, bg: u32, alpha: f64) -> u32 {
+        [16, 8, 0].iter().fold(0, |acc, shift| {
+            let (f, b) = (
+                f64::from((fg >> shift) & 0xff),
+                f64::from((bg >> shift) & 0xff),
+            );
+            acc | (((f * alpha + b * (1.0 - alpha)).round() as u32) << shift)
+        })
+    }
+
+    #[test]
+    fn light_theme_meets_wcag_for_text_and_accent() {
+        let p = &LIGHT;
+        let backgrounds = [p.bg, p.surface, p.surface_raised];
+        let mut pairs: Vec<(String, u32, u32, f64)> = Vec::new();
+        for bg in backgrounds {
+            pairs.push((format!("text on {bg:06x}"), p.text, bg, 4.5));
+            pairs.push((format!("muted on {bg:06x}"), p.muted, bg, 4.5));
+            // Accent also draws icons, borders and focus rings: UI components need 3.0.
+            pairs.push((format!("accent ui on {bg:06x}"), p.accent, bg, 3.0));
+        }
+        pairs.push(("accent text on surface".into(), p.accent, p.surface, 4.5));
+        pairs.push(("accent text on bg".into(), p.accent, p.bg, 4.5));
+        pairs.push((
+            "accent text on raised".into(),
+            p.accent,
+            p.surface_raised,
+            4.5,
+        ));
+        pairs.push((
+            "accent text on its tint over surface".into(),
+            p.accent,
+            tint(p.accent, p.surface, 0.12),
+            4.5,
+        ));
+        pairs.push((
+            "accent on its tint over bg".into(),
+            p.accent,
+            tint(p.accent, p.bg, 0.12),
+            3.0,
+        ));
+        pairs.push(("white on accent button".into(), 0xffffff, p.accent, 4.5));
+        pairs.push((
+            "white on accent hover".into(),
+            0xffffff,
+            p.accent_hover,
+            4.5,
+        ));
+        for (name, fg, bg, min) in pairs {
+            let ratio = contrast(fg, bg);
+            assert!(ratio >= min, "light {name}: {ratio:.2} < {min}");
+        }
     }
 
     #[test]

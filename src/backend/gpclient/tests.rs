@@ -5,11 +5,14 @@ use crate::backend::test_support::{
 };
 use crate::backend::AUTH_CANCELLED;
 use crate::connection::managed_std_child;
-use crate::platform::linux::test_support::{write_fake_executable, TempDir};
+use crate::helper::{decode_hex, ConnectRequest, HELPER_PATH};
+use crate::platform::linux::test_support::{
+    fake_output, write_fake_executable, FakeRunner, TempDir,
+};
 use crate::platform::{
-    CommandOutput, CommandRunner, EnvSnapshot, LinuxCommandRunner, NetworkError, NetworkProbe,
-    Platform, PrivilegeBroker, PrivilegeError, PrivilegeKind, ProcessError, ProcessInspector,
-    ProcessState, SudoPrivilegeBroker,
+    CommandError, CommandOutput, CommandRunner, EnvSnapshot, LinuxCommandRunner, NetworkError,
+    NetworkProbe, Platform, PrivilegeBroker, PrivilegeError, PrivilegeKind, ProcessError,
+    ProcessInspector, ProcessState, StdioConfig, SudoPrivilegeBroker,
 };
 use std::net::Ipv4Addr;
 use std::os::unix::process::CommandExt;
@@ -1015,6 +1018,7 @@ fn start_fixture(dir: &TempDir, env: EnvSnapshot, sudo_body: &str) -> (GpclientB
     let commands: Arc<dyn CommandRunner> = Arc::new(LinuxCommandRunner::new());
     let privileges: Arc<dyn PrivilegeBroker> =
         Arc::new(SudoPrivilegeBroker::new(commands.clone(), sudo_path));
+    let env = env.with("PORTALIS_PRIVILEGE", "sudo");
     let platform = platform_with(
         env,
         Arc::new(locator_for(dir.path())),
@@ -1245,7 +1249,7 @@ fn disconnect_platform(
     let gpclient = write_fake_executable(dir.path(), "gpclient");
     let commands: Arc<dyn CommandRunner> = unused_runner();
     let platform = platform_with(
-        EnvSnapshot::new(),
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo"),
         Arc::new(locator_for(dir.path())),
         commands,
         Arc::new(processes),
@@ -1424,7 +1428,7 @@ fn sudo_authenticate_and_ready_delegate_to_platform_privilege_broker() {
             })),
     );
     let platform = platform_with(
-        EnvSnapshot::new(),
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo"),
         Arc::new(locator_for(dir.path())),
         commands,
         Arc::new(FakeProcessInspector::new(1000)),
@@ -1457,7 +1461,7 @@ fn sudo_authenticate_and_ready_delegate_to_platform_privilege_broker() {
     ));
     let commands: Arc<dyn CommandRunner> = unused_runner();
     let platform = platform_with(
-        EnvSnapshot::new(),
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo"),
         Arc::new(locator_for(empty.path())),
         commands,
         Arc::new(FakeProcessInspector::new(1000)),
@@ -1480,7 +1484,7 @@ fn describe_uses_resolved_tools_and_privilege_broker() {
         Some(PathBuf::from("/usr/bin/sudo")),
     ));
     let platform = platform_with(
-        EnvSnapshot::new(),
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo"),
         Arc::new(locator_for(dir.path())),
         commands,
         Arc::new(FakeProcessInspector::new(1000)),
@@ -1577,4 +1581,273 @@ fn vpn_backend_trait_delegates_to_gpclient_backend() {
     assert_eq!(trait_backend.kind(), Backend::Gpclient);
     assert!(trait_backend.gpclient_disconnect().is_ok());
     assert!(trait_backend.gpclient_log_path().is_some());
+}
+
+fn helper_fixture(dir: &TempDir, pkexec_body: &str) -> (GpclientBackend, PathBuf) {
+    let pkexec = dir.write_script("pkexec", pkexec_body);
+    let env = EnvSnapshot::new()
+        .with("XDG_CACHE_HOME", dir.join("cache"))
+        .with("PORTALIS_PRIVILEGE", "helper");
+    let commands: Arc<dyn CommandRunner> = Arc::new(LinuxCommandRunner::new());
+    let platform = platform_with(
+        env,
+        Arc::new(locator_for(dir.path())),
+        commands,
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend =
+        GpclientBackend::new(platform).with_helper_path(PathBuf::from("/fake/portalis-helper"));
+    (backend, pkexec)
+}
+
+#[test]
+fn helper_mode_spawns_pkexec_helper_writes_request_and_stops_via_stdin() {
+    let dir = TempDir::new("gpclient-helper-start");
+    let args_marker = dir.join("pkexec-args");
+    let request_marker = dir.join("request");
+    let control_marker = dir.join("control");
+    let script = format!(
+        "printf '%s\\n' \"$@\" > '{}'\n\
+         IFS= read -r line\n\
+         printf '%s' \"$line\" > '{}'\n\
+         while IFS= read -r cmd; do\n\
+           printf '%s\\n' \"$cmd\" >> '{}'\n\
+           [ \"$cmd\" = stop ] && exit 0\n\
+         done\n\
+         exit 0",
+        args_marker.display(),
+        request_marker.display(),
+        control_marker.display()
+    );
+    let (backend, pkexec) = helper_fixture(&dir, &script);
+
+    assert!(backend.helper_path().is_some());
+    assert!(backend.sudo_connect_ready());
+    assert!(backend.sudo_connect_ready_for(&ConnectionOptions::default()));
+    let target = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    let described = backend.describe_gpclient(&target);
+    assert_eq!(
+        described,
+        "pkexec /fake/portalis-helper connect (gpclient connect --cookie-on-stdin \
+         --browser=auto --auto-gateway vpn.example.com)"
+    );
+
+    let child = match backend.gpclient_start("cookie-value", &target).unwrap() {
+        GpclientStart::Running(child) => child,
+        GpclientStart::EarlyExit(exit) => panic!("helper reported early exit: {exit:?}"),
+    };
+
+    let invoked = std::fs::read_to_string(&args_marker).expect("pkexec args");
+    assert_eq!(
+        invoked.lines().collect::<Vec<_>>(),
+        vec!["/fake/portalis-helper", "connect"]
+    );
+    let _ = pkexec;
+
+    let request_text = std::fs::read_to_string(&request_marker).expect("request line");
+    assert_eq!(request_text.lines().count(), 1);
+    let request: ConnectRequest =
+        serde_json::from_str(&request_text).expect("ConnectRequest JSON line");
+    assert_eq!(
+        decode_hex(&request.payload_hex).expect("hex payload"),
+        b"cookie-value"
+    );
+    assert_eq!(request.target.host, "vpn.example.com");
+    assert_eq!(request.target.username, target.username);
+    assert_eq!(request.target.mode, target.mode);
+
+    let mut guard = ChildGuard::new_group(child);
+    let report = guard.terminate().expect("termination report");
+    assert!(report.status.unwrap().success());
+    let control = std::fs::read_to_string(&control_marker).expect("control lines");
+    assert_eq!(control, "stop\n");
+}
+
+#[test]
+fn helper_mode_maps_polkit_cancel_and_denial_exit_codes() {
+    for (code, expected) in [
+        (126, "Polkit authorization was dismissed"),
+        (127, "Polkit did not authorize the Portalis helper"),
+    ] {
+        let dir = TempDir::new(&format!("gpclient-helper-polkit-{code}"));
+        let (backend, _) = helper_fixture(&dir, &format!("exit {code}"));
+        let error = backend
+            .gpclient_start(
+                "cookie-value",
+                &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+            )
+            .expect_err("polkit failure must be reported");
+        assert!(matches!(error, BackendError::Failed { .. }));
+        assert_eq!(error.message(), expected);
+    }
+}
+
+#[test]
+fn helper_mode_early_gpclient_exit_does_not_need_sudo() {
+    let dir = TempDir::new("gpclient-helper-early-exit");
+    let script = format!(
+        "printf '%s\\n' \"$@\" > '{}'\n\
+         IFS= read -r line\n\
+         echo 'gpclient: cookie rejected' >&2\n\
+         exit 2",
+        dir.join("pkexec-args").display()
+    );
+    let (backend, _) = helper_fixture(&dir, &script);
+    match backend
+        .gpclient_start(
+            "cookie-value",
+            &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+        )
+        .expect("early exit result")
+    {
+        GpclientStart::EarlyExit(exit) => {
+            assert_eq!(exit.status.code(), Some(2));
+            assert!(!exit.needs_sudo);
+        }
+        GpclientStart::Running(child) => {
+            let mut guard = ChildGuard::new_group(child);
+            let _ = guard.terminate();
+            panic!("failing helper was reported as a running tunnel");
+        }
+    }
+}
+
+#[test]
+fn helper_mode_disconnect_runs_pkexec_helper_disconnect() {
+    let dir = TempDir::new("gpclient-helper-disconnect");
+    let pkexec = write_fake_executable(dir.path(), "pkexec");
+    let lock = lock_file(&dir, "gpclient.lock", 4242);
+    let processes = verified_inspector(4242, 1, &["gpclient", "connect"]);
+    let commands = FakeRunner::new(|_| Ok(ok_output()));
+    let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "helper");
+    let platform = platform_with(
+        env,
+        Arc::new(locator_for(dir.path())),
+        commands.clone(),
+        Arc::new(processes),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(platform)
+        .with_lock_candidates(vec![lock])
+        .with_helper_path(HELPER_PATH);
+
+    backend.gpclient_disconnect().expect("helper disconnect");
+
+    let calls = commands.calls();
+    assert_eq!(calls.len(), 1);
+    let spec = &calls[0];
+    assert_eq!(spec.program, pkexec);
+    assert_eq!(
+        spec.args,
+        vec![
+            std::ffi::OsString::from(HELPER_PATH),
+            std::ffi::OsString::from("disconnect"),
+        ]
+    );
+    assert_eq!(spec.timeout, Duration::from_secs(30));
+    assert_eq!(spec.stdin, StdioConfig::Null);
+    assert_eq!(
+        spec.env.get(&std::ffi::OsString::from("LC_ALL")),
+        Some(&std::ffi::OsString::from("C"))
+    );
+}
+
+#[test]
+fn helper_mode_disconnect_maps_polkit_and_timeout_errors() {
+    let dir = TempDir::new("gpclient-helper-disconnect-errors");
+    write_fake_executable(dir.path(), "pkexec");
+    let lock = lock_file(&dir, "gpclient.lock", 4242);
+    let processes = verified_inspector(4242, 1, &["gpclient", "connect"]);
+
+    for (code, expected) in [
+        (126, "Polkit authorization was dismissed"),
+        (127, "Polkit did not authorize the Portalis helper"),
+    ] {
+        let commands = FakeRunner::new(move |_| Ok(fake_output(code, "", "")));
+        let platform = platform_with(
+            EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "helper"),
+            Arc::new(locator_for(dir.path())),
+            commands,
+            Arc::new(verified_inspector(4242, 1, &["gpclient", "connect"])),
+            Arc::new(FakeNetworkProbe::none()),
+            no_privileges(),
+            Arc::new(FakeServiceManager::new()),
+        );
+        let backend = GpclientBackend::new(platform)
+            .with_lock_candidates(vec![lock.clone()])
+            .with_helper_path(HELPER_PATH);
+        let error = backend.gpclient_disconnect().unwrap_err();
+        assert_eq!(error.message(), expected);
+    }
+
+    let commands = FakeRunner::new(|_| {
+        Err(CommandError::Timeout {
+            program: PathBuf::from("/usr/bin/pkexec"),
+            timeout: Duration::from_secs(30),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    });
+    let platform = platform_with(
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "helper"),
+        Arc::new(locator_for(dir.path())),
+        commands,
+        Arc::new(processes),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(platform)
+        .with_lock_candidates(vec![lock])
+        .with_helper_path(HELPER_PATH);
+    let error = backend.gpclient_disconnect().unwrap_err();
+    assert!(matches!(error, BackendError::Timeout { .. }));
+    assert_eq!(error.message(), "gpclient disconnect timed out after 30s");
+}
+
+#[test]
+fn privilege_override_controls_helper_detection() {
+    let dir = TempDir::new("gpclient-helper-detect");
+    write_fake_executable(dir.path(), "pkexec");
+    write_fake_executable(dir.path(), "gpclient");
+
+    let sudo_env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo");
+    let commands: Arc<dyn CommandRunner> = unused_runner();
+    let sudo_platform = platform_with(
+        sudo_env,
+        Arc::new(locator_for(dir.path())),
+        commands.clone(),
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(sudo_platform);
+    assert!(backend.helper_path().is_none());
+    assert!(!backend.sudo_connect_ready());
+    assert!(!backend
+        .describe_gpclient(&target(
+            "vpn.example.com",
+            ConnectMode::Portal,
+            ClientOs::Linux
+        ))
+        .starts_with("pkexec"));
+
+    let helper_platform = platform_with(
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "helper"),
+        Arc::new(locator_for(dir.path())),
+        commands,
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(helper_platform);
+    assert_eq!(backend.helper_path(), Some(Path::new(HELPER_PATH)));
+    assert!(backend.sudo_connect_ready());
 }

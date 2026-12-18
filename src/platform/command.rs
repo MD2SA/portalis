@@ -452,6 +452,12 @@ pub trait ManagedChild: Send {
 
     fn is_grouped(&self) -> bool;
 
+    /// Ask the child to stop gracefully through its control channel.
+    /// Returns true when the request was delivered; default: unsupported.
+    fn request_stop(&mut self) -> bool {
+        false
+    }
+
     fn write_stdin(&mut self, data: &[u8]) -> io::Result<()> {
         let Some(mut stdin) = self.take_stdin() else {
             return Err(io::Error::new(

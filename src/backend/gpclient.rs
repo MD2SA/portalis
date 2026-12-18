@@ -9,10 +9,13 @@ use crate::config::{
     KnownGateway,
 };
 use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
+use crate::helper::{
+    encode_hex, find_pkexec, helper_available_for, ConnectRequest, HelperChild, HELPER_PATH,
+};
 use crate::options::expand_home;
 use crate::platform::{
-    Platform, PrivilegeError, ProcessError, ProcessInfo, SpawnOptions, SpawnSpec, SpawnStdio,
-    ToolId,
+    CommandError, CommandSpec, ManagedChild, Platform, PrivilegeError, ProcessError, ProcessInfo,
+    SpawnOptions, SpawnSpec, SpawnStdio, StdioConfig, ToolId,
 };
 use crate::session::{
     clear_credential_locations, parse_gpclient_gateways, parse_gpclient_session_info,
@@ -35,13 +38,17 @@ const SESSION_LOG_SCAN_LINES: usize = 2000;
 pub struct GpclientBackend {
     platform: Arc<Platform>,
     lock_candidates: Option<Vec<PathBuf>>,
+    helper_path: Option<PathBuf>,
 }
 
 impl GpclientBackend {
     pub fn new(platform: Arc<Platform>) -> Self {
+        let helper_path = helper_available_for(&platform.env, &*platform.tools)
+            .then(|| PathBuf::from(HELPER_PATH));
         Self {
             platform,
             lock_candidates: None,
+            helper_path,
         }
     }
 
@@ -53,6 +60,17 @@ impl GpclientBackend {
     pub fn with_lock_candidates(mut self, candidates: Vec<PathBuf>) -> Self {
         self.lock_candidates = Some(candidates);
         self
+    }
+
+    /// Force the installed helper path (tests/embedding) instead of auto-detection.
+    pub fn with_helper_path(mut self, helper: impl Into<PathBuf>) -> Self {
+        self.helper_path = Some(helper.into());
+        self
+    }
+
+    /// Path of the root helper when helper mode is active.
+    pub fn helper_path(&self) -> Option<&Path> {
+        self.helper_path.as_deref()
     }
 
     pub fn lock_candidates(&self) -> Vec<PathBuf> {
@@ -274,6 +292,15 @@ impl GpclientBackend {
 
     /// Human-readable elevated gpclient command using the resolved helper and absolute gpclient path.
     pub fn describe_gpclient(&self, target: &ConnectTarget) -> String {
+        if let Some(helper) = &self.helper_path {
+            let mut text = format!("pkexec {} connect (gpclient", helper.display());
+            for arg in gpclient_connect_args(target) {
+                text.push(' ');
+                text.push_str(&arg);
+            }
+            text.push(')');
+            return text;
+        }
         let program = self
             .platform
             .tools
@@ -371,11 +398,20 @@ impl GpclientBackend {
 
     /// Probe sudo with the same argv shape the real connect will use.
     pub fn sudo_connect_ready_for(&self, options: &ConnectionOptions) -> bool {
+        if self.helper_path.is_some() {
+            // The polkit helper prompts through pkexec itself; no password is cached.
+            return true;
+        }
         let Ok(binary) = self.resolve_gpclient() else {
             return false;
         };
         let args = sudo_probe_args(options);
         self.platform.privileges.probe_ready(&binary, &args)
+    }
+
+    fn resolve_pkexec(&self) -> Result<PathBuf, BackendError> {
+        find_pkexec(&self.platform.env, &*self.platform.tools)
+            .ok_or_else(|| BackendError::unavailable("cannot find pkexec for portalis-helper"))
     }
 
     pub fn sudo_authenticate(&self, password: &[u8]) -> Result<(), BackendError> {
@@ -415,42 +451,96 @@ impl GpclientBackend {
             .try_clone()
             .map_err(|error| BackendError::failed(format!("cloning log handle: {error}")))?;
 
-        let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
         let options = SpawnOptions::new()
             .process_group(true)
             .stdin(SpawnStdio::Piped)
             .stdout(SpawnStdio::File(log))
             .stderr(SpawnStdio::File(log_err))
             .env("LC_ALL", "C");
-        let mut managed = self
-            .platform
-            .privileges
-            .spawn_privileged(&binary, &gpclient_connect_args(target), options)
-            .map_err(|error| {
-                BackendError::failed(format!("failed to run sudo gpclient: {error}"))
-            })?;
+        let helper_mode = self.helper_path.is_some();
+        let (managed, write_error): (Box<dyn ManagedChild>, Option<std::io::Error>) =
+            if let Some(helper) = self.helper_path.clone() {
+                let pkexec = self.resolve_pkexec()?;
+                let spec = SpawnSpec::from_parts(
+                    &pkexec,
+                    [helper.into_os_string(), "connect".into()],
+                    options,
+                );
+                let spawned = self.platform.commands.spawn(&spec).map_err(|error| {
+                    BackendError::failed(format!("failed to run portalis-helper: {error}"))
+                })?;
+                let mut child = HelperChild::new(spawned);
+                let mut request = ConnectRequest {
+                    target: target.clone(),
+                    payload_hex: encode_hex(cookie.as_bytes()),
+                };
+                let result = serde_json::to_vec(&request);
+                let mut hex_bytes = std::mem::take(&mut request.payload_hex).into_bytes();
+                hex_bytes.fill(0);
+                let mut line = match result {
+                    Ok(mut line) => {
+                        line.push(b'\n');
+                        line
+                    }
+                    Err(error) => {
+                        return Err(BackendError::failed(format!(
+                            "failed to encode portalis-helper request: {error}"
+                        )))
+                    }
+                };
+                let error = child.write_initial(&line).err();
+                line.fill(0);
+                (Box::new(child) as Box<dyn ManagedChild>, error)
+            } else {
+                let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
+                let mut managed = self
+                    .platform
+                    .privileges
+                    .spawn_privileged(&binary, &gpclient_connect_args(target), options)
+                    .map_err(|error| {
+                        BackendError::failed(format!("failed to run sudo gpclient: {error}"))
+                    })?;
 
-        // If sudo exits before gpclient reads the cookie the write can fail
-        // with EPIPE. Keep the error: an early exit is classified below, and a
-        // child that is still running without its cookie must not be treated
-        // as healthy.
-        let write_error = if target.options.auth_method == AuthMethod::Password {
-            // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
-            let mut payload = cookie.as_bytes().to_vec();
-            payload.push(b'\n');
-            let error = managed.write_stdin(&payload).err();
-            payload.fill(0);
-            error
-        } else {
-            managed.write_stdin(cookie.as_bytes()).err()
-        };
+                // If sudo exits before gpclient reads the cookie the write can fail
+                // with EPIPE. Keep the error: an early exit is classified below, and a
+                // child that is still running without its cookie must not be treated
+                // as healthy.
+                let write_error = if target.options.auth_method == AuthMethod::Password {
+                    // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
+                    let mut payload = cookie.as_bytes().to_vec();
+                    payload.push(b'\n');
+                    let error = managed.write_stdin(&payload).err();
+                    payload.fill(0);
+                    error
+                } else {
+                    managed.write_stdin(cookie.as_bytes()).err()
+                };
+                (managed, write_error)
+            };
 
         let mut guard = ChildGuard::new_group(managed);
         if let Some(status) = wait_for_early_exit(&mut guard, GPCLIENT_START_GRACE) {
             let log = log_tail_from(&log_path, 20);
+            if helper_mode {
+                match status.code() {
+                    Some(126) => {
+                        return Err(BackendError::failed("Polkit authorization was dismissed"))
+                    }
+                    Some(127) => {
+                        return Err(BackendError::failed(
+                            "Polkit did not authorize the Portalis helper",
+                        ))
+                    }
+                    _ => {}
+                }
+            }
             // Ask sudo again instead of parsing its (possibly localized)
             // message.
-            let needs_sudo = !status.success() && !self.sudo_connect_ready_for(&target.options);
+            let needs_sudo = if helper_mode {
+                false
+            } else {
+                !status.success() && !self.sudo_connect_ready_for(&target.options)
+            };
             return Ok(GpclientStart::EarlyExit(GpclientEarlyExit {
                 status,
                 log,
@@ -460,9 +550,12 @@ impl GpclientBackend {
 
         if let Some(error) = write_error {
             let _ = guard.terminate();
-            return Err(BackendError::failed(format!(
-                "failed to pass the cookie to gpclient: {error}"
-            )));
+            let message = if helper_mode {
+                format!("failed to pass the cookie to portalis-helper: {error}")
+            } else {
+                format!("failed to pass the cookie to gpclient: {error}")
+            };
+            return Err(BackendError::failed(message));
         }
 
         let child = guard
@@ -524,6 +617,10 @@ impl GpclientBackend {
             };
         }
 
+        if let Some(helper) = self.helper_path.clone() {
+            return self.gpclient_disconnect_helper(&helper);
+        }
+
         let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
         let args = vec!["disconnect".to_string()];
         match self
@@ -552,6 +649,48 @@ impl GpclientBackend {
             | Err(PrivilegeError::InvalidCommand { message })
             | Err(PrivilegeError::Io { message }) => Err(BackendError::failed(message)),
         }
+    }
+
+    fn gpclient_disconnect_helper(&self, helper: &Path) -> Result<(), BackendError> {
+        let pkexec = self.resolve_pkexec()?;
+        let spec = CommandSpec::new(&pkexec)
+            .arg(helper)
+            .arg("disconnect")
+            .timeout(DISCONNECT_TIMEOUT)
+            .stdio(StdioConfig::Null)
+            .env("LC_ALL", "C");
+        let output = self
+            .platform
+            .commands
+            .run(&spec)
+            .map_err(|error| match error {
+                CommandError::Timeout { .. } => BackendError::timeout(format!(
+                    "gpclient disconnect timed out after {}s",
+                    DISCONNECT_TIMEOUT.as_secs()
+                )),
+                other => {
+                    BackendError::failed(format!("portalis-helper disconnect failed: {other}"))
+                }
+            })?;
+        if output.status.success() {
+            return Ok(());
+        }
+        match output.status.code() {
+            Some(126) => return Err(BackendError::failed("Polkit authorization was dismissed")),
+            Some(127) => {
+                return Err(BackendError::failed(
+                    "Polkit did not authorize the Portalis helper",
+                ))
+            }
+            _ => {}
+        }
+        let stderr = clean_output(&output.stderr_lossy());
+        let message = stderr.trim();
+        Err(BackendError::failed(if message.is_empty() {
+            format!("portalis-helper disconnect failed ({})", output.status)
+        } else {
+            message.to_string()
+        }))
     }
 
     pub fn gpclient_log_path(&self) -> Option<PathBuf> {

@@ -8,7 +8,7 @@ use gpui::{
     div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
     Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, TextRun, Window,
 };
-use portalis_vpn::config::{normalize_server, ConnectMode, KnownGateway};
+use portalis_vpn::config::{normalize_server, AuthMethod, ConnectMode, KnownGateway};
 use portalis_vpn::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
 use portalis_vpn::model::VpnState;
 
@@ -106,15 +106,35 @@ fn state_title_label(state: VpnState, auth_cancelling: bool) -> &'static str {
     }
 }
 
+fn state_title_label_for(
+    state: VpnState,
+    auth_cancelling: bool,
+    auth_method: AuthMethod,
+) -> &'static str {
+    if state == VpnState::WaitingBrowser && !auth_cancelling && auth_method == AuthMethod::Password
+    {
+        "Waiting for password"
+    } else {
+        state_title_label(state, auth_cancelling)
+    }
+}
+
 /// Whether closing the Home window may leave a tunnel (or a connection operation that owns a child process) behind.
 pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptKind {
+    Sudo,
+    VpnPassword,
+}
+
 // Deliberately not `Debug`: a derived formatter would print the password.
-/// The open sudo prompt.
+/// The open sudo or VPN password prompt.
 #[derive(PartialEq, Eq)]
 pub struct SudoPrompt {
+    pub kind: PromptKind,
     pub purpose: SudoPurpose,
     pub password: String,
     pub busy: bool,
@@ -124,7 +144,18 @@ pub struct SudoPrompt {
 impl SudoPrompt {
     fn new(purpose: SudoPurpose) -> Self {
         Self {
+            kind: PromptKind::Sudo,
             purpose,
+            password: String::new(),
+            busy: false,
+            error: None,
+        }
+    }
+
+    fn vpn_password() -> Self {
+        Self {
+            kind: PromptKind::VpnPassword,
+            purpose: SudoPurpose::Connect,
             password: String::new(),
             busy: false,
             error: None,
@@ -234,6 +265,10 @@ impl HomeEvents {
                 self.prompt = Some(SudoPrompt::new(*purpose));
                 logs.push_now(text);
             }
+            EngineEvent::PasswordRequired => {
+                self.prompt = Some(SudoPrompt::vpn_password());
+                logs.push_now("VPN password required");
+            }
             EngineEvent::Connected => {
                 self.prompt = None;
                 logs.push_now("Tunnel connected");
@@ -273,7 +308,12 @@ impl HomeEvents {
                 ));
             }
             EngineEvent::StateChanged(state) => {
-                if *state != VpnState::WaitingSudo {
+                let keep_vpn_password = *state == VpnState::WaitingBrowser
+                    && self
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
+                if *state != VpnState::WaitingSudo && !keep_vpn_password {
                     self.prompt = None;
                 }
                 logs.push_engine_now(LogLevel::Info, format!("State → {}", state.label()));
@@ -284,13 +324,33 @@ impl HomeEvents {
     // e.g. the GUI starts while the TUI is already waiting; use `sudo_purpose` to open the prompt.
     fn sync_prompt(&mut self, state: VpnState, sudo_purpose: Option<SudoPurpose>) {
         if state != VpnState::WaitingSudo {
-            self.prompt = None;
+            let keep_vpn_password = state == VpnState::WaitingBrowser
+                && self
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
+            if !keep_vpn_password {
+                self.prompt = None;
+            }
             return;
         }
-        match (&mut self.prompt, sudo_purpose) {
-            (Some(prompt), Some(purpose)) => prompt.purpose = purpose,
-            (None, Some(purpose)) => self.prompt = Some(SudoPrompt::new(purpose)),
-            _ => {}
+        if let Some(purpose) = sudo_purpose {
+            let replace = match self.prompt.as_mut() {
+                Some(prompt) if prompt.kind == PromptKind::Sudo => {
+                    prompt.purpose = purpose;
+                    false
+                }
+                _ => true,
+            };
+            if replace {
+                self.prompt = Some(SudoPrompt::new(purpose));
+            }
+        } else if self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword)
+        {
+            self.prompt = None;
         }
     }
 }
@@ -954,7 +1014,7 @@ impl HomeView {
             )
     }
 
-    fn state_title(&self) -> Div {
+    fn state_title(&self, cx: &mut Context<Self>) -> Div {
         let state = self.state();
         let color = if state.is_busy()
             || matches!(
@@ -965,6 +1025,7 @@ impl HomeView {
         } else {
             theme::text()
         };
+        let auth_method = self.store.read(cx).connection().options.auth_method;
 
         div()
             .mt(px(14.0))
@@ -972,7 +1033,11 @@ impl HomeView {
             .line_height(px(26.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(state_title_label(state, self.snapshot.auth_cancelling))
+            .child(state_title_label_for(
+                state,
+                self.snapshot.auth_cancelling,
+                auth_method,
+            ))
     }
 
     fn server_block(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1188,7 +1253,7 @@ impl HomeView {
             .items_center()
             .pt(px(14.0))
             .child(self.status_orb(cx))
-            .child(self.state_title())
+            .child(self.state_title(cx))
             .child(div().flex_1())
             .child(self.server_block(window, cx))
             .child(self.primary_button(cx))

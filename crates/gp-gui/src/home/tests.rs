@@ -544,6 +544,7 @@ fn sudo_required_opens_the_prompt_and_errors_keep_it_open() {
 
     assert_eq!(change, PromptChange::Opened);
     let prompt = events.prompt.as_ref().unwrap();
+    assert_eq!(prompt.kind, PromptKind::Sudo);
     assert_eq!(prompt.purpose, SudoPurpose::Connect);
     assert!(prompt.password.is_empty());
     assert!(!prompt.busy);
@@ -573,6 +574,73 @@ fn sudo_required_opens_the_prompt_and_errors_keep_it_open() {
     assert_eq!(
         events.prompt.as_ref().unwrap().error.as_deref(),
         Some("incorrect password")
+    );
+}
+
+#[test]
+fn password_required_opens_the_vpn_password_prompt() {
+    let mut events = HomeEvents::default();
+    let mut logs = LogBuffer::default();
+    let change = events.apply_update(
+        VpnState::WaitingBrowser,
+        None,
+        &[
+            EngineEvent::AuthStarted,
+            EngineEvent::PasswordRequired,
+            EngineEvent::StateChanged(VpnState::WaitingBrowser),
+        ],
+        &mut logs,
+    );
+
+    assert_eq!(change, PromptChange::Opened);
+    let prompt = events.prompt.as_ref().unwrap();
+    assert_eq!(prompt.kind, PromptKind::VpnPassword);
+    assert!(prompt.password.is_empty());
+    assert!(!prompt.busy);
+    assert_eq!(
+        events.apply_update(
+            VpnState::WaitingBrowser,
+            None,
+            &[],
+            &mut LogBuffer::default(),
+        ),
+        PromptChange::None
+    );
+    assert_eq!(
+        events.prompt.as_ref().unwrap().kind,
+        PromptKind::VpnPassword
+    );
+
+    let change = events.apply_update(
+        VpnState::Disconnected,
+        None,
+        &[
+            EngineEvent::StateChanged(VpnState::Disconnected),
+            EngineEvent::Disconnected,
+        ],
+        &mut logs,
+    );
+    assert_eq!(change, PromptChange::Closed);
+    assert!(events.prompt.is_none());
+}
+
+#[test]
+fn password_auth_titles_browser_waiting_as_password() {
+    assert_eq!(
+        state_title_label_for(VpnState::WaitingBrowser, false, AuthMethod::Password),
+        "Waiting for password"
+    );
+    assert_eq!(
+        state_title_label_for(VpnState::WaitingBrowser, false, AuthMethod::Sso),
+        VpnState::WaitingBrowser.label()
+    );
+    assert_eq!(
+        state_title_label_for(VpnState::WaitingBrowser, true, AuthMethod::Password),
+        "Cancelling…"
+    );
+    assert_eq!(
+        state_title_label_for(VpnState::Connecting, false, AuthMethod::Password),
+        "Connecting"
     );
 }
 

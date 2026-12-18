@@ -4,7 +4,7 @@
 use crate::backend::{
     self, AuthResult, Backend, BackendPreference, BackendSet, Details, GpclientStart, Snapshot,
 };
-use crate::config::{normalize_server, ClientOs, Config, ConnectMode, ConnectTarget};
+use crate::config::{normalize_server, AuthMethod, ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::{AuthCancelReason, ChildGuard, Connection, ReconcileOutcome, SudoAction};
 use crate::model::VpnState;
 use crate::platform::SystemEvent;
@@ -136,6 +136,11 @@ impl EngineSnapshot {
     }
 }
 
+fn zero_string(value: &mut String) {
+    let mut bytes = std::mem::take(value).into_bytes();
+    bytes.fill(0);
+}
+
 fn active_profile_name(config: &Config) -> String {
     config
         .active_profile()
@@ -177,6 +182,7 @@ pub enum EngineEvent {
     SudoRequired {
         purpose: SudoPurpose,
     },
+    PasswordRequired,
     Connected,
     Disconnected,
     Error(String),
@@ -251,6 +257,7 @@ pub struct Engine {
     connection: Connection,
     pending_connect_target: Option<ConnectTarget>,
     sudo_inflight: Option<u64>,
+    password_pending: Option<u64>,
     events: VecDeque<EngineEvent>,
     worker_tx: Sender<WorkerMessage>,
     worker_rx: Receiver<WorkerMessage>,
@@ -301,6 +308,7 @@ impl Engine {
             connection,
             pending_connect_target: None,
             sudo_inflight: None,
+            password_pending: None,
             events: VecDeque::new(),
             worker_tx,
             worker_rx,
@@ -401,7 +409,19 @@ impl Engine {
             self.connection.cancel_sudo();
             self.pending_connect_target = None;
             self.sudo_inflight = None;
+            self.password_pending = None;
             self.push_log("sudo authentication cancelled");
+            self.sync_state();
+            return;
+        }
+        if self.password_pending.take().is_some() {
+            // No worker owns this auth phase yet, so finish cancellation immediately.
+            let _ = self.connection.cancel_auth();
+            let _ = self.connection.auth_cancelled();
+            self.pending_connect_target = None;
+            self.sudo_inflight = None;
+            self.events.push_back(EngineEvent::UserStop);
+            self.push_log("Authentication cancelled");
             self.sync_state();
             return;
         }
@@ -420,6 +440,7 @@ impl Engine {
                     self.events.push_back(EngineEvent::UserStop);
                     self.pending_connect_target = None;
                     self.sudo_inflight = None;
+                    self.password_pending = None;
                     self.push_log("Connection cancelled");
                     self.sync_state();
                     if !report.survivors.is_empty() {
@@ -442,6 +463,7 @@ impl Engine {
                 self.events.push_back(EngineEvent::UserStop);
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
+                self.password_pending = None;
                 match self.backend {
                     Backend::Gpclient => {
                         // Remember the verified tunnel process before asking
@@ -473,6 +495,7 @@ impl Engine {
             if self.connection.state() != previous {
                 self.events.push_back(EngineEvent::UserStop);
                 self.pending_connect_target = None;
+                self.password_pending = None;
                 self.push_log("Authentication cancelled");
                 self.sync_state();
             }
@@ -517,6 +540,55 @@ impl Engine {
         Ok(())
     }
 
+    // `--passwd-on-stdin` reuses the cookie handoff through AuthResult; the
+    // password is zeroed as soon as the engine finishes with it.
+    /// Hand a VPN username/password sign-in password to the auth worker.
+    pub fn submit_vpn_password(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
+        let mut password = password.into();
+        if self.password_pending.is_none() {
+            password.fill(0);
+            return Err("no password prompt is active".to_string());
+        }
+        if password.is_empty() {
+            password.fill(0);
+            return Err("password cannot be empty".to_string());
+        }
+        let Some(target) = self.pending_connect_target.clone() else {
+            password.fill(0);
+            self.password_pending = None;
+            return Err("connection target expired; reconnect".to_string());
+        };
+        let password = match String::from_utf8(password) {
+            Ok(password) => password,
+            Err(error) => {
+                let mut bytes = error.into_bytes();
+                bytes.fill(0);
+                return Err("password must be valid UTF-8".to_string());
+            }
+        };
+        let Some(epoch) = self.password_pending.take() else {
+            let mut bytes = password.into_bytes();
+            bytes.fill(0);
+            return Err("no password prompt is active".to_string());
+        };
+
+        self.clear_error();
+        let tx = self.worker_tx.clone();
+        let backends = self.backends.clone();
+        thread::spawn(move || {
+            let sudo_ready = backends
+                .gpclient()
+                .sudo_connect_ready_for(target.options.ignore_tls_errors);
+            let result = AuthResult {
+                cookie: password,
+                logs: Vec::new(),
+                sudo_ready,
+            };
+            let _ = tx.send(WorkerMessage::GpclientAuth(epoch, Ok(result)));
+        });
+        Ok(())
+    }
+
     /// Process worker results and return every queued event.
     pub fn take_events(&mut self) -> Vec<EngineEvent> {
         self.pump();
@@ -542,6 +614,7 @@ impl Engine {
         } else {
             self.pending_connect_target = None;
             self.sudo_inflight = None;
+            self.password_pending = None;
             self.connection.reset(snapshot.state);
             snapshot.state = self.connection.state();
         }
@@ -578,6 +651,23 @@ impl Engine {
         };
 
         self.clear_error();
+        self.password_pending = None;
+        if target.options.auth_method == AuthMethod::Password {
+            if target.username.trim().is_empty() {
+                self.set_error(
+                    "Username and password sign-in needs a username; set it in Settings › Connection.",
+                );
+                return;
+            }
+            let (epoch, _control) = self.connection.begin_auth();
+            self.pending_connect_target = Some(target);
+            self.password_pending = Some(epoch);
+            self.push_log("enter the VPN password to continue");
+            self.events.push_back(EngineEvent::AuthStarted);
+            self.events.push_back(EngineEvent::PasswordRequired);
+            self.sync_state();
+            return;
+        }
         let (epoch, control) = self.connection.begin_auth();
         self.pending_connect_target = Some(target.clone());
         self.push_log(format!(
@@ -691,8 +781,9 @@ impl Engine {
         self.sync_state();
     }
 
-    fn start_gpclient(&mut self, cookie: String) {
+    fn start_gpclient(&mut self, mut cookie: String) {
         let Some(target) = self.pending_connect_target.clone() else {
+            zero_string(&mut cookie);
             let error = "connection target expired; reconnect".to_string();
             self.connection.failed();
             self.sync_state();
@@ -712,6 +803,7 @@ impl Engine {
             .map_err(|error| error.to_string());
         match started {
             Ok(GpclientStart::Running(child)) => {
+                zero_string(&mut cookie);
                 self.connection.start_gpclient(ChildGuard::new_group(child));
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
@@ -733,6 +825,7 @@ impl Engine {
                     self.sudo_inflight = None;
                     self.begin_sudo_connect(cookie);
                 } else {
+                    zero_string(&mut cookie);
                     let log = log_path
                         .as_ref()
                         .map(|path| format!("; see {}", path.display()))
@@ -747,6 +840,7 @@ impl Engine {
                 }
             }
             Err(error) => {
+                zero_string(&mut cookie);
                 self.connection.failed();
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
@@ -784,13 +878,24 @@ impl Engine {
         match message {
             WorkerMessage::GpclientAuth(epoch, result) => {
                 if !self.connection.is_authenticating(epoch) {
+                    if let Ok(mut auth) = result {
+                        zero_string(&mut auth.cookie);
+                    }
                     return;
                 }
                 if let Some(reason) = self.connection.auth_cancel_reason() {
+                    let succeeded = match result {
+                        Ok(mut auth) => {
+                            zero_string(&mut auth.cookie);
+                            true
+                        }
+                        Err(_) => false,
+                    };
                     self.connection.auth_cancelled();
                     self.pending_connect_target = None;
+                    self.password_pending = None;
                     self.sync_state();
-                    self.report_auth_cancelled(reason, result.is_ok());
+                    self.report_auth_cancelled(reason, succeeded);
                     return;
                 }
                 match result {
@@ -1020,6 +1125,7 @@ impl Engine {
                 let reason = self.complete_cancellation();
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
+                self.password_pending = None;
                 self.push_log("Cancellation timed out; connection reset");
                 self.sync_state();
                 self.report_auth_cancelled(reason, false);
@@ -1036,16 +1142,19 @@ impl Engine {
         let previous = self.connection.state();
         let requested = self.connection.request_auth_cancel(true);
         if requested.is_some() || self.connection.auth_cancel_reason().is_some() {
+            self.password_pending = None;
             self.push_log("Authentication timed out; cancelling...");
             self.sync_state();
         } else if self.connection.state() != previous {
             self.pending_connect_target = None;
+            self.password_pending = None;
             self.set_error("authentication timed out");
             self.sync_state();
         }
     }
 
     fn complete_cancellation(&mut self) -> AuthCancelReason {
+        self.password_pending = None;
         if self.connection.auth_cancel_reason().is_none() {
             let _ = self.connection.cancel_auth();
         }
@@ -1131,6 +1240,7 @@ impl Engine {
             self.connection.cancel_sudo();
             self.pending_connect_target = None;
             self.sudo_inflight = None;
+            self.password_pending = None;
             self.push_log("pending sign-in cookie discarded");
             self.sync_state();
         }

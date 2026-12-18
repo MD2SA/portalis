@@ -401,6 +401,21 @@ mod tests {
     }
 
     #[test]
+    fn password_prompt_event_is_ignored_by_desktop_notifications() {
+        let mut tracker = NoticeTracker::default();
+        assert!(tracker
+            .observe(
+                VpnState::WaitingBrowser,
+                &[EngineEvent::PasswordRequired],
+                "vpn"
+            )
+            .is_empty());
+        assert!(tracker
+            .observe(VpnState::WaitingBrowser, &[], "vpn")
+            .is_empty());
+    }
+
+    #[test]
     fn session_expiring_rounds_up_minutes() {
         let notice = Notice::session_expiring(Duration::from_secs(61));
         assert_eq!(notice, Notice::SessionExpiring { minutes: 2 });

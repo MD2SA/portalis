@@ -6,10 +6,12 @@
 use crate::backend::gpclient::gpclient_connect_args_for;
 use crate::config::{AuthMethod, ConnectTarget};
 use crate::options::expand_home;
+use crate::platform::linux::tools::is_executable_file;
+use crate::platform::{EnvSnapshot, LinuxToolLocator, ManagedChild, ToolId, ToolLocator};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -18,14 +20,173 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const HELPER_PATH: &str = "/usr/libexec/portalis/portalis-helper";
+pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy";
 pub const GPCLIENT_CANDIDATES: &[&str] = &["/usr/bin/gpclient", "/usr/local/bin/gpclient"];
 
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_LINE_BYTES: usize = 256 * 1024;
 const MAX_CONTROL_LINE_BYTES: usize = 1024;
 const CONTROL_KILL_DELAY: Duration = Duration::from_secs(5);
+const HELPER_STOP_GRACE: Duration = Duration::from_secs(6);
 
 const USAGE: &str = "usage: portalis-helper <check|disconnect|connect>";
+
+fn privilege_override(env: &EnvSnapshot) -> Option<String> {
+    env.get_lossy("PORTALIS_PRIVILEGE")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+}
+
+/// Resolve `pkexec` via the platform tool locator, falling back to `PATH`.
+pub fn find_pkexec(env: &EnvSnapshot, tools: &dyn ToolLocator) -> Option<PathBuf> {
+    if let Some(tool) = tools.locate(ToolId::Pkexec) {
+        if tool.path.is_absolute() {
+            return Some(tool.path);
+        }
+    }
+    env.path_dirs().into_iter().find_map(|dir| {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let candidate = dir.join("pkexec");
+        is_executable_file(&candidate).then_some(candidate)
+    })
+}
+
+/// True when the installed root helper and its polkit action can be used.
+pub fn helper_available() -> bool {
+    let env = EnvSnapshot::from_process();
+    let path_dirs = env.path_dirs();
+    let tools = LinuxToolLocator::new(env.clone(), path_dirs);
+    helper_available_for(&env, &tools)
+}
+
+/// [`helper_available`] against an injected environment and tool locator.
+pub fn helper_available_for(env: &EnvSnapshot, tools: &dyn ToolLocator) -> bool {
+    helper_available_at(env, tools, Path::new(HELPER_PATH), Path::new(POLICY_PATH))
+}
+
+pub(crate) fn helper_available_at(
+    env: &EnvSnapshot,
+    tools: &dyn ToolLocator,
+    helper_path: &Path,
+    policy_path: &Path,
+) -> bool {
+    match privilege_override(env).as_deref() {
+        Some("sudo") | Some("doas") | Some("none") => return false,
+        Some("helper") => return true,
+        _ => {}
+    }
+    fs::metadata(helper_path).is_ok_and(|metadata| metadata.is_file())
+        && policy_path.exists()
+        && find_pkexec(env, tools).is_some()
+}
+
+/// Managed child for a spawned `pkexec portalis-helper connect` process.
+///
+/// Unlike a plain child its stdin pipe is kept open as a control channel:
+/// `request_stop` sends `"stop\n"`, and dropping the struct closes stdin so
+/// the helper treats EOF as a stop request.
+pub struct HelperChild {
+    // Declared before `inner` so dropping this struct closes stdin (EOF) before
+    // the inner child is dropped and reaped.
+    stdin: Option<Box<dyn Write + Send>>,
+    inner: Box<dyn ManagedChild>,
+    stop_deadline: Option<Instant>,
+}
+
+impl HelperChild {
+    pub fn new(mut inner: Box<dyn ManagedChild>) -> Self {
+        let stdin = inner.take_stdin();
+        Self {
+            stdin,
+            inner,
+            stop_deadline: None,
+        }
+    }
+
+    /// Write the one connect request line while keeping the control pipe open.
+    pub fn write_initial(&mut self, data: &[u8]) -> io::Result<()> {
+        let stdin = self.stdin.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "portalis-helper stdin is not piped",
+            )
+        })?;
+        stdin.write_all(data)?;
+        stdin.flush()
+    }
+
+    fn send_control(&mut self, line: &[u8]) -> bool {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return false;
+        };
+        stdin.write_all(line).and_then(|()| stdin.flush()).is_ok()
+    }
+}
+
+impl ManagedChild for HelperChild {
+    fn pid(&self) -> u32 {
+        self.inner.pid()
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.inner.take_stdin()
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.inner.take_stdout()
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.inner.take_stderr()
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.inner.try_wait()
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.inner.wait()
+    }
+
+    fn terminate(&mut self) -> io::Result<Option<ExitStatus>> {
+        if self.stop_deadline.is_none() {
+            let _ = self.request_stop();
+        }
+        let deadline = self
+            .stop_deadline
+            .take()
+            .unwrap_or_else(|| Instant::now() + HELPER_STOP_GRACE);
+        loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Closing stdin sends EOF, which makes the helper escalate to SIGKILL,
+        // then fall back to the inner termination path.
+        self.stdin = None;
+        self.inner.terminate()
+    }
+
+    fn is_grouped(&self) -> bool {
+        self.inner.is_grouped()
+    }
+
+    fn request_stop(&mut self) -> bool {
+        if self.send_control(b"stop\n") {
+            self.stop_deadline
+                .get_or_insert_with(|| Instant::now() + HELPER_STOP_GRACE);
+            true
+        } else {
+            false
+        }
+    }
+}
 
 /// One connect request sent by the unprivileged app over the helper's stdin.
 #[derive(Clone, Serialize, Deserialize)]
@@ -557,6 +718,7 @@ mod tests {
     use crate::config::{ClientOs, ConnectMode, ConnectionOptions};
     use crate::platform::linux::test_support::TempDir;
     use std::io::Cursor;
+    use std::sync::Arc;
 
     fn sample_target() -> ConnectTarget {
         ConnectTarget {
@@ -831,5 +993,158 @@ mod tests {
         let second = read_control_line(&mut reader).unwrap().unwrap();
         assert_eq!(second, b"stop");
         assert!(read_control_line(&mut reader).unwrap().is_none());
+    }
+
+    #[test]
+    fn helper_available_requires_helper_policy_and_pkexec() {
+        use crate::backend::test_support::locator_for;
+        use crate::platform::{EnvSnapshot, LinuxToolLocator};
+
+        let dir = TempDir::new("helper-available");
+        let helper = dir.write_file("portalis-helper", b"#!/bin/sh\nexit 0\n", 0o755);
+        let policy = dir.write_file("policy", b"<policy/>", 0o644);
+        let env = EnvSnapshot::new();
+        let tools = locator_for(dir.path());
+
+        // No pkexec yet.
+        assert!(!helper_available_at(&env, &tools, &helper, &policy));
+
+        let pkexec = dir.write_script("pkexec", "exit 0");
+        // The locator caches misses; rebuild it after adding pkexec.
+        let tools = locator_for(dir.path());
+        assert!(helper_available_at(&env, &tools, &helper, &policy));
+        assert!(find_pkexec(&env, &tools).is_some());
+
+        // Missing policy, missing helper, or non-regular helper.
+        assert!(!helper_available_at(
+            &env,
+            &tools,
+            &helper,
+            &dir.join("missing.policy")
+        ));
+        assert!(!helper_available_at(
+            &env,
+            &tools,
+            &dir.join("missing-helper"),
+            &policy
+        ));
+        let helper_dir = dir.mkdir("helper-dir");
+        assert!(!helper_available_at(&env, &tools, &helper_dir, &policy));
+
+        // Explicit privilege overrides win over installed files.
+        for forced in ["sudo", "doas", "none", " SUDO "] {
+            let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", forced);
+            assert!(!helper_available_at(&env, &tools, &helper, &policy));
+            assert!(!helper_available_for(&env, &tools));
+        }
+        let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "helper");
+        assert!(helper_available_for(&env, &tools));
+        assert!(helper_available_at(
+            &env,
+            &tools,
+            &dir.join("missing-helper"),
+            &dir.join("missing.policy")
+        ));
+
+        // PATH fallback when the tool locator cannot resolve pkexec.
+        let empty = TempDir::new("helper-available-empty");
+        let fallback_tools = LinuxToolLocator::new(EnvSnapshot::new(), Vec::new())
+            .with_common_dirs(Vec::<PathBuf>::new());
+        let path_env = EnvSnapshot::new().with("PATH", dir.path().to_string_lossy().into_owned());
+        assert!(helper_available_at(
+            &path_env,
+            &fallback_tools,
+            &helper,
+            &policy
+        ));
+        assert_eq!(find_pkexec(&path_env, &fallback_tools), Some(pkexec));
+        assert!(!helper_available_at(
+            &EnvSnapshot::new(),
+            &fallback_tools,
+            &helper,
+            &policy
+        ));
+        assert!(!helper_available_at(
+            &EnvSnapshot::new().with("PATH", empty.path().to_string_lossy().into_owned()),
+            &fallback_tools,
+            &helper,
+            &policy
+        ));
+    }
+
+    struct SharedStdin(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for SharedStdin {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct FakeManagedChild {
+        stdin: Option<Box<dyn Write + Send>>,
+        written: Arc<std::sync::Mutex<Vec<u8>>>,
+        stop_wait: Option<Instant>,
+    }
+
+    impl ManagedChild for FakeManagedChild {
+        fn pid(&self) -> u32 {
+            4242
+        }
+        fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+            self.stdin.take()
+        }
+        fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+            None
+        }
+        fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+            None
+        }
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            let _ = &self.stop_wait;
+            let bytes = self.written.lock().unwrap();
+            if bytes.ends_with(b"stop\n") {
+                use std::os::unix::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(0)))
+            } else {
+                Ok(None)
+            }
+        }
+        fn wait(&mut self) -> io::Result<ExitStatus> {
+            loop {
+                if let Some(status) = self.try_wait()? {
+                    return Ok(status);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        fn terminate(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn is_grouped(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn helper_child_keeps_stdin_for_initial_request_and_stop() {
+        let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let child = FakeManagedChild {
+            stdin: Some(Box::new(SharedStdin(Arc::clone(&written)))),
+            written: Arc::clone(&written),
+            stop_wait: None,
+        };
+        let mut child = HelperChild::new(Box::new(child));
+        child.write_initial(b"{\"request\":true}\n").unwrap();
+        assert!(child.request_stop());
+        let status = child.terminate().unwrap().expect("stop exited");
+        assert!(status.success());
+        assert_eq!(
+            written.lock().unwrap().as_slice(),
+            b"{\"request\":true}\nstop\n"
+        );
     }
 }

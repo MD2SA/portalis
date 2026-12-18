@@ -13,11 +13,12 @@ pub enum ToolId {
     Sv,
     Ip,
     Pgrep,
+    Pkexec,
 }
 
 impl ToolId {
     /// Every known tool, in stable order.
-    pub const ALL: [ToolId; 10] = [
+    pub const ALL: [ToolId; 11] = [
         ToolId::Gpclient,
         ToolId::Gpauth,
         ToolId::Globalprotect,
@@ -28,6 +29,7 @@ impl ToolId {
         ToolId::Sv,
         ToolId::Ip,
         ToolId::Pgrep,
+        ToolId::Pkexec,
     ];
 
     /// Executable file name searched in `PATH` and common directories.
@@ -43,6 +45,7 @@ impl ToolId {
             Self::Sv => "sv",
             Self::Ip => "ip",
             Self::Pgrep => "pgrep",
+            Self::Pkexec => "pkexec",
         }
     }
 
@@ -59,6 +62,7 @@ impl ToolId {
             Self::Sv => "PORTALIS_TOOL_SV",
             Self::Ip => "PORTALIS_TOOL_IP",
             Self::Pgrep => "PORTALIS_TOOL_PGREP",
+            Self::Pkexec => "PORTALIS_TOOL_PKEXEC",
         }
     }
 

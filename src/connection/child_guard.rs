@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+const CHILD_STOP_GRACE: Duration = Duration::from_secs(6);
+
 pub(super) fn linux_platform() -> (Arc<dyn ProcessControl>, Arc<dyn ProcessInspector>) {
     (
         Arc::new(LinuxProcessControl::new()),
@@ -144,12 +146,45 @@ impl ChildGuard {
         let mut child = self.child.take()?;
         let pid = child.pid();
         if !self.grouped {
-            let status = child.terminate().ok().flatten();
+            // Give a helper-controlled child the chance to stop through its
+            // control channel first; signals cannot reach a root process.
+            let status = if child.request_stop() {
+                match child.wait_grace(CHILD_STOP_GRACE) {
+                    Ok(Some(status)) => Some(status),
+                    _ => child.terminate().ok().flatten(),
+                }
+            } else {
+                child.terminate().ok().flatten()
+            };
             return Some(TerminationReport {
                 status,
                 tracked: Vec::new(),
                 survivors: Vec::new(),
             });
+        }
+
+        // Give a helper-controlled child the chance to stop through its stdin
+        // control channel first: signals against a root gpclient/helper fail
+        // with EPERM harmlessly.
+        if child.request_stop() {
+            let stopped = match child.wait_grace(CHILD_STOP_GRACE) {
+                Ok(Some(status)) => Some(status),
+                _ => child.terminate().ok().flatten(),
+            };
+            if let Some(status) = stopped {
+                self.refresh_tracked_for(pid);
+                let tracked = self.tracked.clone();
+                let survivors = tracked
+                    .iter()
+                    .copied()
+                    .filter(|identity| identity_alive(&*self.process_inspector, *identity))
+                    .collect();
+                return Some(TerminationReport {
+                    status: Some(status),
+                    tracked,
+                    survivors,
+                });
+            }
         }
 
         // Capture the tree while the leader is still present. Include any

@@ -102,6 +102,13 @@ impl SettingsView {
                 .child("Checking…");
         }
         match self.passwordless_status.as_ref() {
+            Some(Status::Helper) => div().flex().items_center().child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme::success())
+                    .child("Enabled — Portalis helper (polkit)"),
+            ),
             Some(Status::Enabled) => div()
                 .flex()
                 .items_center()
@@ -141,7 +148,7 @@ impl SettingsView {
                     ))
                     .child(ui::card(vec![ui::setting_row(
                         "Connect without a password",
-                        "Lets Portalis start and stop the VPN without asking for your password. Needs the administrator password once. gpclient runs as root, so this trusts programs running as your user.",
+                        "Packaged installs connect without a password through the Portalis helper. Otherwise, set up a sudo rule once with the administrator password.",
                         self.passwordless_control(cx),
                         true,
                     )

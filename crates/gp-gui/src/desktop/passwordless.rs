@@ -4,33 +4,78 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use portalis_vpn::backend::{current_username, default_catalog, default_platform};
+use portalis_vpn::helper::HELPER_PATH;
 use portalis_vpn::platform::{command_exists, PrivilegeKind, ToolId};
 
 pub const HELPER: &str = "/usr/libexec/portalis/portalis-privilege-setup";
+pub const POLICY: &str = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
+    Helper,
     Enabled,
     NotSetUp,
     Unavailable(String),
 }
 
 pub fn status() -> Status {
+    let helper_installed = Path::new(HELPER_PATH).is_file();
+    let policy_installed = Path::new(POLICY).exists();
+    let pkexec_found = command_exists(Path::new("pkexec"));
+    let env = std::env::var_os("PORTALIS_PRIVILEGE");
+    let env = env
+        .as_deref()
+        .map(|value| value.to_string_lossy().into_owned());
+    let catalog = default_catalog();
+    let sudo_ready = catalog.gpclient().sudo_connect_ready();
+    let decision = decide(
+        helper_installed,
+        policy_installed,
+        pkexec_found,
+        env.as_deref(),
+        sudo_ready,
+    );
+    if decision == Status::Helper {
+        return decision;
+    }
     if !Path::new(HELPER).exists() {
         return Status::Unavailable("Install the Portalis package to enable this".to_string());
     }
-    if !command_exists(Path::new("pkexec")) {
+    if !pkexec_found {
         return Status::Unavailable("pkexec (polkit) is not installed".to_string());
     }
-    let catalog = default_catalog();
     if catalog.platform().privileges.kind() != PrivilegeKind::Sudo {
         return Status::Unavailable("sudo is not the privilege helper in use".to_string());
     }
-    if catalog.gpclient().sudo_connect_ready() {
+    decision
+}
+
+fn decide(
+    helper_installed: bool,
+    policy_installed: bool,
+    pkexec_found: bool,
+    env: Option<&str>,
+    sudo_ready: bool,
+) -> Status {
+    if helper_installed && policy_installed && pkexec_found && !privilege_overridden(env) {
+        return Status::Helper;
+    }
+    if !pkexec_found {
+        return Status::Unavailable("pkexec (polkit) is not installed".to_string());
+    }
+    if sudo_ready {
         Status::Enabled
     } else {
         Status::NotSetUp
     }
+}
+
+fn privilege_overridden(env: Option<&str>) -> bool {
+    matches!(
+        env.map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("sudo" | "doas" | "none")
+    )
 }
 
 pub fn enable() -> Result<(), String> {
@@ -115,6 +160,55 @@ mod tests {
                 "alice".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn status_precedence_prefers_the_root_helper() {
+        // The packaged helper wins over both sudo readiness states.
+        assert_eq!(decide(true, true, true, None, true), Status::Helper);
+        assert_eq!(decide(true, true, true, None, false), Status::Helper);
+        // Missing policy falls back to the sudo rule check.
+        assert_eq!(decide(true, false, true, None, true), Status::Enabled);
+        assert_eq!(decide(true, false, true, None, false), Status::NotSetUp);
+        // pkexec is needed by both mechanisms.
+        assert_eq!(
+            decide(true, true, false, None, true),
+            Status::Unavailable("pkexec (polkit) is not installed".to_string())
+        );
+        assert_eq!(
+            decide(true, true, false, None, false),
+            Status::Unavailable("pkexec (polkit) is not installed".to_string())
+        );
+        assert_eq!(decide(false, true, true, None, true), Status::Enabled);
+        assert_eq!(decide(false, true, true, None, false), Status::NotSetUp);
+        assert_eq!(
+            decide(false, true, false, None, false),
+            Status::Unavailable("pkexec (polkit) is not installed".to_string())
+        );
+    }
+
+    #[test]
+    fn helper_status_respects_privilege_override_and_missing_policy() {
+        assert_eq!(decide(true, false, true, None, true), Status::Enabled);
+        for value in ["sudo", "doas", "none", " SUDO ", "DoAs"] {
+            assert_eq!(
+                decide(true, true, true, Some(value), false),
+                Status::NotSetUp,
+                "PORTALIS_PRIVILEGE={value:?} must disable the helper"
+            );
+            assert_eq!(
+                decide(true, true, true, Some(value), true),
+                Status::Enabled,
+                "PORTALIS_PRIVILEGE={value:?} must disable the helper"
+            );
+        }
+        for value in ["", "   ", "sudo-ish", "custom"] {
+            assert_eq!(
+                decide(true, true, true, Some(value), false),
+                Status::Helper,
+                "PORTALIS_PRIVILEGE={value:?} must not disable the helper"
+            );
+        }
     }
 
     #[test]

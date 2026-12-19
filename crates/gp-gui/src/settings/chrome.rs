@@ -233,46 +233,24 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(8.0))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.0))
-                            .child(
-                                div()
-                                    .id("server-detail-back")
-                                    .h(px(26.0))
-                                    .px(px(6.0))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(6.0))
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme::muted())
-                                    .cursor_pointer()
-                                    .hover(|this| {
-                                        this.bg(theme::surface()).text_color(theme::text())
-                                    })
-                                    .child("‹ Servers")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.request_navigation(Navigation::List, cx);
-                                    })),
-                            )
-                            .child(div().flex().items_center().gap(px(4.0)).child(
-                                Self::header_action(
-                                    "server-detail-delete",
-                                    "icons/trash-2.svg",
-                                    true,
-                                    cx,
-                                    move |this, window, cx| {
-                                        let servers = this.servers.clone();
-                                        let name = delete_name.clone();
-                                        servers.update(cx, |servers, cx| {
-                                            servers.open_delete(&name, window, cx);
-                                        });
-                                    },
-                                ),
-                            )),
+                        div().flex().items_center().gap(px(12.0)).child(
+                            div()
+                                .id("server-detail-back")
+                                .h(px(26.0))
+                                .px(px(6.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.0))
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme::muted())
+                                .cursor_pointer()
+                                .hover(|this| this.bg(theme::surface()).text_color(theme::text()))
+                                .child("‹ Servers")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.request_navigation(Navigation::List, cx);
+                                })),
+                        ),
                     )
                     .child(
                         div()
@@ -305,38 +283,57 @@ impl SettingsView {
                                 },
                             ))
                             .child(div().flex_1())
-                            .when(active, |this| this.child(active_badge()))
-                            .when(!active, |this| {
-                                this.child(
-                                    div()
-                                        .id("server-detail-activate")
-                                        .h(px(28.0))
-                                        .flex_none()
-                                        .px(px(10.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(7.0))
-                                        .border_1()
-                                        .border_color(theme::accent_line())
-                                        .bg(theme::accent_soft())
-                                        .text_size(px(10.5))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(theme::accent())
-                                        .cursor_pointer()
-                                        .hover(|this| this.bg(theme::accent().alpha(0.18)))
-                                        .child("Use this server")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .when(active, |this| this.child(active_badge()))
+                                    .when(!active, |this| {
+                                        this.child(
+                                            div()
+                                                .id("server-detail-activate")
+                                                .h(px(28.0))
+                                                .flex_none()
+                                                .px(px(10.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(7.0))
+                                                .border_1()
+                                                .border_color(theme::accent_line())
+                                                .bg(theme::accent_soft())
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme::accent())
+                                                .cursor_pointer()
+                                                .hover(|this| this.bg(theme::accent().alpha(0.18)))
+                                                .child("Use this server")
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let servers = this.servers.clone();
+                                                    let name = activate_name.clone();
+                                                    servers.update(cx, |servers, cx| {
+                                                        servers.activate(&name, cx);
+                                                    });
+                                                    this.feedback = None;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                                    .child(Self::header_action(
+                                        "server-detail-delete",
+                                        "icons/trash-2.svg",
+                                        true,
+                                        cx,
+                                        move |this, window, cx| {
                                             let servers = this.servers.clone();
-                                            let name = activate_name.clone();
+                                            let name = delete_name.clone();
                                             servers.update(cx, |servers, cx| {
-                                                servers.activate(&name, cx);
+                                                servers.open_delete(&name, window, cx);
                                             });
-                                            this.feedback = None;
-                                            cx.notify();
-                                        })),
-                                )
-                            }),
+                                        },
+                                    )),
+                            ),
                     ),
             )
     }

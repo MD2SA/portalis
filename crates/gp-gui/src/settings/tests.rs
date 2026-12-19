@@ -1,6 +1,6 @@
 use super::{
-    draft_is_dirty, navigation_guard, passwordless_feedback, ConnectionField, ConnectionForm,
-    FeedbackKind, Field, NavigationGuard, Section, ServerTab, SIDEBAR_GROUPS,
+    draft_is_dirty, navigation_guard, passwordless_feedback, toggle_help, ConnectionField,
+    ConnectionForm, FeedbackKind, Field, NavigationGuard, Section, ServerTab, SIDEBAR_GROUPS,
 };
 use crate::config::{ConnectionDraft, OptionsDraft};
 use portalis_vpn::client::BackendPreference;
@@ -205,4 +205,11 @@ fn connection_form_round_trips_every_option() {
     };
     let form = ConnectionForm::from_draft(draft.clone());
     assert_eq!(form.draft(), draft);
+}
+
+#[test]
+fn help_toggle_opens_closes_and_switches_popovers() {
+    assert_eq!(toggle_help(None, "first"), Some("first"));
+    assert_eq!(toggle_help(Some("first"), "first"), None);
+    assert_eq!(toggle_help(Some("first"), "second"), Some("second"));
 }

@@ -3,8 +3,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, Hsla, KeyDownEvent, MouseButton,
-    Render, Stateful, Subscription, TextRun, Window,
+    div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, Render, Stateful, Subscription, TextRun, Window,
 };
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{
@@ -170,6 +170,33 @@ fn navigation_guard(detail_open: bool, dirty: bool) -> NavigationGuard {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct HelpContent {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub body: &'static str,
+}
+
+const HELP_BACKEND_AUTO: HelpContent = HelpContent {
+    id: "help-backend-auto",
+    title: "Applies to the gpclient backend only",
+    body: "Auto prefers the official GlobalProtect CLI when it is installed. That backend does not support these options: they are ignored and Home logs a warning on connect.",
+};
+
+const HELP_CUSTOM_CA: HelpContent = HelpContent {
+    id: "help-custom-ca",
+    title: "Custom CA bundle",
+    body: "gpclient and gpauth have no option for a custom CA bundle. Add your organization's CA to the system trust store instead (for example with trust anchor or update-ca-certificates).",
+};
+
+fn toggle_help(current: Option<&'static str>, id: &'static str) -> Option<&'static str> {
+    if current == Some(id) {
+        None
+    } else {
+        Some(id)
+    }
+}
+
 pub struct SettingsView {
     section: Section,
     detail: Option<String>,
@@ -190,6 +217,8 @@ pub struct SettingsView {
     passwordless_status: Option<crate::desktop::passwordless::Status>,
     passwordless_checking: bool,
     passwordless_waiting: bool,
+    root_focus: FocusHandle,
+    open_help: Option<&'static str>,
 }
 
 impl SettingsView {
@@ -208,6 +237,7 @@ impl SettingsView {
         });
         let settings = cx.weak_entity();
         let servers = cx.new(|cx| crate::servers::ServersView::new(store.clone(), settings, cx));
+        let root_focus = cx.focus_handle();
         let servers_subscription = cx.observe(&servers, |_, _, cx| cx.notify());
         let mut view = Self {
             section,
@@ -228,6 +258,8 @@ impl SettingsView {
             passwordless_status: None,
             passwordless_checking: false,
             passwordless_waiting: false,
+            root_focus,
+            open_help: None,
         };
         view.refresh_passwordless(cx);
         view
@@ -293,6 +325,7 @@ impl SettingsView {
     fn apply_navigation(&mut self, target: Navigation, cx: &mut Context<Self>) {
         self.pending = None;
         self.field_error = None;
+        self.open_help = None;
         match target {
             Navigation::List | Navigation::Section(Section::Servers) => {
                 self.section = Section::Servers;
@@ -338,6 +371,7 @@ impl SettingsView {
         self.tab = tab;
         self.field_error = None;
         self.feedback = None;
+        self.open_help = None;
         cx.notify();
     }
 
@@ -490,6 +524,7 @@ impl SettingsView {
             let field = Field::from_connection_field(error.field);
             // Show the tab that holds the field so the highlight is visible.
             self.tab = field.tab();
+            self.open_help = None;
             // Keep the typed values, highlight the field and put the caret in it
             // so the blocked save is actionable rather than only a footer line.
             self.field_error = Some(field);
@@ -641,6 +676,14 @@ impl SettingsView {
         }
     }
 
+    fn on_settings_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" && self.open_help.is_some() {
+            self.open_help = None;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
     fn detail_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let options = ServerTab::ALL.map(|tab| (tab, tab.label()));
         let tabs = ui::segmented_full("server-tab", &options, self.tab, cx, |this, tab, cx| {
@@ -695,6 +738,16 @@ impl Render for SettingsView {
             .font_family(theme::FONT_UI)
             .text_size(px(12.0))
             .text_color(theme::text())
+            .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.open_help.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.sidebar(cx))
             .child(
                 div()

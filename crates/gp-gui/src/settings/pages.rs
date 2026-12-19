@@ -329,59 +329,36 @@ impl SettingsView {
             )
             .child(self.openconnect_card(window, cx))
             .when_some(self.backend_scope_note(), |this, note| this.child(note))
-            .child(
-                div()
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(theme::accent_line())
-                    .bg(theme::accent_soft())
-                    .p(px(14.0))
-                    .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .child(ui::icon("icons/info.svg", 16.0, theme::accent()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme::text())
-                                    .child("Saved to the portalis config file"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .line_height(px(16.0))
-                                    .text_color(theme::muted())
-                                    .child(
-                                        "Save changes updates this page and the HIP, Authentication and SSL/TLS pages on this server profile. Passwords, key passphrases and session data are never stored here. If this server is active, Home reloads the new values immediately, and an active tunnel keeps running.",
-                                    ),
-                            ),
-                    ),
-            )
     }
 
     fn editable_page(
         &self,
         heading: (&'static str, &'static str),
         rows: Vec<gpui::AnyElement>,
+        extra_help: Option<HelpContent>,
+        cx: &mut Context<Self>,
     ) -> Div {
+        let mut help = div().flex().items_center().gap(px(2.0));
+        let mut has_help = false;
+        if let Some(backend_help) = self.backend_scope_help() {
+            help = help.child(self.help_control(backend_help, cx));
+            has_help = true;
+        }
+        if let Some(extra_help) = extra_help {
+            help = help.child(self.help_control(extra_help, cx));
+            has_help = true;
+        }
+        let heading = if has_help {
+            ui::section_heading_with_help(heading.0, heading.1, help)
+        } else {
+            ui::section_heading(heading.0, heading.1)
+        };
         div()
             .flex()
             .flex_col()
             .gap(px(22.0))
             .when_some(self.backend_scope_note(), |this, note| this.child(note))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(ui::section_heading(heading.0, heading.1))
-                    .child(ui::card(rows)),
-            )
+            .child(div().flex().flex_col().child(heading).child(ui::card(rows)))
     }
 
     pub(super) fn hip_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -408,6 +385,8 @@ impl SettingsView {
                 )
                 .into_any_element(),
             ],
+            None,
+            cx,
         )
     }
 
@@ -492,6 +471,8 @@ impl SettingsView {
                 "Used for sign-in and the VPN connection on this profile.",
             ),
             rows,
+            None,
+            cx,
         )
         .when(
             auth_method == AuthMethod::Password && self.form.username_is_empty(),
@@ -530,6 +511,8 @@ impl SettingsView {
                 true,
             )
             .into_any_element()],
+            Some(HELP_CUSTOM_CA),
+            cx,
         )
         .when(ignoring, |this| {
             this.child(self.note(
@@ -538,11 +521,6 @@ impl SettingsView {
                 "Anyone between you and the server can impersonate the portal or gateway and capture your sign-in. Only use this to diagnose a known server, and turn it off afterwards. gpclient also needs this flag before its connect subcommand.".to_string(),
             ))
         })
-        .child(self.note(
-            theme::muted(),
-            "Custom CA bundle",
-            "gpclient and gpauth have no option for a custom CA bundle. Add your organization's CA to the system trust store instead (for example with trust anchor or update-ca-certificates).".to_string(),
-        ))
     }
 
     fn gateway_picker(&self, cx: &mut Context<Self>) -> Div {
@@ -622,13 +600,21 @@ impl SettingsView {
 
     fn openconnect_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let csc = self.form.csc;
+        let heading = match self.backend_scope_help() {
+            Some(help) => ui::section_heading_with_help(
+                "Tunnel options",
+                "OpenConnect settings for this profile. Empty fields use the default.",
+                self.help_control(help, cx),
+            ),
+            None => ui::section_heading(
+                "Tunnel options",
+                "OpenConnect settings for this profile. Empty fields use the default.",
+            ),
+        };
         div()
             .flex()
             .flex_col()
-            .child(ui::section_heading(
-                "Tunnel options",
-                "OpenConnect settings for this profile. Empty fields use the default.",
-            ))
+            .child(heading)
             .child(ui::card(vec![
                 ui::setting_row(
                     "MTU",

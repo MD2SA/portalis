@@ -62,18 +62,47 @@ pub fn card(children: Vec<gpui::AnyElement>) -> Div {
 }
 
 pub fn section_heading(title: &'static str, description: &'static str) -> Div {
+    section_heading_with_title(
+        div()
+            .text_size(px(12.5))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme::text())
+            .child(title),
+        description,
+    )
+}
+
+/// A section heading with a trailing control (for example a help button)
+/// beside the title.
+pub fn section_heading_with_help(
+    title: &'static str,
+    description: &'static str,
+    help: impl IntoElement,
+) -> Div {
+    section_heading_with_title(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme::text())
+                    .child(title),
+            )
+            .child(help),
+        description,
+    )
+}
+
+fn section_heading_with_title(title: impl IntoElement, description: &'static str) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(3.0))
         .mb(px(10.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .child(title),
-        )
+        .child(title)
         .child(
             div()
                 .text_size(px(11.5))

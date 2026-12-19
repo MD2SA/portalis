@@ -16,7 +16,6 @@ impl Service {
         }
     }
 
-    /// Service name used by OpenRC and runit.
     pub fn base_name(self) -> &'static str {
         match self {
             Self::Gpa => "gpa",
@@ -90,7 +89,6 @@ pub enum ServiceError {
 }
 
 impl ServiceError {
-    /// Human-readable error message.
     pub fn message(&self) -> &str {
         match self {
             Self::Unsupported { message, .. }

@@ -24,7 +24,6 @@ fn default_backend() -> String {
     "auto".to_string()
 }
 
-/// Accept the same host forms in the TUI and on the command line.
 pub fn normalize_server(value: &str) -> String {
     value
         .trim()
@@ -299,7 +298,7 @@ impl Migration {
         if notes.is_empty() {
             "normalized config".to_string()
         } else {
-            notes.join("; ")
+            notes.join(". ")
         }
     }
 }
@@ -572,7 +571,7 @@ impl Config {
                 (
                     config,
                     Some(format!(
-                        "{} ({}); {}",
+                        "{} ({}). {}",
                         migration.describe(),
                         path.display(),
                         save_note
@@ -1018,12 +1017,7 @@ impl Config {
             .expect("an unused suffix exists")
     }
 
-    pub fn effective_mode(&self, override_mode: Option<ConnectMode>) -> ConnectMode {
-        override_mode.unwrap_or_else(|| self.mode())
-    }
-
     // An empty gateway means the portal host (single-host deployments).
-    /// Gateway to use in direct mode.
     pub fn effective_gateway(&self, override_gateway: Option<&str>) -> String {
         if let Some(host) = override_gateway {
             let host = normalize_server(host);

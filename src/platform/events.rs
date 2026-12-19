@@ -59,7 +59,6 @@ impl Drop for SystemEventWatch {
 }
 
 // With no reachable event bus callers simply run without network/resume reconnects.
-/// Suspend/resume and network-availability notifications.
 pub trait SystemEventSource: Send + Sync {
     fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable>;
 }

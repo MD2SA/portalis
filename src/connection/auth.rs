@@ -30,25 +30,25 @@ impl AuthControl {
         self.worker.load(Ordering::SeqCst)
     }
 
-    pub fn register_child(&self, pid: u32) -> bool {
+    pub(crate) fn register_child(&self, pid: u32) -> bool {
         self.pid.store(pid, Ordering::SeqCst);
         self.cancelled.load(Ordering::SeqCst)
     }
 
     #[cfg(test)]
-    pub fn pid(&self) -> u32 {
+    pub(crate) fn pid(&self) -> u32 {
         self.pid.load(Ordering::Relaxed)
     }
 
-    pub fn complete(&self) {
+    pub(crate) fn complete(&self) {
         self.pid.store(0, Ordering::SeqCst);
     }
 
-    pub fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    pub fn cancel(&self) -> Option<u32> {
+    pub(crate) fn cancel(&self) -> Option<u32> {
         self.cancelled.store(true, Ordering::SeqCst);
         let pid = self.pid.swap(0, Ordering::SeqCst);
         (pid > 0).then_some(pid)

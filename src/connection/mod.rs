@@ -31,12 +31,16 @@ pub struct SudoRequest {
     pub cookie: Option<String>,
 }
 
+fn zero_cookie(cookie: &mut Option<String>) {
+    if let Some(mut secret) = cookie.take() {
+        let mut bytes = std::mem::take(&mut secret).into_bytes();
+        bytes.fill(0);
+    }
+}
+
 impl Drop for SudoRequest {
     fn drop(&mut self) {
-        if let Some(mut s) = self.cookie.take() {
-            let mut b = std::mem::take(&mut s).into_bytes();
-            b.fill(0);
-        }
+        zero_cookie(&mut self.cookie);
     }
 }
 
@@ -70,10 +74,7 @@ enum Phase {
 impl Drop for Phase {
     fn drop(&mut self) {
         if let Phase::WaitingSudo { cookie, .. } = self {
-            if let Some(mut s) = cookie.take() {
-                let mut b = std::mem::take(&mut s).into_bytes();
-                b.fill(0);
-            }
+            zero_cookie(cookie);
         }
     }
 }
@@ -98,12 +99,12 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub fn new(initial: VpnState) -> Self {
+    pub(crate) fn new(initial: VpnState) -> Self {
         let (control, inspector) = linux_platform();
         Self::with_process_platform(initial, control, inspector)
     }
 
-    pub fn with_process_platform(
+    pub(crate) fn with_process_platform(
         initial: VpnState,
         process_control: Arc<dyn ProcessControl>,
         process_inspector: Arc<dyn ProcessInspector>,
@@ -124,7 +125,7 @@ impl Connection {
         }
     }
 
-    pub fn reset(&mut self, initial: VpnState) {
+    pub(crate) fn reset(&mut self, initial: VpnState) {
         self.next_epoch();
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
         self.auth_cancel = None;
@@ -139,7 +140,10 @@ impl Connection {
     /// Records a local stop: polls that still report the stopped tunnel (the
     /// given identities plus `last_tunnel`) must not resurrect Connecting or
     /// Connected. A poll reporting a different process is a real external tunnel.
-    pub fn suppress_tunnels(&mut self, identities: impl IntoIterator<Item = ProcessIdentity>) {
+    pub(crate) fn suppress_tunnels(
+        &mut self,
+        identities: impl IntoIterator<Item = ProcessIdentity>,
+    ) {
         let mut tunnels = self
             .stop_suppression
             .take()
@@ -153,12 +157,12 @@ impl Connection {
         });
     }
 
-    pub fn suppress_stale_polls(&mut self) {
+    pub(crate) fn suppress_stale_polls(&mut self) {
         self.suppress_tunnels([]);
     }
 
     #[cfg(test)]
-    pub fn backdate_stop_suppression(&mut self, by: Duration) {
+    pub(crate) fn backdate_stop_suppression(&mut self, by: Duration) {
         if let Some(suppression) = self.stop_suppression.as_mut() {
             suppression.started = suppression
                 .started
@@ -167,7 +171,7 @@ impl Connection {
         }
     }
 
-    pub fn state(&self) -> VpnState {
+    pub(crate) fn state(&self) -> VpnState {
         match self.phase {
             Phase::NoBackend => VpnState::NoBackend,
             Phase::Unknown => VpnState::Unknown,
@@ -182,15 +186,15 @@ impl Connection {
         }
     }
 
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         self.state().is_active()
     }
 
-    pub fn has_child(&self) -> bool {
+    pub(crate) fn has_child(&self) -> bool {
         self.child.is_some()
     }
 
-    pub fn auth_started(&self) -> Option<Instant> {
+    pub(crate) fn auth_started(&self) -> Option<Instant> {
         match self.phase {
             Phase::OfficialConnecting { started, .. } | Phase::Authenticating { started, .. } => {
                 Some(started)
@@ -199,7 +203,7 @@ impl Connection {
         }
     }
 
-    pub fn auth_control(&self) -> Option<Arc<AuthControl>> {
+    pub(crate) fn auth_control(&self) -> Option<Arc<AuthControl>> {
         match &self.phase {
             Phase::OfficialConnecting { control, .. } | Phase::Authenticating { control, .. } => {
                 Some(Arc::clone(control))
@@ -208,7 +212,7 @@ impl Connection {
         }
     }
 
-    pub fn is_authenticating(&self, epoch: u64) -> bool {
+    pub(crate) fn is_authenticating(&self, epoch: u64) -> bool {
         self.operation_epoch == epoch
             && matches!(
                 self.phase,
@@ -216,7 +220,7 @@ impl Connection {
             )
     }
 
-    pub fn begin_auth(&mut self) -> (u64, Arc<AuthControl>) {
+    pub(crate) fn begin_auth(&mut self) -> (u64, Arc<AuthControl>) {
         self.next_epoch();
         self.auth_cancel = None;
         self.auth_cancel_started = None;
@@ -231,14 +235,14 @@ impl Connection {
         (self.operation_epoch, control)
     }
 
-    pub fn cancel_auth(&mut self) -> Option<u32> {
+    pub(crate) fn cancel_auth(&mut self) -> Option<u32> {
         self.request_auth_cancel(false)
     }
 
     /// Requests cancellation of the current authentication. The phase is kept
     /// until the worker confirms that the child has exited, so the UI never
     /// reports a cancellation while the process is still running.
-    pub fn request_auth_cancel(&mut self, timeout: bool) -> Option<u32> {
+    pub(crate) fn request_auth_cancel(&mut self, timeout: bool) -> Option<u32> {
         let control = match &self.phase {
             Phase::OfficialConnecting { control, .. } | Phase::Authenticating { control, .. } => {
                 Arc::clone(control)
@@ -265,11 +269,11 @@ impl Connection {
         control.cancel()
     }
 
-    pub fn auth_cancel_reason(&self) -> Option<AuthCancelReason> {
+    pub(crate) fn auth_cancel_reason(&self) -> Option<AuthCancelReason> {
         self.auth_cancel
     }
 
-    pub fn is_auth_cancelling(&self) -> bool {
+    pub(crate) fn is_auth_cancelling(&self) -> bool {
         self.auth_cancel.is_some()
             && matches!(
                 self.phase,
@@ -277,19 +281,19 @@ impl Connection {
             )
     }
 
-    pub fn auth_cancel_elapsed(&self) -> Option<Duration> {
+    pub(crate) fn auth_cancel_elapsed(&self) -> Option<Duration> {
         self.auth_cancel?;
         self.auth_cancel_started.map(|started| started.elapsed())
     }
 
     #[cfg(test)]
-    pub fn backdate_auth_cancel(&mut self, by: Duration) {
+    pub(crate) fn backdate_auth_cancel(&mut self, by: Duration) {
         if let Some(started) = self.auth_cancel_started {
             self.auth_cancel_started = Some(started.checked_sub(by).unwrap_or(started));
         }
     }
 
-    pub fn auth_cancelled(&mut self) -> Option<AuthCancelReason> {
+    pub(crate) fn auth_cancelled(&mut self) -> Option<AuthCancelReason> {
         let reason = self.auth_cancel.take()?;
         self.auth_cancel_started = None;
         self.next_epoch();
@@ -298,7 +302,7 @@ impl Connection {
         Some(reason)
     }
 
-    pub fn begin_official_connect(&mut self) -> u64 {
+    pub(crate) fn begin_official_connect(&mut self) -> u64 {
         self.next_epoch();
         self.auth_cancel = None;
         self.auth_cancel_started = None;
@@ -313,45 +317,42 @@ impl Connection {
         self.operation_epoch
     }
 
-    pub fn begin_disconnect(&mut self) -> u64 {
+    pub(crate) fn begin_disconnect(&mut self) -> u64 {
         self.next_epoch();
         self.phase = Phase::Disconnecting;
         self.operation_epoch
     }
 
-    pub fn begin_waiting_sudo(&mut self, action: SudoAction, cookie: Option<String>) {
+    pub(crate) fn begin_waiting_sudo(&mut self, action: SudoAction, cookie: Option<String>) {
         self.next_epoch();
         self.phase = Phase::WaitingSudo { action, cookie };
     }
 
-    pub fn begin_sudo_auth(&mut self) -> u64 {
+    pub(crate) fn begin_sudo_auth(&mut self) -> u64 {
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
         self.sudo_epoch
     }
 
-    pub fn is_current_sudo_auth(&self, epoch: u64) -> bool {
+    pub(crate) fn is_current_sudo_auth(&self, epoch: u64) -> bool {
         self.sudo_epoch == epoch && matches!(self.phase, Phase::WaitingSudo { .. })
     }
 
-    pub fn sudo_action(&self) -> Option<SudoAction> {
+    pub(crate) fn sudo_action(&self) -> Option<SudoAction> {
         match self.phase {
             Phase::WaitingSudo { action, .. } => Some(action),
             _ => None,
         }
     }
 
-    pub fn cancel_sudo(&mut self) -> Option<SudoAction> {
+    pub(crate) fn cancel_sudo(&mut self) -> Option<SudoAction> {
         let mut request = self.take_sudo_request()?;
         self.sudo_epoch = self.sudo_epoch.wrapping_add(1);
         let action = request.action;
-        if let Some(mut s) = request.cookie.take() {
-            let mut b = std::mem::take(&mut s).into_bytes();
-            b.fill(0);
-        }
+        zero_cookie(&mut request.cookie);
         Some(action)
     }
 
-    pub fn take_sudo_request(&mut self) -> Option<SudoRequest> {
+    pub(crate) fn take_sudo_request(&mut self) -> Option<SudoRequest> {
         let Phase::WaitingSudo { action, cookie } = &mut self.phase else {
             return None;
         };
@@ -373,7 +374,7 @@ impl Connection {
         Some(SudoRequest { action, cookie })
     }
 
-    pub fn start_gpclient(&mut self, child: ChildGuard) {
+    pub(crate) fn start_gpclient(&mut self, child: ChildGuard) {
         self.terminate_child();
         let child = child.with_platform_from(
             Arc::clone(&self.process_control),
@@ -389,7 +390,7 @@ impl Connection {
     /// Cancels an owned tunnel startup and drains its whole process tree.
     /// `None` when not in [`Phase::Connecting`] or when no child is owned
     /// (a poll-derived Connecting state belongs to an external backend).
-    pub fn cancel_connecting(&mut self) -> Option<CancelReport> {
+    pub(crate) fn cancel_connecting(&mut self) -> Option<CancelReport> {
         if !matches!(self.phase, Phase::Connecting) || self.child.is_none() {
             return None;
         }
@@ -411,12 +412,12 @@ impl Connection {
         Some(CancelReport { survivors })
     }
 
-    pub fn connected(&mut self) {
+    pub(crate) fn connected(&mut self) {
         self.phase = Phase::Connected;
         self.next_generation();
     }
 
-    pub fn disconnected(&mut self) {
+    pub(crate) fn disconnected(&mut self) {
         let report = self.child.take().and_then(|mut child| child.terminate());
         let tracked = report.map(|report| report.tracked).unwrap_or_default();
         self.phase = Phase::Disconnected;
@@ -425,41 +426,43 @@ impl Connection {
         self.next_generation();
     }
 
-    pub fn failed(&mut self) {
+    pub(crate) fn failed(&mut self) {
         // Keep the child tracked. A failed disconnect must not silently discard
         // a tunnel that may still be alive; the user can retry or quit.
         self.phase = Phase::Failed;
         self.next_generation();
     }
 
-    pub fn set_poll_error(&mut self, error: Option<String>) {
+    pub(crate) fn set_poll_error(&mut self, error: Option<String>) {
         self.poll_error = error;
     }
 
-    pub fn poll_error(&self) -> Option<&str> {
+    pub(crate) fn poll_error(&self) -> Option<&str> {
         self.poll_error.as_deref()
     }
 
-    pub fn terminate_child(&mut self) {
+    pub(crate) fn terminate_child(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.terminate();
         }
     }
 
-    pub fn epoch(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    pub fn operation_epoch(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn operation_epoch(&self) -> u64 {
         self.operation_epoch
     }
 
-    pub fn is_current_operation(&self, epoch: u64) -> bool {
+    pub(crate) fn is_current_operation(&self, epoch: u64) -> bool {
         self.operation_epoch == epoch
     }
 
     #[cfg(test)]
-    pub fn reconcile(&mut self, snapshot: VpnState, gpclient_running: bool) {
+    pub(crate) fn reconcile(&mut self, snapshot: VpnState, gpclient_running: bool) {
         let _ = self.reconcile_snapshot(snapshot, gpclient_running, None);
     }
 
@@ -467,7 +470,7 @@ impl Connection {
     /// identity from the snapshot (when available). Remembering that identity
     /// lets a local stop suppress only the process that was asked to stop,
     /// while still adopting a genuinely new external tunnel.
-    pub fn reconcile_snapshot(
+    pub(crate) fn reconcile_snapshot(
         &mut self,
         snapshot: VpnState,
         gpclient_running: bool,
@@ -558,7 +561,7 @@ impl Connection {
         ReconcileOutcome::Normal
     }
 
-    pub fn reap_child(&mut self) -> Option<ExitStatus> {
+    pub(crate) fn reap_child(&mut self) -> Option<ExitStatus> {
         let status = self.child.as_mut()?.try_wait().ok().flatten()?;
         self.child = None;
         if !status.success() {

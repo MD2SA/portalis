@@ -25,8 +25,6 @@ use std::time::{Duration, Instant};
 
 pub const AUTH_CANCELLED: &str = "authentication cancelled";
 
-// The cached platform is keyed by the environment snapshot so changed PATH/XDG/overrides get fresh
-// detection without repeated systemd probes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Official,
@@ -109,7 +107,6 @@ pub struct Snapshot {
     pub error: Option<String>,
     // Lets a frontend ignore polls still describing a process it just asked to stop, without
     // ignoring a genuinely new external tunnel.
-    /// Verified gpclient tunnel process identity, when the backend found one.
     pub tunnel_process: Option<ProcessIdentity>,
 }
 
@@ -128,11 +125,6 @@ impl Snapshot {
             tunnel_process: None,
         }
     }
-
-    /// Snapshot used when no backend is installed.
-    pub fn not_installed_for(preference: BackendPreference) -> Self {
-        Self::not_installed(preference)
-    }
 }
 
 /// Gpclient browser authentication result.
@@ -141,7 +133,6 @@ pub struct AuthResult {
     pub cookie: String,
     pub logs: Vec<String>,
     // Probed in the worker so message handling never waits on sudo.
-    /// Whether `sudo -n gpclient connect` can run without a password prompt.
     pub sudo_ready: bool,
 }
 
@@ -184,7 +175,6 @@ pub struct GpclientEarlyExit {
     pub log: Vec<String>,
     // Decided from the probe's exit status, not localized sudo output, so the password-required
     // race works in any locale.
-    /// True when a fresh `sudo -n` probe also fails.
     pub needs_sudo: bool,
 }
 
@@ -390,12 +380,7 @@ pub struct BackendLogFile {
     pub path: PathBuf,
 }
 
-/// Detect which backend is available using injected platform tools.
-pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -> Backend {
-    let official = platform.tools.is_available(ToolId::Globalprotect);
-    let gpclient = platform.tools.is_available(ToolId::Gpclient)
-        && platform.tools.is_available(ToolId::Gpauth);
-
+fn select_backend(preference: BackendPreference, official: bool, gpclient: bool) -> Backend {
     match preference {
         BackendPreference::Auto if official => Backend::Official,
         BackendPreference::Auto if gpclient => Backend::Gpclient,
@@ -405,15 +390,23 @@ pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -
     }
 }
 
+/// Detect which backend is available using injected platform tools.
+pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -> Backend {
+    let official = platform.tools.is_available(ToolId::Globalprotect);
+    let gpclient = platform.tools.is_available(ToolId::Gpclient)
+        && platform.tools.is_available(ToolId::Gpauth);
+    select_backend(preference, official, gpclient)
+}
+
 /// Bundles the platform facade and both backend adapters.
-pub struct BackendCatalog {
+pub(crate) struct BackendCatalog {
     platform: Arc<Platform>,
     official: OfficialBackend,
     gpclient: GpclientBackend,
 }
 
 impl BackendCatalog {
-    pub fn new(platform: Arc<Platform>) -> Self {
+    pub(crate) fn new(platform: Arc<Platform>) -> Self {
         let official = OfficialBackend::new(Arc::clone(&platform));
         let gpclient = GpclientBackend::new(Arc::clone(&platform));
         Self {
@@ -423,23 +416,24 @@ impl BackendCatalog {
         }
     }
 
-    pub fn platform(&self) -> &Arc<Platform> {
+    #[cfg(test)]
+    fn platform(&self) -> &Arc<Platform> {
         &self.platform
     }
 
-    pub fn official(&self) -> &OfficialBackend {
+    pub(crate) fn official(&self) -> &OfficialBackend {
         &self.official
     }
 
-    pub fn gpclient(&self) -> &GpclientBackend {
+    pub(crate) fn gpclient(&self) -> &GpclientBackend {
         &self.gpclient
     }
 
-    pub fn detect(&self, preference: BackendPreference) -> Backend {
+    pub(crate) fn detect(&self, preference: BackendPreference) -> Backend {
         detect_backend_with(&self.platform, preference)
     }
 
-    pub fn snapshot(&self, preference: BackendPreference) -> Snapshot {
+    pub(crate) fn snapshot(&self, preference: BackendPreference) -> Snapshot {
         match self.detect(preference) {
             Backend::Official => self.official.snapshot(),
             Backend::Gpclient => self.gpclient.snapshot(),
@@ -484,15 +478,11 @@ impl BackendSet {
 
     /// Select a backend.
     pub fn detect(&self, preference: BackendPreference) -> Backend {
-        let official = self.official.is_installed();
-        let gpclient = self.gpclient.is_installed();
-        match preference {
-            BackendPreference::Auto if official => Backend::Official,
-            BackendPreference::Auto if gpclient => Backend::Gpclient,
-            BackendPreference::Official if official => Backend::Official,
-            BackendPreference::Gpclient if gpclient => Backend::Gpclient,
-            _ => Backend::None,
-        }
+        select_backend(
+            preference,
+            self.official.is_installed(),
+            self.gpclient.is_installed(),
+        )
     }
 
     /// Poll the backend selected for `preference`.
@@ -530,7 +520,7 @@ pub fn default_platform() -> Arc<Platform> {
 }
 
 /// Backend catalog backed by [`default_platform`].
-pub fn default_catalog() -> BackendCatalog {
+pub(crate) fn default_catalog() -> BackendCatalog {
     BackendCatalog::new(default_platform())
 }
 
@@ -755,247 +745,4 @@ fn terminate_status(child: &mut dyn ManagedChild) -> Result<Option<ExitStatus>, 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::backend::test_support::{
-        locator_for, platform_with, FakeNetworkProbe, FakePrivilegeBroker, FakeProcessInspector,
-        FakeServiceManager,
-    };
-    use crate::config::{ClientOs, ConnectMode};
-    use crate::platform::linux::test_support::{
-        fake_output, write_fake_executable, FakeRunner, TempDir,
-    };
-    use crate::platform::{
-        CommandRunner, EnvSnapshot, LinuxCommandRunner, PrivilegeKind, SpawnSpec, SpawnStdio,
-    };
-
-    fn backend_platform(dir: &TempDir, runner: Arc<dyn CommandRunner>) -> Arc<Platform> {
-        platform_with(
-            EnvSnapshot::new(),
-            Arc::new(locator_for(dir.path())),
-            runner,
-            Arc::new(FakeProcessInspector::new(1000)),
-            Arc::new(FakeNetworkProbe::none()),
-            Arc::new(FakePrivilegeBroker::new(PrivilegeKind::None, None)),
-            Arc::new(FakeServiceManager::new()),
-        )
-    }
-
-    #[test]
-    fn detect_backend_prefers_official_then_gpclient() {
-        let runner: Arc<dyn CommandRunner> = FakeRunner::new(|_| Ok(fake_output(0, "", "")));
-
-        let both = TempDir::new("backend-detect-both");
-        write_fake_executable(both.path(), "globalprotect");
-        write_fake_executable(both.path(), "gpclient");
-        write_fake_executable(both.path(), "gpauth");
-        let platform = backend_platform(&both, runner.clone());
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Auto),
-            Backend::Official
-        );
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Official),
-            Backend::Official
-        );
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Gpclient),
-            Backend::Gpclient
-        );
-
-        let gp_only = TempDir::new("backend-detect-gpclient");
-        write_fake_executable(gp_only.path(), "gpclient");
-        write_fake_executable(gp_only.path(), "gpauth");
-        let platform = backend_platform(&gp_only, runner.clone());
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Auto),
-            Backend::Gpclient
-        );
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Official),
-            Backend::None
-        );
-
-        let official_only = TempDir::new("backend-detect-official");
-        write_fake_executable(official_only.path(), "globalprotect");
-        let platform = backend_platform(&official_only, runner.clone());
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Gpclient),
-            Backend::None
-        );
-
-        let missing_auth = TempDir::new("backend-detect-no-gpauth");
-        write_fake_executable(missing_auth.path(), "gpclient");
-        let platform = backend_platform(&missing_auth, runner);
-        assert_eq!(
-            detect_backend_with(&platform, BackendPreference::Gpclient),
-            Backend::None
-        );
-    }
-
-    #[test]
-    fn catalog_snapshots_selected_backend_or_reports_not_installed() {
-        let empty = TempDir::new("backend-catalog-empty");
-        let runner: Arc<dyn CommandRunner> = FakeRunner::new(|_| Ok(fake_output(0, "", "")));
-        let catalog = BackendCatalog::new(backend_platform(&empty, runner.clone()));
-        assert_eq!(catalog.detect(BackendPreference::Auto), Backend::None);
-        let snapshot = catalog.snapshot(BackendPreference::Auto);
-        assert_eq!(snapshot.backend, Backend::None);
-        assert!(!snapshot.installed);
-        assert_eq!(snapshot.status, "Not installed");
-        assert!(snapshot
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("no usable backend for 'auto'")));
-
-        let dir = TempDir::new("backend-catalog-official");
-        write_fake_executable(dir.path(), "globalprotect");
-        let runner = FakeRunner::new(|spec| {
-            let args: Vec<String> = spec
-                .args
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect();
-            match args
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .as_slice()
-            {
-                ["show", "--status"] => Ok(fake_output(0, "GlobalProtect status: Connected", "")),
-                ["show", "--details"] => Ok(fake_output(0, "", "")),
-                _ => Ok(fake_output(1, "", "")),
-            }
-        });
-        let command_runner: Arc<dyn CommandRunner> = runner.clone();
-        let catalog = BackendCatalog::new(backend_platform(&dir, command_runner));
-        assert_eq!(catalog.detect(BackendPreference::Auto), Backend::Official);
-        let snapshot = catalog.snapshot(BackendPreference::Auto);
-        assert_eq!(snapshot.backend, Backend::Official);
-        assert!(snapshot.installed);
-        assert_eq!(snapshot.status, "Connected");
-        assert!(runner.calls().len() >= 2);
-        assert_eq!(catalog.official().kind(), Backend::Official);
-        assert_eq!(catalog.gpclient().kind(), Backend::Gpclient);
-        assert!(catalog.platform().tools.is_available(ToolId::Globalprotect));
-    }
-
-    fn spawn_script(script: &str) -> Box<dyn ManagedChild> {
-        let runner = LinuxCommandRunner::new();
-        runner
-            .spawn(
-                &SpawnSpec::new("/bin/sh")
-                    .args(["-c", script])
-                    .stdout(SpawnStdio::Piped)
-                    .stderr(SpawnStdio::Piped),
-            )
-            .expect("spawn shell")
-    }
-
-    fn gone(pid: u32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        false
-    }
-
-    #[test]
-    fn controlled_child_cancels_reaps_and_does_not_join_pipe_holders() {
-        let control = Arc::new(AuthControl::new());
-        let child = spawn_script("(sleep 5) & exec sleep 30");
-        let pid = child.pid();
-        assert!(!control.register_child(pid));
-        let canceller = {
-            let control = Arc::clone(&control);
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(100));
-                control.cancel();
-            })
-        };
-        let started = Instant::now();
-        let result = run_controlled_child(child, &control, Duration::from_secs(30));
-        canceller.join().expect("cancel thread");
-        control.complete();
-        assert!(matches!(result, Err(ControlledError::Cancelled)));
-        assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(gone(pid));
-        assert_eq!(control.pid(), 0);
-    }
-
-    #[test]
-    fn controlled_child_deadline_reaps_child() {
-        let control = Arc::new(AuthControl::new());
-        let child = spawn_script("exec sleep 30");
-        let pid = child.pid();
-        assert!(!control.register_child(pid));
-        let result = run_controlled_child(child, &control, Duration::from_millis(100));
-        control.complete();
-        assert!(matches!(result, Err(ControlledError::TimedOut)));
-        assert!(gone(pid));
-        assert_eq!(control.pid(), 0);
-    }
-
-    #[test]
-    fn controlled_child_successful_exit_ignores_cancel_and_pipe_holders() {
-        let control = Arc::new(AuthControl::new());
-        let child = spawn_script("(sleep 5) & exit 0");
-        let pid = child.pid();
-        assert!(!control.register_child(pid));
-        thread::sleep(Duration::from_millis(100));
-        control.cancel();
-        let started = Instant::now();
-        let result = run_controlled_child(child, &control, Duration::from_secs(30));
-        control.complete();
-        assert!(result.is_ok());
-        assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(gone(pid));
-    }
-
-    #[test]
-    fn controlled_child_joins_readers_on_normal_exit() {
-        let control = Arc::new(AuthControl::new());
-        let child = spawn_script("printf out; printf err >&2");
-        assert!(!control.register_child(child.pid()));
-        let output =
-            run_controlled_child(child, &control, Duration::from_secs(5)).expect("normal exit");
-        control.complete();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, b"out");
-        assert_eq!(output.stderr, b"err");
-    }
-
-    #[test]
-    fn auth_result_debug_redacts_cookie() {
-        let result = AuthResult {
-            cookie: "super-secret".to_string(),
-            logs: vec!["log".to_string()],
-            sudo_ready: true,
-        };
-        let debug = format!("{result:?}");
-        assert!(debug.contains("cookie: \"<redacted>\""), "{debug}");
-        assert!(!debug.contains("super-secret"), "{debug}");
-        assert!(debug.contains("log"), "{debug}");
-        assert!(debug.contains("sudo_ready: true"), "{debug}");
-    }
-
-    #[test]
-    fn backend_error_display_and_cancelled_constant() {
-        assert_eq!(BackendError::Cancelled.to_string(), AUTH_CANCELLED);
-        assert_eq!(
-            BackendError::credentials_required("sudo: a password is required").message(),
-            "sudo: a password is required"
-        );
-        let target = ConnectTarget {
-            mode: ConnectMode::Portal,
-            host: "vpn.example.com".to_string(),
-            username: String::new(),
-            client_os: ClientOs::Linux,
-            options: Default::default(),
-        };
-        assert!(gpclient::gpclient_connect_args(&target).contains(&"connect".to_string()));
-    }
-}
+mod tests;

@@ -3,8 +3,11 @@
 use std::ffi::CStr;
 use std::io::BufReader;
 
+const INITIAL_PASSWD_BUFFER: usize = 1024;
+const MAX_PASSWD_BUFFER: usize = 1024 * 1024;
+
 fn username_for_uid(uid: u32) -> Option<String> {
-    let mut buffer_size = 1024usize;
+    let mut buffer_size = INITIAL_PASSWD_BUFFER;
     loop {
         // SAFETY: zeroed passwd is a valid initial value for getpwuid_r.
         let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
@@ -21,7 +24,7 @@ fn username_for_uid(uid: u32) -> Option<String> {
                 &mut result,
             )
         };
-        if code == libc::ERANGE && buffer_size < 1024 * 1024 {
+        if code == libc::ERANGE && buffer_size < MAX_PASSWD_BUFFER {
             buffer_size *= 2;
             continue;
         }

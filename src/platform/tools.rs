@@ -32,7 +32,6 @@ impl ToolId {
         ToolId::Pkexec,
     ];
 
-    /// Executable file name searched in `PATH` and common directories.
     pub fn binary_name(self) -> &'static str {
         match self {
             Self::Gpclient => "gpclient",
@@ -49,7 +48,6 @@ impl ToolId {
         }
     }
 
-    /// Environment variable that overrides resolution for this tool.
     pub fn env_var(self) -> &'static str {
         match self {
             Self::Gpclient => "PORTALIS_TOOL_GPCLIENT",
@@ -63,14 +61,6 @@ impl ToolId {
             Self::Ip => "PORTALIS_TOOL_IP",
             Self::Pgrep => "PORTALIS_TOOL_PGREP",
             Self::Pkexec => "PORTALIS_TOOL_PKEXEC",
-        }
-    }
-
-    /// Extra tool-specific directories searched after the common directories.
-    pub fn extra_dirs(self) -> &'static [&'static str] {
-        match self {
-            Self::Globalprotect => &["/opt/paloaltonetworks/globalprotect"],
-            _ => &[],
         }
     }
 }
@@ -126,7 +116,6 @@ pub struct Unavailable {
 }
 
 impl Unavailable {
-    /// Construct a typed unavailable error for `tool`.
     pub fn new(tool: ToolId, reason: UnavailableReason) -> Self {
         Self { tool, reason }
     }
@@ -190,7 +179,6 @@ impl std::error::Error for Unavailable {}
 
 // Overrides must be absolute executable files; PATH wins over fallback dirs, and the environment
 // is treated as immutable after construction.
-/// Locates external tools on the host.
 pub trait ToolLocator: Send + Sync {
     fn resolve(&self, tool: ToolId) -> Result<ResolvedTool, Unavailable>;
 

@@ -1,5 +1,4 @@
 //! OS-facing ports and adapters for the shared core.
-//!
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -44,3 +43,11 @@ pub use privilege::*;
 pub use process::*;
 pub use service::*;
 pub use tools::*;
+
+pub(crate) fn format_duration_short(duration: Duration) -> String {
+    if duration.subsec_nanos() == 0 {
+        format!("{}s", duration.as_secs())
+    } else {
+        format!("{:.3}s", duration.as_secs_f64())
+    }
+}

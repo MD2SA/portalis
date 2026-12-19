@@ -44,7 +44,6 @@ pub struct EngineSnapshot {
     pub gpa_active: bool,
     pub error: Option<String>,
     // Offer Disconnect even when the visible state is Error while a child is still tracked.
-    /// True while an owned tunnel child is still tracked after the last state change.
     pub has_child: bool,
     /// True after cancellation of an in-flight authentication has been requested and until the worker confirms that the auth process exited or the engine resets/starts a new authentication.
     pub auth_cancelling: bool,
@@ -139,6 +138,11 @@ impl EngineSnapshot {
 fn zero_string(value: &mut String) {
     let mut bytes = std::mem::take(value).into_bytes();
     bytes.fill(0);
+}
+
+fn log_hint(path: Option<&std::path::Path>) -> String {
+    path.map(|path| format!(". See {}", path.display()))
+        .unwrap_or_default()
 }
 
 fn send_gpclient_auth_result(
@@ -300,12 +304,10 @@ impl Drop for Engine {
 }
 
 impl Engine {
-    /// Load the config and detect the backend.
     pub fn new(config: Config) -> Self {
         Self::with_backends(config, BackendSet::system())
     }
 
-    /// Like [`Engine::new`] with explicit backends.
     pub fn with_backends(config: Config, backends: BackendSet) -> Self {
         let preference = BackendPreference::parse(config.backend());
         let backend = backends.detect(preference);
@@ -331,7 +333,6 @@ impl Engine {
 
     // The poll is reconciled with local actions so a stale poll cannot regress
     // WaitingBrowser/WaitingSudo/Connecting/Disconnecting.
-    /// Process finished workers, reap a dead tunnel and then poll the backend once.
     pub fn refresh(&mut self) {
         self.pump();
         let snapshot = self.backends.snapshot(self.preference);
@@ -356,12 +357,10 @@ impl Engine {
         self.backend
     }
 
-    /// Purpose of the currently open sudo prompt, if any.
     pub fn sudo_purpose(&self) -> Option<SudoPurpose> {
         self.connection.sudo_action().map(SudoPurpose::from)
     }
 
-    /// Start connecting with the detected backend.
     pub fn connect(&mut self) {
         if self.connection.is_active() || self.connection.has_child() {
             self.push_log("already connected or busy");
@@ -389,7 +388,6 @@ impl Engine {
         }
     }
 
-    /// Disconnect with the detected backend.
     pub fn disconnect(&mut self) {
         self.disarm_reconnect();
         if self.connection.state().is_busy() {
@@ -520,7 +518,6 @@ impl Engine {
     }
 
     // The password is zeroed after `sudo -S -v` finishes; the engine never stores it.
-    /// Hand a sudo password to the worker.
     pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.connection.sudo_action().is_none() {
@@ -555,7 +552,6 @@ impl Engine {
 
     // `--passwd-on-stdin` reuses the cookie handoff through AuthResult; the
     // password is zeroed as soon as the engine finishes with it.
-    /// Hand a VPN username/password sign-in password to the auth worker.
     pub fn submit_vpn_password(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.password_pending.is_none() {
@@ -608,7 +604,6 @@ impl Engine {
 
     // An active connection keeps its state and tracked child so editing settings cannot silently
     // kill a tunnel.
-    /// Swap in a config that was edited elsewhere (for future settings writes).
     pub fn replace_config(&mut self, config: Config) {
         let previous_state = self.snapshot.state;
         let active = self.connection.is_active() || self.connection.has_child();
@@ -837,10 +832,7 @@ impl Engine {
                     self.begin_sudo_connect(cookie);
                 } else {
                     zero_string(&mut cookie);
-                    let log = log_path
-                        .as_ref()
-                        .map(|path| format!("; see {}", path.display()))
-                        .unwrap_or_default();
+                    let log = log_hint(log_path.as_deref());
                     let message = format!("gpclient exited immediately ({}){log}", exit.status);
                     self.connection.failed();
                     self.pending_connect_target = None;
@@ -1116,12 +1108,7 @@ impl Engine {
         };
         self.push_log(format!("gpclient exited: {status}"));
         if !status.success() {
-            let log = self
-                .backends
-                .gpclient()
-                .gpclient_log_path()
-                .map(|path| format!("; see {}", path.display()))
-                .unwrap_or_default();
+            let log = log_hint(self.backends.gpclient().gpclient_log_path().as_deref());
             self.set_error(format!("gpclient exited with {status}{log}"));
         }
         self.sync_state();
@@ -1216,7 +1203,6 @@ impl Engine {
         self.lifecycle_transition(previous, state);
     }
 
-    /// Retry the connection now.
     pub fn retry(&mut self) {
         let gateway = self.lifecycle.gateway_override.clone();
         self.request_reconnect(ReconnectReason::Retry, gateway);
@@ -1239,7 +1225,6 @@ impl Engine {
     }
 
     // No backend can extend in place, so this re-authenticates (brief downtime).
-    /// "Extend session".
     pub fn extend_session(&mut self) {
         let gateway = self.lifecycle.gateway_override.clone();
         self.request_reconnect(ReconnectReason::ExtendSession, gateway);
@@ -1304,7 +1289,6 @@ impl Engine {
         self.disarm_reconnect();
     }
 
-    /// Feed a platform [`SystemEvent`].
     pub fn handle_system_event(&mut self, event: SystemEvent) {
         if !self.config.session.reconnect_on_network_change {
             return;
@@ -1329,7 +1313,6 @@ impl Engine {
         self.reconnect_now(reason);
     }
 
-    /// Latest session lifetime reported by the backend.
     pub fn session_info(&self) -> Option<&SessionInfo> {
         self.lifecycle.session.as_ref()
     }

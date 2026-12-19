@@ -117,7 +117,7 @@ impl SystemEventSource for LinuxSystemEvents {
     }
 }
 
-/// Line parser for `gdbus monitor` signal output, e.g.
+/// Line parser for `gdbus monitor` signal output.
 #[derive(Debug, Default)]
 pub struct SignalParser {
     network_state: Option<u32>,

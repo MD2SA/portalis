@@ -70,7 +70,7 @@ fn default_error(kind: Backend, operation: &str) -> BackendError {
 
 fn default_snapshot(kind: Backend) -> Snapshot {
     if kind == Backend::None {
-        return Snapshot::not_installed_for(BackendPreference::Auto);
+        return Snapshot::not_installed(BackendPreference::Auto);
     }
     Snapshot {
         backend: kind,
@@ -203,10 +203,6 @@ impl FakeBackend {
         self.update(|state| state.clear_credentials = result);
     }
 
-    pub fn with_credential_locations(self, locations: Vec<CredentialLocation>) -> Self {
-        self.with_state(|state| state.credential_locations = locations)
-    }
-
     fn update(&self, change: impl FnOnce(&mut FakeState)) {
         change(
             &mut self
@@ -228,56 +224,12 @@ impl FakeBackend {
         self.with_state(|state| state.connect = result)
     }
 
-    pub fn with_disconnect_result(self, result: Result<Vec<String>, BackendError>) -> Self {
-        self.with_state(|state| state.disconnect = result)
-    }
-
-    pub fn with_gpa_active(self, active: bool) -> Self {
-        self.with_state(|state| state.gpa_active = active)
-    }
-
-    pub fn with_start_gpa_result(self, result: Result<(), BackendError>) -> Self {
-        self.with_state(|state| state.start_gpa = result)
-    }
-
-    pub fn with_collect_log_result(self, result: Result<String, BackendError>) -> Self {
-        self.with_state(|state| state.collect_log = result)
-    }
-
-    pub fn with_ssl_only_result(self, result: Result<bool, BackendError>) -> Self {
-        self.with_state(|state| state.ssl_only_status = result)
-    }
-
-    pub fn with_set_ssl_only_result(self, result: Result<(), BackendError>) -> Self {
-        self.with_state(|state| state.set_ssl_only = result)
-    }
-
-    pub fn with_gpclient_auth_result(self, result: Result<AuthResult, BackendError>) -> Self {
-        self.with_state(|state| state.gpclient_auth = result)
-    }
-
-    pub fn with_gpclient_start_result(self, result: Result<GpclientStart, BackendError>) -> Self {
-        self.with_state(|state| state.gpclient_start = Some(result))
-    }
-
-    pub fn with_gpclient_disconnect_result(self, result: Result<(), BackendError>) -> Self {
-        self.with_state(|state| state.gpclient_disconnect = result)
-    }
-
     pub fn with_sudo_authenticate_result(self, result: Result<(), BackendError>) -> Self {
         self.with_state(|state| state.sudo_authenticate = result)
     }
 
     pub fn with_sudo_connect_ready(self, ready: bool) -> Self {
         self.with_state(|state| state.sudo_connect_ready = ready)
-    }
-
-    pub fn with_log_path(self, path: Option<PathBuf>) -> Self {
-        self.with_state(|state| state.log_path = path)
-    }
-
-    pub fn with_log_tail_result(self, result: Result<Vec<String>, BackendError>) -> Self {
-        self.with_state(|state| state.log_tail = result)
     }
 
     fn record(&self, call: FakeCall) -> std::sync::MutexGuard<'_, FakeState> {

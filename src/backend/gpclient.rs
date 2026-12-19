@@ -379,8 +379,8 @@ impl GpclientBackend {
         if !sudo_ready && (!top_level_flags(&target.options).is_empty()) {
             let flags = top_level_flags(&target.options).join(" ");
             logs.push(format!(
-                "passwordless sudo not available for `gpclient {flags} connect`; \
-                 a sudoers rule must allow `gpclient {flags} connect *`"
+                "passwordless sudo not available for `gpclient {flags} connect`. \
+                 A sudoers rule must allow `gpclient {flags} connect *`"
             ));
         }
         if control.is_cancelled() {
@@ -715,7 +715,6 @@ impl GpclientBackend {
     }
 
     // gpclient 3.x logs the lifetime once the tunnel is up; older versions do not.
-    /// Session lifetime from the `VPN session info:` line gpclient 3.x logs once the tunnel is up.
     pub fn session_info(&self) -> Option<SessionInfo> {
         let path = self.gpclient_log_path()?;
         let lines = read_log_tail(&path, SESSION_LOG_SCAN_LINES).ok()?;

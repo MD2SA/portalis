@@ -1,4 +1,55 @@
 use super::*;
+use crate::desktop::update_check::CheckResult;
+
+fn update_control(cx: &mut Context<SettingsView>) -> gpui::AnyElement {
+    if !crate::desktop::prefs(cx).check_for_updates {
+        return ui::read_only_value("Update checks are off", 220.0).into_any_element();
+    }
+    let snapshot = crate::desktop::update_snapshot(cx);
+    match snapshot.result {
+        Some(CheckResult::Available(release)) => {
+            let url = release.url.clone();
+            div()
+                .id("about-update-release")
+                .h(px(28.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::bg())
+                .text_size(px(11.5))
+                .text_color(theme::text())
+                .cursor_pointer()
+                .hover(|this| this.bg(theme::surface_raised()))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.open_url(&url);
+                }))
+                .child(ui::icon("icons/external-link.svg", 12.0, theme::muted()))
+                .child(format!("Version {} available", release.version))
+                .into_any_element()
+        }
+        Some(CheckResult::UpToDate { .. }) => {
+            update_status("Up to date", theme::success()).into_any_element()
+        }
+        None if snapshot.checking => update_status("Checking…", theme::muted()).into_any_element(),
+        None => ui::read_only_value("Not checked yet", 160.0).into_any_element(),
+    }
+}
+
+fn update_status(label: &'static str, color: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(11.5))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(theme::text())
+        .child(ui::dot(5.0, color))
+        .child(label)
+}
 
 impl SettingsView {
     pub(super) fn about_page(&self, cx: &mut Context<Self>) -> Div {
@@ -117,6 +168,13 @@ fn identity_section(cx: &mut Context<SettingsView>) -> Div {
                         cx.open_url("https://github.com/MD2SA/portalis");
                     }),
                 ),
+                false,
+            )
+            .into_any_element(),
+            ui::setting_row(
+                "Updates",
+                "Checked quietly once a day on GitHub.",
+                update_control(cx),
                 false,
             )
             .into_any_element(),

@@ -361,6 +361,10 @@ impl HomeView {
         self.state() == VpnState::Connected
     }
 
+    pub(crate) fn vpn_active(&self) -> bool {
+        self.state().is_active() || self.snapshot.has_child
+    }
+
     pub(crate) fn logs(&self) -> Entity<LogStore> {
         self.logs.clone()
     }

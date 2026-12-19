@@ -3829,6 +3829,7 @@ dependencies = [
  "notify-rust",
  "portalis-core",
  "serde",
+ "serde_json",
  "toml 0.8.23",
  "zbus 5.19.0",
 ]

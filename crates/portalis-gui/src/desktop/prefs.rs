@@ -15,6 +15,9 @@ pub(crate) struct DesktopPrefs {
     pub(crate) keep_in_tray: Option<bool>,
     pub(crate) start_minimized: bool,
     pub(crate) connect_on_launch: bool,
+    pub(crate) check_for_updates: bool,
+    pub(crate) last_update_check: Option<u64>,
+    pub(crate) dismissed_update: Option<String>,
 }
 
 impl Default for DesktopPrefs {
@@ -25,6 +28,9 @@ impl Default for DesktopPrefs {
             keep_in_tray: None,
             start_minimized: false,
             connect_on_launch: false,
+            check_for_updates: true,
+            last_update_check: None,
+            dismissed_update: None,
         }
     }
 }
@@ -91,6 +97,15 @@ mod tests {
     }
 
     #[test]
+    fn notification_preferences_default_on_off() {
+        let prefs = DesktopPrefs::default();
+        assert!(prefs.notifications);
+        assert!(prefs.check_for_updates);
+        assert_eq!(prefs.last_update_check, None);
+        assert_eq!(prefs.dismissed_update, None);
+    }
+
+    #[test]
     fn keep_in_tray_defaults_on_only_with_a_tray() {
         let prefs = DesktopPrefs::default();
         assert!(prefs.keep_in_tray(true));
@@ -131,6 +146,9 @@ mod tests {
             keep_in_tray: Some(false),
             start_minimized: true,
             connect_on_launch: true,
+            check_for_updates: false,
+            last_update_check: Some(1_700_000_000),
+            dismissed_update: Some("0.14.0".to_string()),
         };
         prefs.save_to(&path).unwrap();
         assert_eq!(DesktopPrefs::load_from(&path), prefs);
@@ -139,6 +157,9 @@ mod tests {
         let partial = DesktopPrefs::load_from(&path);
         assert_eq!(partial.theme, ThemeMode::Dark);
         assert!(partial.notifications);
+        assert!(partial.check_for_updates);
+        assert_eq!(partial.last_update_check, None);
+        assert_eq!(partial.dismissed_update, None);
 
         fs::write(&path, "not toml {").unwrap();
         assert_eq!(DesktopPrefs::load_from(&path), DesktopPrefs::default());

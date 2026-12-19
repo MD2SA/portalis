@@ -436,6 +436,7 @@ impl HomeView {
             .when(details_button_visible(self.state()), |this| {
                 this.child(self.details_button(cx))
             })
+            .when_some(self.update_notice(cx), |this, notice| this.child(notice))
             .child(div().flex_1())
             .child(self.server_block(window, cx))
             .child(self.primary_button(cx))

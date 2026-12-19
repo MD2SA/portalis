@@ -70,15 +70,16 @@ impl ServersView {
         index: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let activate_name = entry.name.clone();
-        let rename_name = entry.name.clone();
-        let delete_name = entry.name.clone();
+        let detail_name = entry.name.clone();
+        let settings = self.settings.clone();
         let active = entry.active;
-        let portal = entry
-            .portal
-            .clone()
-            .unwrap_or_else(|| "No portal".to_string());
-        let portal_configured = entry.portal.is_some();
+        let address = match (entry.portal.as_deref(), entry.gateway.as_deref()) {
+            (Some(portal), Some(gateway)) => format!("{portal} · {gateway}"),
+            (Some(portal), None) => portal.to_string(),
+            (None, Some(gateway)) => gateway.to_string(),
+            (None, None) => "No portal".to_string(),
+        };
+        let has_address = entry.portal.is_some() || entry.gateway.is_some();
 
         div()
             .id(("server-row", index))
@@ -104,7 +105,12 @@ impl ServersView {
                 this.bg(theme::surface_raised())
                     .border_color(theme::accent_line())
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.activate(&activate_name, cx)))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let name = detail_name.clone();
+                let _ = settings.update(cx, |settings, cx| {
+                    settings.open_server_detail(name, cx);
+                });
+            }))
             .child(active_marker(active))
             .child(
                 div()
@@ -118,6 +124,7 @@ impl ServersView {
                             .flex()
                             .items_center()
                             .gap(px(7.0))
+                            .min_w(px(0.0))
                             .child(
                                 div()
                                     .min_w(px(0.0))
@@ -136,84 +143,36 @@ impl ServersView {
                             .gap(px(5.0))
                             .min_w(px(0.0))
                             .text_size(px(10.5))
-                            .text_color(if portal_configured {
+                            .text_color(if has_address {
                                 theme::muted()
                             } else {
                                 theme::muted().alpha(0.65)
                             })
-                            .child(ui::icon("icons/globe.svg", 11.0, theme::muted().alpha(0.8)))
-                            .child(div().truncate().child(portal)),
+                            .child(ui::icon(
+                                mode_icon(entry.mode),
+                                11.0,
+                                theme::muted().alpha(0.8),
+                            ))
+                            .child(div().truncate().child(address)),
                     ),
             )
             .child(
                 div()
-                    .flex_none()
                     .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(5.0))
-                    .child(mode_pill(entry.mode))
-                    .child(backend_pill(&entry.backend))
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .child(Self::row_action(
-                                ("server-rename", index),
-                                "Rename",
-                                false,
-                                cx,
-                                move |this, window, cx| {
-                                    this.open_rename(&rename_name, window, cx);
-                                },
-                            ))
-                            .child(Self::row_action(
-                                ("server-delete", index),
-                                "Delete",
-                                true,
-                                cx,
-                                move |this, window, cx| {
-                                    this.open_delete(&delete_name, window, cx);
-                                },
-                            )),
-                    ),
+                            .flex_col()
+                            .items_end()
+                            .gap(px(5.0))
+                            .child(mode_pill(entry.mode))
+                            .child(backend_pill(&entry.backend)),
+                    )
+                    .child(ui::icon("icons/chevron-right.svg", 14.0, theme::muted())),
             )
-    }
-
-    fn row_action(
-        id: (&'static str, usize),
-        label: &'static str,
-        danger: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut ServersView, &mut Window, &mut Context<ServersView>) + 'static,
-    ) -> Stateful<Div> {
-        let mut button = div()
-            .id(id)
-            .h(px(20.0))
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.0))
-            .text_size(px(9.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(theme::muted())
-            .cursor_pointer()
-            .child(label)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                // The row underneath activates on click; an action must not
-                // also switch the active profile.
-                cx.stop_propagation();
-                action(this, window, cx);
-            }));
-
-        button = if danger {
-            button.hover(|this| this.bg(theme::error_soft()).text_color(theme::error()))
-        } else {
-            button.hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
-        };
-        button
     }
 
     pub(super) fn empty_state(&self, connected: bool, cx: &mut Context<Self>) -> Div {

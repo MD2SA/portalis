@@ -223,13 +223,7 @@ impl SettingsView {
     }
 
     pub(super) fn connection_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let (profile, notice) = {
-            let store = self.store.read(cx);
-            (
-                store.profile_display().to_string(),
-                store.notice().map(str::to_string),
-            )
-        };
+        let notice = self.store.read(cx).notice().map(str::to_string);
         let mode = self.form.mode;
         let client_os = self.form.client_os;
         let backend = self.form.backend;
@@ -250,13 +244,6 @@ impl SettingsView {
                         "Edits save to the portalis config file.",
                     ))
                     .child(ui::card(vec![
-                        ui::setting_row(
-                            "Profile",
-                            "The active saved profile, or No profile for an ad-hoc connection.",
-                            ui::read_only_value(profile, 360.0),
-                            false,
-                        )
-                        .into_any_element(),
                         ui::setting_row(
                             "Portal",
                             "Portal host used in Portal mode.",
@@ -371,7 +358,7 @@ impl SettingsView {
                                     .line_height(px(16.0))
                                     .text_color(theme::muted())
                                     .child(
-                                        "Save changes updates this page and the HIP, Authentication and SSL/TLS pages on the current connection. Passwords, key passphrases and session data are never stored here. Home reloads the new values immediately, and an active tunnel keeps running.",
+                                        "Save changes updates this page and the HIP, Authentication and SSL/TLS pages on this server profile. Passwords, key passphrases and session data are never stored here. If this server is active, Home reloads the new values immediately, and an active tunnel keeps running.",
                                     ),
                             ),
                     ),

@@ -1,85 +1,97 @@
 use super::{
-    passwordless_feedback, ConnectionField, FeedbackKind, Field, Section, SectionAccess,
-    SIDEBAR_GROUPS,
+    draft_is_dirty, navigation_guard, passwordless_feedback, ConnectionField, ConnectionForm,
+    FeedbackKind, Field, NavigationGuard, Section, ServerTab, SIDEBAR_GROUPS,
 };
 use crate::config::{ConnectionDraft, OptionsDraft};
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{AuthBrowser, AuthMethod, ClientOs, ConnectMode, CscMode, OptionField};
 
 #[test]
-fn every_option_error_maps_to_a_field_on_its_page() {
-    for (option, field, section) in [
-        (OptionField::HipScript, Field::HipScript, Section::Hip),
+fn every_option_error_maps_to_a_field_on_its_detail_tab() {
+    for (option, field, tab) in [
+        (OptionField::HipScript, Field::HipScript, ServerTab::Hip),
         (
             OptionField::Certificate,
             Field::Certificate,
-            Section::Authentication,
+            ServerTab::Authentication,
         ),
-        (OptionField::SslKey, Field::SslKey, Section::Authentication),
+        (
+            OptionField::SslKey,
+            Field::SslKey,
+            ServerTab::Authentication,
+        ),
         (
             OptionField::ClientVersion,
             Field::ClientVersion,
-            Section::Authentication,
+            ServerTab::Authentication,
         ),
-        (OptionField::Mtu, Field::Mtu, Section::Connection),
+        (OptionField::Mtu, Field::Mtu, ServerTab::Connection),
         (
             OptionField::DpdInterval,
             Field::DpdInterval,
-            Section::Connection,
+            ServerTab::Connection,
         ),
         (
             OptionField::ReconnectTimeout,
             Field::ReconnectTimeout,
-            Section::Connection,
+            ServerTab::Connection,
         ),
         (
             OptionField::LocalHostname,
             Field::LocalHostname,
-            Section::Connection,
+            ServerTab::Connection,
         ),
         (
             OptionField::Interface,
             Field::Interface,
-            Section::Connection,
+            ServerTab::Connection,
         ),
         (
             OptionField::VpncScript,
             Field::VpncScript,
-            Section::Connection,
+            ServerTab::Connection,
         ),
         (
             OptionField::ExtraArgs,
             Field::ExtraArgs,
-            Section::Connection,
+            ServerTab::Connection,
         ),
     ] {
         let mapped = Field::from_connection_field(ConnectionField::Option(option));
         assert!(mapped == field);
-        assert!(mapped.section() == section);
+        assert_eq!(mapped.tab(), tab);
     }
-    assert!(Field::from_connection_field(ConnectionField::Portal) == Field::Portal);
+    let portal = Field::from_connection_field(ConnectionField::Portal);
+    assert_eq!(portal, Field::Portal);
+    assert_eq!(portal.tab(), ServerTab::Connection);
+    let gateway = Field::from_connection_field(ConnectionField::Gateway);
+    assert_eq!(gateway, Field::Gateway);
+    assert_eq!(gateway.tab(), ServerTab::Connection);
 }
 
 #[test]
-fn only_profile_pages_are_editable_drafts() {
-    let editable = [
-        Section::Connection,
-        Section::Authentication,
-        Section::Hip,
-        Section::Tls,
-    ];
-    for section in editable {
-        assert_eq!(section.access(), SectionAccess::Editable);
-    }
-
-    for section in Section::ALL {
-        if !editable.contains(&section) {
-            assert_eq!(
-                section.access(),
-                SectionAccess::ReadOnly,
-                "{} must not edit a profile draft",
-                section.label()
-            );
+fn every_field_maps_to_a_detail_tab() {
+    for field in Field::ALL {
+        let tab = field.tab();
+        assert!(
+            ServerTab::ALL.contains(&tab),
+            "{field:?} maps outside the server detail tabs"
+        );
+        match field {
+            Field::Portal
+            | Field::Username
+            | Field::Gateway
+            | Field::Mtu
+            | Field::DpdInterval
+            | Field::ReconnectTimeout
+            | Field::LocalHostname
+            | Field::Interface
+            | Field::VpncScript
+            | Field::ExtraArgs => assert_eq!(tab, ServerTab::Connection),
+            Field::HipScript => assert_eq!(tab, ServerTab::Hip),
+            Field::Certificate | Field::SslKey | Field::ClientVersion => {
+                assert_eq!(tab, ServerTab::Authentication)
+            }
         }
     }
 }
@@ -110,49 +122,40 @@ fn sidebar_groups_put_settings_in_the_expected_places() {
         &[Section::General, Section::Servers]
     );
 
-    assert_eq!(SIDEBAR_GROUPS[1].label, "PROFILE");
-    assert!(SIDEBAR_GROUPS[1].profile_scoped);
-    assert_eq!(
-        SIDEBAR_GROUPS[1].sections,
-        &[
-            Section::Connection,
-            Section::Authentication,
-            Section::Hip,
-            Section::Tls
-        ]
-    );
+    assert_eq!(SIDEBAR_GROUPS[1].label, "SYSTEM");
+    assert_eq!(SIDEBAR_GROUPS[1].sections, &[Section::Privileges]);
 
-    assert_eq!(SIDEBAR_GROUPS[2].label, "SYSTEM");
-    assert_eq!(SIDEBAR_GROUPS[2].sections, &[Section::Privileges]);
-
-    assert_eq!(SIDEBAR_GROUPS[3].label, "");
-    assert_eq!(SIDEBAR_GROUPS[3].sections, &[Section::About]);
+    assert_eq!(SIDEBAR_GROUPS[2].label, "");
+    assert_eq!(SIDEBAR_GROUPS[2].sections, &[Section::About]);
 }
 
 #[test]
-fn every_field_maps_to_an_editable_sidebar_page() {
-    let editable = [
-        Section::Connection,
-        Section::Authentication,
-        Section::Hip,
-        Section::Tls,
-    ];
-    let profile_pages = SIDEBAR_GROUPS
-        .iter()
-        .find(|group| group.profile_scoped)
-        .expect("profile group exists")
-        .sections;
-    for field in Field::ALL {
-        let section = field.section();
-        assert!(
-            editable.contains(&section),
-            "{field:?} maps outside the profile pages"
-        );
-        assert!(
-            profile_pages.contains(&section),
-            "{field:?} maps outside the PROFILE sidebar group"
-        );
-    }
+fn dirty_draft_guard_confirms_only_an_open_dirty_server() {
+    assert_eq!(navigation_guard(true, true), NavigationGuard::Confirm);
+    assert_eq!(navigation_guard(true, false), NavigationGuard::Proceed);
+    assert_eq!(navigation_guard(false, true), NavigationGuard::Proceed);
+    assert_eq!(navigation_guard(false, false), NavigationGuard::Proceed);
+}
+
+#[test]
+fn dirty_draft_helper_compares_the_form_with_its_baseline() {
+    let baseline = ConnectionDraft {
+        portal: "vpn.example.com".to_string(),
+        username: "alice".to_string(),
+        gateway: String::new(),
+        mode: ConnectMode::Portal,
+        client_os: ClientOs::Linux,
+        backend: BackendPreference::Auto,
+        options: OptionsDraft::default(),
+    };
+    let form = ConnectionForm::from_draft(baseline.clone());
+    assert!(!draft_is_dirty(&form, &baseline));
+
+    let mut edited = baseline.clone();
+    edited.portal = "other.example.com".to_string();
+    let mut dirty_form = ConnectionForm::from_draft(baseline.clone());
+    dirty_form.apply_draft(edited);
+    assert!(draft_is_dirty(&dirty_form, &baseline));
 }
 
 #[test]
@@ -200,6 +203,6 @@ fn connection_form_round_trips_every_option() {
             selected_gateway: "gw.example.com".to_string(),
         },
     };
-    let form = super::ConnectionForm::from_draft(draft.clone());
+    let form = ConnectionForm::from_draft(draft.clone());
     assert_eq!(form.draft(), draft);
 }

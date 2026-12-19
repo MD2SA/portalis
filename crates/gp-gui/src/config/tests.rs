@@ -1302,3 +1302,88 @@ fn reload_replaces_the_snapshot_and_bumps_the_revision() {
     assert_eq!(store.revision(), 2);
     assert_eq!(store.notice(), None);
 }
+
+#[test]
+fn save_connection_for_a_non_active_profile_leaves_the_active_one_untouched() {
+    let mut config = profile_config();
+    config
+        .add_profile("other".to_string(), "other.example.com".to_string())
+        .unwrap();
+    assert!(config.select_profile("work"));
+    let (mut store, backend) = store(config);
+    let active_before = store.connection();
+    let mut edit = store.connection_for("other").unwrap();
+    edit.portal = " https://edited.example.com/ ".to_string();
+    edit.username = " bob ".to_string();
+    edit.gateway = "gw2.example.com".to_string();
+    edit.mode = ConnectMode::Gateway;
+    edit.backend = BackendPreference::Gpclient;
+
+    store.save_connection_for("other", &edit).unwrap();
+
+    assert_eq!(store.revision(), 1);
+    assert_eq!(backend.saves(), 1);
+    assert_eq!(store.profile_display(), "work");
+    assert_eq!(store.connection(), active_before);
+    let saved = backend.config();
+    let work = saved
+        .profiles
+        .iter()
+        .find(|profile| profile.name == "work")
+        .unwrap();
+    assert_eq!(work.portal, "vpn.example.com");
+    assert_eq!(work.username, "");
+    assert_eq!(work.mode, ConnectMode::Portal);
+    let other = saved
+        .profiles
+        .iter()
+        .find(|profile| profile.name == "other")
+        .unwrap();
+    assert_eq!(other.portal, "edited.example.com");
+    assert_eq!(other.username, "bob");
+    assert_eq!(other.gateway, "gw2.example.com");
+    assert_eq!(other.mode, ConnectMode::Gateway);
+    assert_eq!(other.backend, "gpclient");
+    let reloaded = store.connection_for("other").unwrap();
+    assert_eq!(reloaded.portal, "edited.example.com");
+    assert_eq!(reloaded.username, "bob");
+}
+
+#[test]
+fn save_connection_for_the_active_profile_updates_the_connection_view() {
+    let (mut store, backend) = store(profile_config());
+    let mut edit = store.connection_for("work").unwrap();
+    edit.portal = "new.example.com".to_string();
+    edit.username = "alice".to_string();
+
+    store.save_connection_for("work", &edit).unwrap();
+
+    assert_eq!(store.revision(), 1);
+    assert_eq!(backend.saves(), 1);
+    assert_eq!(store.connection().portal, "new.example.com");
+    assert_eq!(store.connection().username, "alice");
+    assert_eq!(store.profile_display(), "work");
+    let saved = backend.config();
+    let work = saved.active_profile().unwrap();
+    assert_eq!(work.portal, "new.example.com");
+    assert_eq!(work.username, "alice");
+}
+
+#[test]
+fn save_connection_for_rejects_unknown_profiles_and_invalid_drafts_without_writing() {
+    let (mut store, backend) = store(profile_config());
+    let valid = store.connection_for("work").unwrap();
+
+    let error = store.save_connection_for("missing", &valid).unwrap_err();
+    assert!(error.contains("not found"), "{error}");
+
+    let mut invalid = valid;
+    invalid.portal = "https://".to_string();
+    invalid.mode = ConnectMode::Portal;
+    let error = store.save_connection_for("work", &invalid).unwrap_err();
+    assert!(error.contains("Portal cannot be empty"), "{error}");
+
+    assert_eq!(store.revision(), 0);
+    assert_eq!(backend.saves(), 0);
+    assert_eq!(store.connection().portal, "vpn.example.com");
+}

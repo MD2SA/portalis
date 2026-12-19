@@ -1,7 +1,3 @@
-//! Linux command execution with deadlines, process groups, and managed children.
-//!
-
-// No external `timeout`/`kill`: deadlines and group termination use Rust and native libc signals.
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
@@ -20,35 +16,29 @@ use crate::platform::{
     SpawnSpec, StdioConfig,
 };
 
-// A helper that inherited pipes can hold them open forever, so readers are detached after this
-// grace.
+// Detach pipe readers after a grace; a helper may hold inherited pipes open forever.
 const READER_GRACE: Duration = Duration::from_millis(250);
 const WRITER_GRACE: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// Linux [`CommandRunner`] based on `std::process::Command` and `libc`.
 #[derive(Debug, Clone)]
 pub struct LinuxCommandRunner {
     term_grace: Duration,
 }
 
 impl LinuxCommandRunner {
-    /// Default TERM-to-KILL grace period for timeouts and termination.
     pub const DEFAULT_TERM_GRACE: Duration = Duration::from_millis(500);
 
-    /// Create a runner with the default 500 ms TERM grace period.
     pub fn new() -> Self {
         Self {
             term_grace: Self::DEFAULT_TERM_GRACE,
         }
     }
 
-    /// Construct a runner with a custom TERM grace period (tests/lifecycle).
     pub fn with_term_grace(term_grace: Duration) -> Self {
         Self { term_grace }
     }
 
-    /// Check whether `program` is an executable file (or a bare name on the current process `PATH`).
     pub fn command_exists(&self, program: &Path) -> bool {
         command_exists(program)
     }
@@ -62,8 +52,7 @@ impl Default for LinuxCommandRunner {
 
 impl CommandRunner for LinuxCommandRunner {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, CommandError> {
-        // `run` sets LC_ALL=C unless overridden and uses its own process group so a timeout also
-        // stops descendants.
+        // Own process group so a timeout also stops descendants.
         let mut command = build_command(&spec.program, &spec.args, spec.cwd.as_deref(), &spec.env);
         command.stdin(match spec.stdin {
             StdioConfig::Null => Stdio::null(),
@@ -180,7 +169,6 @@ impl CommandRunner for LinuxCommandRunner {
     }
 }
 
-// Dropping terminates and reaps the child (and its group).
 pub struct LinuxChild {
     child: Option<Child>,
     pid: u32,
@@ -190,7 +178,6 @@ pub struct LinuxChild {
 }
 
 impl LinuxChild {
-    /// Wrap an already-spawned `std::process::Child` using the default grace.
     pub fn from_std_child(child: Child, grouped: bool) -> Self {
         Self::new(child, grouped, LinuxCommandRunner::DEFAULT_TERM_GRACE)
     }
@@ -248,9 +235,7 @@ impl ManagedChild for LinuxChild {
             return Ok(Some(status));
         }
         if self.grouped && matches!(proc_state_char(self.pid), Some('Z')) {
-            // The group leader exited but is still a zombie. Terminate any
-            // surviving background group members before reaping it, otherwise
-            // the pid/pgid could be recycled while helpers are still alive.
+            // Still a zombie: kill surviving group members before the pid/pgid can be recycled.
             return self.terminate();
         }
         self.reap_direct()
@@ -268,8 +253,7 @@ impl ManagedChild for LinuxChild {
             self.reaped = Some(status);
             return Ok(status);
         }
-        // Grouped wait polls try_wait so a zombie leader triggers group
-        // cleanup before reaping.
+        // Poll try_wait so a zombie leader triggers group cleanup before reaping.
         loop {
             if let Some(status) = self.try_wait()? {
                 return Ok(status);
@@ -293,8 +277,7 @@ impl ManagedChild for LinuxChild {
                 self.wait_until_zombie_or_gone(pid);
                 let _ = raw_signal_group(pid, Signal::Kill);
             } else if matches!(initial_state, Some('Z')) {
-                // Leader exited but is still a zombie: its pgid is still
-                // allocated, so kill surviving group members before reaping.
+                // Zombie leader still allocates the pgid, so kill surviving group members.
                 let _ = raw_signal_group(pid, Signal::Kill);
             }
         } else if !matches!(initial_state, Some('Z') | None) {
@@ -309,7 +292,6 @@ impl ManagedChild for LinuxChild {
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
         };
-        // Fallback if group signalling was unavailable or the leader survived.
         let _ = child.kill();
         let status = child.wait()?;
         self.reaped = Some(status);
@@ -368,8 +350,7 @@ fn build_command(
     command
 }
 
-// ETXTBSY: a concurrently forked child briefly inherits the write fd of a just-written script, so
-// exec can fail spuriously; it clears within milliseconds.
+// ETXTBSY: a forked child briefly inherits a just-written script's fd, so exec fails spuriously.
 fn spawn_retrying_text_busy(command: &mut Command) -> io::Result<Child> {
     const ETXTBSY: i32 = 26;
     const ATTEMPTS: u32 = 20;
@@ -457,7 +438,7 @@ fn spawn_stdin_writer(
     let (done_tx, done_rx) = mpsc::channel();
     thread::spawn(move || {
         let result = stdin.write_all(&input);
-        // Best-effort wipe of the internal copy (e.g. sudo password bytes).
+        // Best-effort wipe of sudo password bytes.
         input.fill(0);
         drop(stdin);
         let _ = done_tx.send(result);
@@ -482,15 +463,13 @@ fn collect_writer(writer_rx: Option<Receiver<io::Result<()>>>) -> Option<io::Err
     let rx = writer_rx?;
     match rx.recv_timeout(WRITER_GRACE) {
         Ok(Ok(())) => None,
-        // BrokenPipe means the child exited before consuming stdin; its exit
-        // status and stderr are more useful than the write error.
+        // BrokenPipe: the child exited before reading stdin; its status matters more.
         Ok(Err(error)) if error.kind() == io::ErrorKind::BrokenPipe => None,
         Ok(Err(error)) => Some(error),
         Err(_) => None,
     }
 }
 
-/// True when `program` is an executable file.
 pub fn command_exists(program: &Path) -> bool {
     if program.is_absolute() || program.components().count() > 1 {
         return is_executable_file(program);

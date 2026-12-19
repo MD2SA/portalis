@@ -1,5 +1,3 @@
-//! Linux platform facade and cached capability report.
-
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -17,7 +15,6 @@ use crate::platform::{
     ToolSource, Unavailable,
 };
 
-/// Resolution result for one tool in [`CapabilityReport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolReport {
     pub tool: ToolId,
@@ -25,23 +22,19 @@ pub struct ToolReport {
 }
 
 impl ToolReport {
-    /// True when the tool resolved to an executable.
     pub fn available(&self) -> bool {
         self.result.is_ok()
     }
 
-    /// Resolved executable path when available.
     pub fn path(&self) -> Option<&std::path::Path> {
         self.result.as_ref().ok().map(|tool| tool.path.as_path())
     }
 
-    /// Resolution source when available.
     pub fn source(&self) -> Option<ToolSource> {
         self.result.as_ref().ok().map(|tool| tool.source)
     }
 }
 
-/// Privilege adapter summary in [`CapabilityReport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivilegeReport {
     pub kind: PrivilegeKind,
@@ -49,14 +42,12 @@ pub struct PrivilegeReport {
     pub supports_password_auth: bool,
 }
 
-/// Service manager summary in [`CapabilityReport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceReport {
     pub backend: ServiceBackendKind,
     pub usable: bool,
 }
 
-/// Cacheable summary of the selected platform adapters and resolved paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityReport {
     pub os: &'static str,
@@ -76,12 +67,10 @@ pub struct CapabilityReport {
 }
 
 impl CapabilityReport {
-    /// Look up one tool's report.
     pub fn tool(&self, tool: ToolId) -> Option<&ToolReport> {
         self.tools.iter().find(|report| report.tool == tool)
     }
 
-    /// Available tools in [`ToolId::ALL`] order.
     pub fn available_tools(&self) -> Vec<ToolId> {
         self.tools
             .iter()
@@ -90,7 +79,6 @@ impl CapabilityReport {
             .collect()
     }
 
-    /// Multi-line diagnostics useful for error reports and logs.
     pub fn render_text(&self) -> String {
         let mut text = String::new();
         text.push_str(&format!("os: {}\n", self.os));
@@ -171,7 +159,6 @@ impl fmt::Display for CapabilityReport {
     }
 }
 
-/// Platform facade bundling the selected OS adapters.
 pub struct Platform {
     pub env: EnvSnapshot,
     pub tools: Arc<dyn ToolLocator>,
@@ -195,12 +182,10 @@ impl fmt::Debug for Platform {
 }
 
 impl Platform {
-    /// Detect runtime capabilities on Linux and build the platform facade.
     pub fn detect_linux() -> Self {
         Self::detect_linux_with_env(EnvSnapshot::from_process())
     }
 
-    /// Like [`Self::detect_linux`] but with an injected environment snapshot (avoids reading process-global environment in tests/embedding).
     pub fn detect_linux_with_env(env: EnvSnapshot) -> Self {
         let path_dirs = env.path_dirs();
         let tools: Arc<dyn ToolLocator> = Arc::new(LinuxToolLocator::new(env.clone(), path_dirs));
@@ -222,7 +207,6 @@ impl Platform {
         }
     }
 
-    /// Build a platform facade from explicitly injected adapters (tests and embedding).
     #[allow(
         clippy::too_many_arguments,
         reason = "one argument per injectable adapter"
@@ -252,12 +236,10 @@ impl Platform {
         }
     }
 
-    /// Cached capability summary for diagnostics and error reports.
     pub fn capabilities(&self) -> &CapabilityReport {
         self.report.get_or_init(|| self.build_capabilities())
     }
 
-    /// Owned clone of [`Self::capabilities`].
     pub fn capability_report(&self) -> CapabilityReport {
         self.capabilities().clone()
     }

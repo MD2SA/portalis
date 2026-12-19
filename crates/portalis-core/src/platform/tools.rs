@@ -1,6 +1,5 @@
 use super::*;
 
-/// External programs the platform layer can resolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ToolId {
     Gpclient,
@@ -17,7 +16,6 @@ pub enum ToolId {
 }
 
 impl ToolId {
-    /// Every known tool, in stable order.
     pub const ALL: [ToolId; 11] = [
         ToolId::Gpclient,
         ToolId::Gpauth,
@@ -65,7 +63,6 @@ impl ToolId {
     }
 }
 
-/// Where a resolved executable was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
     Override,
@@ -74,7 +71,6 @@ pub enum ToolSource {
 }
 
 impl ToolSource {
-    /// Stable lowercase name for diagnostics.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Override => "override",
@@ -90,14 +86,12 @@ impl fmt::Display for ToolSource {
     }
 }
 
-/// An executable resolved to an absolute path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedTool {
     pub path: PathBuf,
     pub source: ToolSource,
 }
 
-/// Why a tool could not be resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnavailableReason {
     NotFound { searched: Vec<PathBuf> },
@@ -108,7 +102,6 @@ pub enum UnavailableReason {
     Io { path: PathBuf, detail: String },
 }
 
-/// A typed tool lookup failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unavailable {
     pub tool: ToolId,
@@ -177,8 +170,7 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-// Overrides must be absolute executable files; PATH wins over fallback dirs, and the environment
-// is treated as immutable after construction.
+// Overrides must be absolute executables; PATH wins over fallback dirs; env is immutable.
 pub trait ToolLocator: Send + Sync {
     fn resolve(&self, tool: ToolId) -> Result<ResolvedTool, Unavailable>;
 

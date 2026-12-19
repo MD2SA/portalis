@@ -1,6 +1,5 @@
 use super::*;
 
-/// Parsed state from `/proc/<pid>/stat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessState {
     Running,
@@ -23,13 +22,11 @@ impl ProcessState {
         }
     }
 
-    /// False for zombie/dead processes; those no longer run user code.
     pub fn is_alive(self) -> bool {
         !matches!(self, Self::Zombie | Self::Dead)
     }
 }
 
-/// Snapshot of one process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessInfo {
     pub pid: u32,
@@ -39,8 +36,7 @@ pub struct ProcessInfo {
     pub argv: Vec<String>,
 }
 
-// `start_ticks` with `pid` identifies one instance, so a recycled PID never matches an older
-// process.
+// `start_ticks` with `pid` identifies one instance, so a recycled PID never matches an older one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessLineage {
     pub pid: u32,
@@ -50,7 +46,6 @@ pub struct ProcessLineage {
     pub start_ticks: u64,
 }
 
-/// Typed failure from process inspection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessError {
     NotFound {
@@ -98,7 +93,6 @@ impl fmt::Display for ProcessError {
 
 impl std::error::Error for ProcessError {}
 
-/// Platform process inspection (Linux: procfs).
 pub trait ProcessInspector: Send + Sync {
     fn inspect(&self, pid: u32) -> Result<ProcessInfo, ProcessError>;
 
@@ -123,14 +117,12 @@ pub trait ProcessInspector: Send + Sync {
     }
 }
 
-/// Portable signal set used by process control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Signal {
     Term,
     Kill,
 }
 
-/// Typed failure from sending a signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignalError {
     InvalidTarget {
@@ -177,7 +169,6 @@ impl fmt::Display for SignalError {
 
 impl std::error::Error for SignalError {}
 
-/// Native process signalling (no external `kill` command).
 pub trait ProcessControl: Send + Sync {
     // `pid <= 1` is refused; ESRCH is benign.
     fn signal_pid(&self, pid: u32, signal: Signal) -> Result<(), SignalError>;

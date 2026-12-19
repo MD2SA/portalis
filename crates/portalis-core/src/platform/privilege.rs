@@ -1,6 +1,5 @@
 use super::*;
 
-/// Privilege broker implementation family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrivilegeKind {
     Sudo,
@@ -9,7 +8,6 @@ pub enum PrivilegeKind {
 }
 
 impl PrivilegeKind {
-    /// Stable lowercase name for diagnostics.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Sudo => "sudo",
@@ -25,7 +23,6 @@ impl fmt::Display for PrivilegeKind {
     }
 }
 
-/// Typed failure from privilege elevation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivilegeError {
     CredentialsRequired {
@@ -53,7 +50,6 @@ pub enum PrivilegeError {
 }
 
 impl PrivilegeError {
-    /// Human-readable error message without secrets.
     pub fn message(&self) -> &str {
         match self {
             Self::CredentialsRequired { message }
@@ -75,8 +71,7 @@ impl fmt::Display for PrivilegeError {
 
 impl std::error::Error for PrivilegeError {}
 
-// Programs must be resolved absolute paths so narrow sudoers rules match; only `authenticate`
-// sends a password (on stdin, never logged).
+// Programs must be absolute so narrow sudoers rules match; only `authenticate` sends a password.
 pub trait PrivilegeBroker: Send + Sync {
     fn kind(&self) -> PrivilegeKind;
 
@@ -84,7 +79,7 @@ pub trait PrivilegeBroker: Send + Sync {
 
     fn supports_password_auth(&self) -> bool;
 
-    // Callers zero the slice afterwards; implementations must not log it or put it in errors.
+    // Callers zero the slice afterwards; never log it or put it in errors.
     fn authenticate(&self, password: &[u8]) -> Result<(), PrivilegeError>;
 
     fn run_privileged(

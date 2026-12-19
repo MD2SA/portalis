@@ -1,6 +1,3 @@
-//! Service manager adapters for systemd, OpenRC and runit.
-//!
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -17,7 +14,6 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// systemd adapter (`systemctl --user` for Gpa, system `systemctl` for Gpd).
 pub struct SystemdServiceManager {
     runner: Arc<dyn CommandRunner>,
     systemctl: PathBuf,
@@ -25,7 +21,6 @@ pub struct SystemdServiceManager {
 }
 
 impl SystemdServiceManager {
-    /// Create a systemd adapter using a resolved `systemctl` path.
     pub fn new(runner: Arc<dyn CommandRunner>, systemctl: PathBuf) -> Self {
         Self {
             runner,
@@ -38,7 +33,6 @@ impl SystemdServiceManager {
         &self.systemctl
     }
 
-    /// Probe the user manager bus once and cache the result.
     pub fn is_usable(&self) -> bool {
         *self.usable.get_or_init(|| self.probe_bus())
     }
@@ -155,14 +149,12 @@ impl ServiceManager for SystemdServiceManager {
     }
 }
 
-/// OpenRC adapter for system services (`rc-service gpd status/start/stop`).
 pub struct OpenRcServiceManager {
     runner: Arc<dyn CommandRunner>,
     rc_service: PathBuf,
 }
 
 impl OpenRcServiceManager {
-    /// Create an OpenRC adapter using a resolved `rc-service` path.
     pub fn new(runner: Arc<dyn CommandRunner>, rc_service: PathBuf) -> Self {
         Self { runner, rc_service }
     }
@@ -245,14 +237,12 @@ impl OpenRcServiceManager {
     }
 }
 
-/// runit adapter for system services (`sv status/start/stop gpd`).
 pub struct RunitServiceManager {
     runner: Arc<dyn CommandRunner>,
     sv: PathBuf,
 }
 
 impl RunitServiceManager {
-    /// Create a runit adapter using a resolved `sv` path.
     pub fn new(runner: Arc<dyn CommandRunner>, sv: PathBuf) -> Self {
         Self { runner, sv }
     }
@@ -333,20 +323,17 @@ impl ServiceManager for RunitServiceManager {
     }
 }
 
-/// Fallback when no service manager is selected/usable.
 pub struct NoServiceManager {
     guidance: String,
 }
 
 impl NoServiceManager {
-    /// Create a fallback manager with guidance for Unsupported errors.
     pub fn new(guidance: impl Into<String>) -> Self {
         Self {
             guidance: guidance.into(),
         }
     }
 
-    /// Guidance explaining why service management is unavailable.
     pub fn guidance(&self) -> &str {
         &self.guidance
     }
@@ -395,7 +382,6 @@ impl ServiceManager for NoServiceManager {
     }
 }
 
-/// Select a service manager based on `PORTALIS_SERVICE_MANAGER` and runtime probes.
 pub fn detect_service_manager(
     env: &EnvSnapshot,
     locator: &dyn ToolLocator,
@@ -509,7 +495,7 @@ fn select_runit(
     }
 }
 
-// Unrecognized output yields `None` so failure text is never mistaken for Active.
+// Unrecognized output is None so failure text is never mistaken for Active.
 pub fn parse_systemctl_is_active(text: &str) -> Option<ServiceState> {
     let first = text.lines().next()?.trim().to_ascii_lowercase();
     match first.as_str() {
@@ -522,7 +508,6 @@ pub fn parse_systemctl_is_active(text: &str) -> Option<ServiceState> {
     }
 }
 
-/// Parse OpenRC `rc-service <name> status` output (best effort).
 pub fn parse_openrc_status(success: bool, text: &str) -> ServiceState {
     let lower = text.to_ascii_lowercase();
     if lower.contains("stopped")
@@ -543,7 +528,6 @@ pub fn parse_openrc_status(success: bool, text: &str) -> ServiceState {
     }
 }
 
-/// Parse runit `sv status <name>` output (best effort).
 pub fn parse_runit_status(success: bool, text: &str) -> ServiceState {
     let mut saw_inactive = false;
     for line in text.lines() {
@@ -563,7 +547,7 @@ pub fn parse_runit_status(success: bool, text: &str) -> ServiceState {
         return ServiceState::Inactive;
     }
     if !success {
-        // `sv status` exits nonzero for stopped/not-running services.
+        // `sv status` exits nonzero for stopped services.
         ServiceState::Inactive
     } else {
         ServiceState::Unknown

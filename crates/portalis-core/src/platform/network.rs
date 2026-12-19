@@ -1,13 +1,11 @@
 use super::*;
 
-/// IPv4 address on a `tun<digits>` interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TunnelAddress {
     pub interface: String,
     pub address: std::net::Ipv4Addr,
 }
 
-/// Typed failure from network probing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkError {
     Unsupported {
@@ -41,7 +39,6 @@ impl fmt::Display for NetworkError {
 
 impl std::error::Error for NetworkError {}
 
-/// Network interface probe (Linux: `getifaddrs`; no `ip` binary required).
 pub trait NetworkProbe: Send + Sync {
     fn list_tunnel_addresses(&self) -> Result<Vec<TunnelAddress>, NetworkError>;
 

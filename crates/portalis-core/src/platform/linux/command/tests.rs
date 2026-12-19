@@ -108,8 +108,6 @@ fn run_supports_cwd_and_piped_stdin() {
         .unwrap();
     assert_eq!(piped.stdout_lossy(), "secret cookie\n");
 
-    // A child exiting before reading stdin produces EPIPE, which is
-    // ignored in favour of its real exit status.
     let early_exit = runner
         .run(
             &CommandSpec::new("/bin/sh")

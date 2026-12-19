@@ -1,6 +1,5 @@
 use super::*;
 
-/// Standard stream configuration for [`CommandSpec::stdin`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StdioConfig {
     #[default]
@@ -9,17 +8,14 @@ pub enum StdioConfig {
     Inherit,
 }
 
-/// Specification for a bounded, captured command run.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
-    /// Environment additions/overrides on top of the inherited environment.
     pub env: BTreeMap<OsString, OsString>,
     pub timeout: Duration,
     pub stdin: StdioConfig,
-    /// Bytes written to stdin when `stdin == StdioConfig::Piped`.
     pub input: Vec<u8>,
 }
 
@@ -44,10 +40,8 @@ impl fmt::Debug for CommandSpec {
 }
 
 impl CommandSpec {
-    /// Default deadline used by [`Self::new`].
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-    /// Start building a command with inherited environment, null stdin and a 30-second deadline.
     pub fn new(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
@@ -60,7 +54,6 @@ impl CommandSpec {
         }
     }
 
-    /// Override the deadline enforced by [`CommandRunner::run`].
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
@@ -90,13 +83,11 @@ impl CommandSpec {
         self
     }
 
-    /// Configure stdin (stdout/stderr are always captured by `run`).
     pub fn stdio(mut self, stdin: StdioConfig) -> Self {
         self.stdin = stdin;
         self
     }
 
-    /// Set stdin to [`StdioConfig::Piped`] and provide the bytes to write.
     pub fn input(mut self, input: impl Into<Vec<u8>>) -> Self {
         self.stdin = StdioConfig::Piped;
         self.input = input.into();
@@ -104,7 +95,6 @@ impl CommandSpec {
     }
 }
 
-/// Destination for one standard stream of a spawned child.
 #[derive(Debug, Default)]
 pub enum SpawnStdio {
     #[default]
@@ -116,7 +106,6 @@ pub enum SpawnStdio {
 }
 
 impl SpawnStdio {
-    /// Convert to a `std::process::Stdio`, duplicating a file descriptor when a file target is configured.
     pub fn to_stdio(&self) -> io::Result<Stdio> {
         match self {
             Self::Null => Ok(Stdio::null()),
@@ -133,16 +122,13 @@ impl From<File> for SpawnStdio {
     }
 }
 
-/// Options for spawning a child process.
 #[derive(Debug)]
 pub struct SpawnOptions {
-    /// Start the child as the leader of a new process group.
     pub process_group: bool,
     pub stdin: SpawnStdio,
     pub stdout: SpawnStdio,
     pub stderr: SpawnStdio,
     pub cwd: Option<PathBuf>,
-    /// Environment additions/overrides on top of the inherited environment.
     pub env: BTreeMap<OsString, OsString>,
 }
 
@@ -160,30 +146,25 @@ impl Default for SpawnOptions {
 }
 
 impl SpawnOptions {
-    /// Default options: null stdio, no new process group.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Spawn as a new process-group leader (used for group termination).
     pub fn process_group(mut self, process_group: bool) -> Self {
         self.process_group = process_group;
         self
     }
 
-    /// Configure child stdin.
     pub fn stdin(mut self, stdio: SpawnStdio) -> Self {
         self.stdin = stdio;
         self
     }
 
-    /// Configure child stdout.
     pub fn stdout(mut self, stdio: SpawnStdio) -> Self {
         self.stdout = stdio;
         self
     }
 
-    /// Configure child stderr.
     pub fn stderr(mut self, stdio: SpawnStdio) -> Self {
         self.stderr = stdio;
         self
@@ -200,7 +181,6 @@ impl SpawnOptions {
     }
 }
 
-/// Specification for a long-lived child process.
 #[derive(Debug)]
 pub struct SpawnSpec {
     pub program: PathBuf,
@@ -209,7 +189,6 @@ pub struct SpawnSpec {
 }
 
 impl SpawnSpec {
-    /// Start building a spawned child with default [`SpawnOptions`].
     pub fn new(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
@@ -218,7 +197,6 @@ impl SpawnSpec {
         }
     }
 
-    /// Build a full spec from program, arguments and options.
     pub fn from_parts(
         program: impl Into<PathBuf>,
         args: impl IntoIterator<Item = impl Into<OsString>>,
@@ -245,25 +223,21 @@ impl SpawnSpec {
         self
     }
 
-    /// Spawn as a new process-group leader.
     pub fn process_group(mut self, process_group: bool) -> Self {
         self.options.process_group = process_group;
         self
     }
 
-    /// Configure child stdin.
     pub fn stdin(mut self, stdio: SpawnStdio) -> Self {
         self.options.stdin = stdio;
         self
     }
 
-    /// Configure child stdout.
     pub fn stdout(mut self, stdio: SpawnStdio) -> Self {
         self.options.stdout = stdio;
         self
     }
 
-    /// Configure child stderr.
     pub fn stderr(mut self, stdio: SpawnStdio) -> Self {
         self.options.stderr = stdio;
         self
@@ -280,7 +254,6 @@ impl SpawnSpec {
     }
 }
 
-/// Captured result of a command that exited before its deadline.
 #[derive(Debug, Clone)]
 pub struct CommandOutput {
     pub status: ExitStatus,
@@ -293,7 +266,6 @@ impl CommandOutput {
         self.status.success()
     }
 
-    /// Exit code, or `None` when terminated by a signal.
     pub fn code(&self) -> Option<i32> {
         self.status.code()
     }
@@ -313,7 +285,6 @@ impl CommandOutput {
     }
 }
 
-/// Typed failure from [`CommandRunner`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandError {
     Timeout {
@@ -361,7 +332,6 @@ impl CommandError {
         }
     }
 
-    /// Partial stderr captured before a timeout; empty for other variants.
     pub fn stderr_lossy(&self) -> String {
         match self {
             Self::Timeout { stderr, .. } => String::from_utf8_lossy(stderr).into_owned(),
@@ -406,7 +376,6 @@ impl fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
-// Dropping terminates and reaps so a tunnel cannot be orphaned.
 pub trait ManagedChild: Send {
     fn pid(&self) -> u32;
 
@@ -424,8 +393,6 @@ pub trait ManagedChild: Send {
 
     fn is_grouped(&self) -> bool;
 
-    /// Ask the child to stop gracefully through its control channel.
-    /// Returns true when the request was delivered; default: unsupported.
     fn request_stop(&mut self) -> bool {
         false
     }
@@ -455,7 +422,6 @@ pub trait ManagedChild: Send {
     }
 }
 
-/// Runs and spawns external commands without a shell.
 pub trait CommandRunner: Send + Sync {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, CommandError>;
 

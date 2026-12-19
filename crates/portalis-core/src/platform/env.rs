@@ -1,6 +1,5 @@
 use super::*;
 
-/// Snapshot of environment variables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvSnapshot {
     vars: BTreeMap<OsString, OsString>,
@@ -11,7 +10,6 @@ impl EnvSnapshot {
         Self::default()
     }
 
-    /// Copy of the current process environment.
     pub fn from_process() -> Self {
         Self {
             vars: std::env::vars_os().collect(),
@@ -46,7 +44,6 @@ impl EnvSnapshot {
         self.get(key).filter(|value| !value.is_empty())
     }
 
-    /// Directories from `PATH`, preserving order. Empty entries are skipped.
     pub fn path_dirs(&self) -> Vec<PathBuf> {
         let Some(path) = self.get("PATH") else {
             return Vec::new();

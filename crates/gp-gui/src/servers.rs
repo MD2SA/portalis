@@ -1,17 +1,17 @@
-//! Servers window: the saved server profiles, activation and profile CRUD.
+//! Server profiles: saved servers, activation and profile CRUD.
 //!
+//! Rendered inside Settings rather than in its own window.
 
-// Edits are refused while connected (only Home's established-tunnel flag is observable);
-// activation applies to the next connection.
+// Edits are refused while connected (Home's established-tunnel state is observable
+// through the shared Home entity); activation applies to the next connection.
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Render, Stateful, Subscription, TextRun, Window,
+    KeyDownEvent, MouseButton, Stateful, Subscription, TextRun, Window,
 };
 use portalis_vpn::config::{Config, ConnectMode};
 
 use crate::config::{ConfigStore, LAST_PROFILE_ERROR};
-use crate::home::HomeView;
 use crate::text_field::{scroll_offset_for_caret, TextField, CARET_WIDTH};
 use crate::theme;
 use crate::ui;
@@ -34,25 +34,26 @@ const EDITOR_FIELD_WIDTH: f32 = 380.0;
 
 pub struct ServersView {
     store: Entity<ConfigStore>,
-    home: Entity<HomeView>,
     notice: Option<Notice>,
     dialog: Option<Dialog>,
     dialog_focus: FocusHandle,
     _store_subscription: Subscription,
-    _home_subscription: Subscription,
+    _home_subscription: Option<Subscription>,
 }
 
 impl ServersView {
-    pub fn new(store: Entity<ConfigStore>, home: Entity<HomeView>, cx: &mut Context<Self>) -> Self {
-        // Both entities can change while this window is open: Settings saves,
-        // another Servers window activates a profile, or the tunnel connects.
+    pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
+        // The store and Home can change while Settings is open: Settings saves,
+        // a profile is activated, or the tunnel connects.
         let store_subscription = cx.observe(&store, |_, _, cx| cx.notify());
-        let home_subscription = cx.observe(&home, |_, _, cx| cx.notify());
+        let home = cx
+            .try_global::<crate::HomeHandle>()
+            .map(|handle| handle.0.clone());
+        let home_subscription = home.map(|home| cx.observe(&home, |_, _, cx| cx.notify()));
         let dialog_focus = cx.focus_handle();
 
         Self {
             store,
-            home,
             notice: None,
             dialog: None,
             dialog_focus,
@@ -60,10 +61,13 @@ impl ServersView {
             _home_subscription: home_subscription,
         }
     }
-}
 
-impl Render for ServersView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn connected(&self, cx: &App) -> bool {
+        cx.try_global::<crate::HomeHandle>()
+            .is_some_and(|handle| handle.0.read(cx).is_connected())
+    }
+
+    pub(crate) fn body(&mut self, cx: &mut Context<Self>) -> Div {
         if let Some(Dialog::Editor(form)) = self.dialog.as_mut() {
             form.ensure_focus(cx);
         }
@@ -72,10 +76,11 @@ impl Render for ServersView {
             let store = self.store.read(cx);
             ServerEntry::from_config(store.config())
         };
-        let connected = self.home.read(cx).is_connected();
+        let connected = self.connected(cx);
         let notice = self.notice.clone();
+        let add = self.add_button("servers-add", connected, cx);
 
-        let body: AnyElement = if entries.is_empty() {
+        let list: AnyElement = if entries.is_empty() {
             self.empty_state(connected, cx).into_any_element()
         } else {
             let rows: Vec<AnyElement> = entries
@@ -83,53 +88,48 @@ impl Render for ServersView {
                 .enumerate()
                 .map(|(index, entry)| self.row(entry, index, cx).into_any_element())
                 .collect();
-
             div()
-                .id("servers-scroll")
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .scrollbar_width(px(6.0))
-                .pt(px(14.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .pb(px(4.0))
-                        .children(rows),
-                )
+                .gap(px(8.0))
+                .children(rows)
                 .into_any_element()
         };
 
-        let overlay = self.dialog_overlay(window, cx);
-
         div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .bg(theme::bg())
-            .font_family(theme::FONT_UI)
-            .text_size(px(12.0))
-            .text_color(theme::text())
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .size_full()
-                    .px(px(20.0))
-                    .pt(px(16.0))
-                    .pb(px(14.0))
-                    .child(self.header(connected, cx))
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(ui::section_heading(
+                                "Saved servers",
+                                "Select a profile to make it active for the next connection.",
+                            ))
+                            .child(add),
+                    )
                     .when_some(notice, |this, notice| {
                         this.child(Self::notice_banner(&notice))
                     })
-                    .child(body)
-                    .child(self.footer(connected, cx)),
+                    .child(list),
             )
-            .when_some(overlay, |this, overlay| this.child(overlay))
+            .child(self.status_line(connected))
+    }
+
+    pub(crate) fn overlay(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if let Some(Dialog::Editor(form)) = self.dialog.as_mut() {
+            form.ensure_focus(cx);
+        }
+        self.dialog_overlay(window, cx)
     }
 }
 

@@ -141,46 +141,48 @@ impl SettingsView {
         apply: fn(&mut SettingsView, T),
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(3.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::bg())
-            .children(options.iter().enumerate().map(|(index, (value, label))| {
-                let value = *value;
-                let active = value == selected;
-                div()
-                    .id(gpui::ElementId::named_usize(id_prefix, index))
-                    .h(px(24.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .text_size(px(10.5))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .when(active, |this| {
-                        this.bg(theme::accent_soft()).text_color(theme::accent())
-                    })
-                    .when(!active, |this| {
-                        this.text_color(theme::muted()).hover(|this| {
-                            this.bg(theme::surface_raised()).text_color(theme::text())
-                        })
-                    })
-                    .child(*label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        window.blur(cx);
-                        apply(this, value);
-                        this.feedback = None;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            }))
+        ui::segmented(id_prefix, options, selected, cx, move |this, value, _| {
+            apply(this, value);
+            this.feedback = None;
+        })
+    }
+
+    pub(super) fn on_off(
+        &self,
+        id_prefix: &'static str,
+        value: bool,
+        cx: &mut Context<Self>,
+        apply: impl Fn(&mut SettingsView, bool, &mut Context<SettingsView>) + 'static,
+    ) -> Div {
+        ui::segmented(id_prefix, &[(false, "Off"), (true, "On")], value, cx, apply)
+    }
+
+    pub(super) fn feedback_banner(&self) -> Option<Div> {
+        let feedback = self.feedback.as_ref()?;
+        let tone = feedback.tone();
+        Some(
+            div()
+                .mb(px(18.0))
+                .px(px(12.0))
+                .py(px(9.0))
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(tone.alpha(0.30))
+                .bg(tone.alpha(0.08))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(ui::dot(5.0, tone))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(11.0))
+                        .line_height(px(16.0))
+                        .text_color(tone)
+                        .child(feedback.message.clone()),
+                ),
+        )
     }
 
     pub(super) fn field_control(
@@ -223,7 +225,10 @@ impl SettingsView {
         apply: fn(&mut SettingsView, bool),
         cx: &mut Context<Self>,
     ) -> Div {
-        self.selector(id_prefix, &[(false, "Off"), (true, "On")], value, apply, cx)
+        self.on_off(id_prefix, value, cx, move |this, value, _| {
+            apply(this, value);
+            this.feedback = None;
+        })
     }
 
     pub(super) fn note(&self, tone: Hsla, title: &'static str, body: String) -> Div {

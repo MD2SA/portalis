@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Field {
     Portal,
     Username,
@@ -19,7 +19,7 @@ pub(super) enum Field {
 }
 
 impl Field {
-    const ALL: [Field; 14] = [
+    pub(super) const ALL: [Field; 14] = [
         Field::Portal,
         Field::Username,
         Field::Gateway,

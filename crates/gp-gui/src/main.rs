@@ -15,16 +15,15 @@ mod worker;
 
 use gpui::prelude::*;
 use gpui::{
-    px, size, App, Bounds, Entity, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions,
+    px, size, App, Bounds, Entity, Global, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 use gpui_platform::application;
 
 use crate::config::ConfigStore;
 use crate::home::HomeView;
 use crate::logs::{LogStore, LogsView};
-use crate::servers::ServersView;
-use crate::settings::SettingsView;
+use crate::settings::{SettingsSection, SettingsView};
 
 const HOME_WIDTH: f32 = 360.0;
 const HOME_HEIGHT: f32 = 500.0;
@@ -34,11 +33,23 @@ const LOGS_WIDTH: f32 = 900.0;
 const LOGS_HEIGHT: f32 = 600.0;
 const LOGS_MIN_WIDTH: f32 = 680.0;
 const LOGS_MIN_HEIGHT: f32 = 420.0;
-const SETTINGS_MIN_WIDTH: f32 = 1000.0;
-const SETTINGS_MIN_HEIGHT: f32 = 700.0;
-const SERVERS_WIDTH: f32 = 520.0;
-const SERVERS_HEIGHT: f32 = 620.0;
+const SETTINGS_MIN_WIDTH: f32 = 820.0;
+const SETTINGS_MIN_HEIGHT: f32 = 560.0;
 const APP_ID: &str = "portalis";
+
+/// Shared Home entity so Settings can observe tunnel state without another argument.
+#[derive(Clone)]
+pub(crate) struct HomeHandle(pub(crate) Entity<HomeView>);
+
+impl Global for HomeHandle {}
+
+#[derive(Default)]
+struct SettingsWindow {
+    handle: Option<WindowHandle<SettingsView>>,
+    opening: bool,
+}
+
+impl Global for SettingsWindow {}
 
 fn window_options(
     cx: &App,
@@ -67,6 +78,7 @@ fn window_options(
 }
 
 pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
+    cx.set_global(HomeHandle(home.clone()));
     let options = window_options(
         cx,
         HOME_WIDTH,
@@ -102,6 +114,36 @@ pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
 }
 
 pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
+    open_settings_at(cx, store, SettingsSection::General);
+}
+
+pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section: SettingsSection) {
+    if let Some(handle) = cx
+        .try_global::<SettingsWindow>()
+        .and_then(|window| window.handle)
+    {
+        if handle
+            .update(cx, |view, window, cx| {
+                view.show_section(section, cx);
+                window.activate_window();
+            })
+            .is_ok()
+        {
+            cx.activate(true);
+            return;
+        }
+    }
+    if cx
+        .try_global::<SettingsWindow>()
+        .is_some_and(|window| window.opening)
+    {
+        return;
+    }
+    cx.set_global(SettingsWindow {
+        handle: None,
+        opening: true,
+    });
+
     let options = window_options(
         cx,
         SETTINGS_WIDTH,
@@ -111,8 +153,8 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
         "portalis Settings",
         true,
     );
-    cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| SettingsView::new(store, cx));
+    let task = cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| SettingsView::new(store, section, cx));
         let close_view = view.downgrade();
         window.on_window_should_close(cx, move |_window, cx| {
             close_view
@@ -120,24 +162,32 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
                 .unwrap_or(true)
         });
         view
+    });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| match result {
+            Ok(handle) => {
+                cx.set_global(SettingsWindow {
+                    handle: Some(handle),
+                    opening: false,
+                });
+            }
+            Err(error) => {
+                eprintln!("portalis: could not open settings window: {error:#}");
+                cx.set_global(SettingsWindow {
+                    handle: None,
+                    opening: false,
+                });
+            }
+        });
     })
-    .detach_and_log_err(cx);
+    .detach();
 }
 
+#[allow(dead_code)]
 pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entity<HomeView>) {
-    let options = window_options(
-        cx,
-        SERVERS_WIDTH,
-        SERVERS_HEIGHT,
-        SERVERS_WIDTH,
-        SERVERS_HEIGHT,
-        "portalis Servers",
-        false,
-    );
-    cx.open_window(options, move |_, cx| {
-        cx.new(|cx| ServersView::new(store, home, cx))
-    })
-    .detach_and_log_err(cx);
+    cx.set_global(HomeHandle(home));
+    open_settings_at(cx, store, SettingsSection::Servers);
 }
 
 pub(crate) fn open_logs(cx: &mut App, logs: Entity<LogStore>) {

@@ -143,6 +143,15 @@ impl SettingsView {
     }
 
     pub(super) fn general_page(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
+            .child(crate::desktop::settings_ui::card(cx))
+            .child(self.session_card(cx))
+    }
+
+    pub(super) fn privileges_page(&self, cx: &mut Context<Self>) -> Div {
         let config_path = portalis_vpn::config::Config::path()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "Config directory unavailable".to_string());
@@ -157,11 +166,11 @@ impl SettingsView {
                     .flex_col()
                     .child(ui::section_heading(
                         "Privileges",
-                        "How Portalis starts gpclient with root privileges.",
+                        "How Portalis connects with administrator privileges.",
                     ))
                     .child(ui::card(vec![ui::setting_row(
                         "Connect without a password",
-                        "Packaged installs connect without a password through the Portalis helper.",
+                        "Connect through the Portalis helper instead of asking for a password.",
                         self.passwordless_control(cx),
                         true,
                     )
@@ -178,7 +187,7 @@ impl SettingsView {
                     .child(ui::card(vec![
                         ui::setting_row(
                             "Logs",
-                            "Browse engine and backend output, search, copy or export with secrets redacted.",
+                            "View engine and backend output, search, copy or export with secrets redacted.",
                             div()
                                 .id("diagnostics-open-logs")
                                 .h(px(28.0))
@@ -257,7 +266,7 @@ impl SettingsView {
                         .into_any_element(),
                         ui::setting_row(
                             "User",
-                            "Optional username passed to the selected backend.",
+                            "Optional username used when connecting.",
                             self.text_input(Field::Username, 300.0, window, cx),
                             false,
                         )
@@ -314,7 +323,7 @@ impl SettingsView {
                         .into_any_element(),
                         ui::setting_row(
                             "Backend",
-                            "Backend preference used by portalis. Auto prefers the official CLI.",
+                            "Which connection tool to use. Auto prefers the official CLI.",
                             self.selector(
                                 "connection-backend",
                                 &[
@@ -390,14 +399,11 @@ impl SettingsView {
 
     pub(super) fn hip_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         self.editable_page(
-            (
-                "Host Information Profile",
-                "Saved on the current profile and passed to gpclient connect.",
-            ),
+            ("Host Information Profile", "Saved on the current profile."),
             vec![
                 ui::setting_row(
                     "Send HIP report",
-                    "Submit a HIP report when the gateway asks for device posture (--hip).",
+                    "Submit a device posture report when the gateway asks.",
                     self.toggle(
                         "hip-enabled",
                         self.form.hip,
@@ -409,7 +415,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "HIP script",
-                    "Optional custom executable (absolute path). It runs as your user, not root.",
+                    "Optional executable (absolute path). It runs as your user, not root.",
                     self.field_control(Field::HipScript, 320.0, window, cx),
                     true,
                 )
@@ -422,7 +428,7 @@ impl SettingsView {
         let auth_method = self.form.auth_method;
         let mut rows = vec![ui::setting_row(
             "Sign-in method",
-            "How you sign in to the portal: browser single sign-on, or a username and password typed in portalis.",
+            "Sign in through your browser, or with a username and password.",
             self.selector(
                 "auth-method",
                 &[
@@ -440,7 +446,7 @@ impl SettingsView {
             rows.push(
                 ui::setting_row(
                     "Browser",
-                    "Browser that opens for single sign-on (--browser).",
+                    "Browser that opens for single sign-on.",
                     self.selector(
                         "auth-browser",
                         &[
@@ -461,28 +467,28 @@ impl SettingsView {
         rows.extend([
             ui::setting_row(
                 "Client certificate",
-                "PKCS#12 (.p12/.pfx) bundle or PEM certificate (--certificate).",
+                "PKCS#12 (.p12/.pfx) bundle or PEM certificate.",
                 self.field_control(Field::Certificate, 320.0, window, cx),
                 false,
             )
             .into_any_element(),
             ui::setting_row(
                 "Private key",
-                "Separate PEM key for a PEM certificate (--sslkey). Leave empty for PKCS#12.",
+                "Separate PEM key for a PEM certificate. Leave empty for PKCS#12.",
                 self.field_control(Field::SslKey, 320.0, window, cx),
                 false,
             )
             .into_any_element(),
             ui::setting_row(
                 "Client version",
-                "GlobalProtect version reported to the server (--client-version).",
+                "GlobalProtect version reported to the server.",
                 self.field_control(Field::ClientVersion, 220.0, window, cx),
                 true,
             )
             .into_any_element(),
             ui::setting_row(
                 "Fix OpenSSL renegotiation",
-                "Work around 'unsafe legacy renegotiation' errors on older servers (--fix-openssl).",
+                "Work around 'unsafe legacy renegotiation' errors on older servers.",
                 self.toggle(
                     "auth-fix-openssl",
                     self.form.fix_openssl,
@@ -496,7 +502,7 @@ impl SettingsView {
         self.editable_page(
             (
                 "Client identity",
-                "Passed to both gpauth and gpclient for the current profile.",
+                "Used for sign-in and the VPN connection on this profile.",
             ),
             rows,
         )
@@ -527,7 +533,7 @@ impl SettingsView {
             ),
             vec![ui::setting_row(
                 "Ignore TLS errors",
-                "Accept invalid or untrusted server certificates (--ignore-tls-errors). Unsafe.",
+                "Accept invalid or untrusted server certificates. Unsafe.",
                 self.toggle(
                     "tls-ignore-errors",
                     ignoring,
@@ -634,40 +640,40 @@ impl SettingsView {
             .flex_col()
             .child(ui::section_heading(
                 "Tunnel options",
-                "OpenConnect settings passed to gpclient connect for this profile. Empty uses the default.",
+                "OpenConnect settings for this profile. Empty fields use the default.",
             ))
             .child(ui::card(vec![
                 ui::setting_row(
                     "MTU",
-                    "Request this MTU from the server (--mtu, 576–9000).",
+                    "Request this MTU from the server (576–9000).",
                     self.field_control(Field::Mtu, 120.0, window, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "DPD interval",
-                    "Force dead peer detection every N seconds (--force-dpd).",
+                    "Check that the server is still reachable every N seconds.",
                     self.field_control(Field::DpdInterval, 120.0, window, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "Reconnect timeout",
-                    "Give up reconnecting after N seconds (--reconnect-timeout).",
+                    "Stop reconnecting after N seconds.",
                     self.field_control(Field::ReconnectTimeout, 120.0, window, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "Disable DTLS",
-                    "Use TLS only; no DTLS or ESP (--no-dtls).",
+                    "Use TLS only, without DTLS or ESP.",
                     self.toggle("openconnect-no-dtls", self.form.no_dtls, |this, value| this.form.no_dtls = value, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "Disable IPv6",
-                    "Do not request IPv6 connectivity (--disable-ipv6).",
+                    "Do not request IPv6 connectivity.",
                     self.toggle(
                         "openconnect-disable-ipv6",
                         self.form.disable_ipv6,
@@ -679,7 +685,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "Legacy login (no XML POST)",
-                    "Use the older login form some portals require (--no-xmlpost).",
+                    "Use the older login form some portals require.",
                     self.toggle(
                         "openconnect-no-xmlpost",
                         self.form.no_xmlpost,
@@ -691,28 +697,28 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "Local hostname",
-                    "Hostname reported to the server (--local-hostname). Empty uses this machine's name.",
+                    "Hostname reported to the server. Empty uses this machine's name.",
                     self.field_control(Field::LocalHostname, 220.0, window, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "Tunnel interface",
-                    "Name of the tunnel network interface (--interface). Empty lets gpclient choose.",
+                    "Name of the tunnel network interface. Empty lets gpclient choose.",
                     self.field_control(Field::Interface, 120.0, window, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "VPNC script",
-                    "Script that sets routes and DNS (--script). Empty uses gpclient's default; must be executable.",
+                    "Script that sets routes and DNS. Empty uses the default; must be executable.",
                     self.field_control(Field::VpncScript, 320.0, window, cx),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "Client-side checks (CSC)",
-                    "Run the server's client-side checks (--csc).",
+                    "Run the server's client-side checks.",
                     self.selector(
                         "openconnect-csc",
                         &[
@@ -729,7 +735,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "Debug logging",
-                    "More detailed gpclient output in Logs (-v).",
+                    "Write more detailed output to Logs.",
                     self.toggle(
                         "openconnect-verbose",
                         self.form.verbose,
@@ -741,7 +747,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "Extra arguments",
-                    "Advanced: other gpclient connect options not covered above, separated by spaces. Each must start with '-'; write values as --option=value. Passed directly, never through a shell.",
+                    "Advanced: other gpclient options, separated by spaces. Each must start with '-'; write values as --option=value.",
                     self.field_control(Field::ExtraArgs, 320.0, window, cx),
                     true,
                 )

@@ -227,10 +227,8 @@ helper in the result.
 
 ### Official backend
 
-- [ ] On Arch Linux, install the vendor CLI with
-      `installers/arch/gp_install_arch.sh`; on Debian/Ubuntu, Fedora or
-      openSUSE, install the vendor `.deb`/`.rpm` with the distribution package
-      manager.
+- [ ] Install the vendor GlobalProtect CLI from your organisation's package
+      (`.deb`, `.rpm` or tarball) with the distribution package manager.
 - [ ] Connect through the browser/SSO flow.
 - [ ] Confirm `globalprotect show --status` and `show --details`.
 - [ ] Disconnect and confirm `gpd0` and routes are gone.
@@ -262,9 +260,8 @@ helper in the result.
 - [ ] Stop the backend service while the VPN is idle and connected; confirm it
       stops without `Result=timeout` or SIGKILL. Use `gpd.service` on systemd or
       the equivalent `gpd` service on OpenRC/runit where supported.
-- [ ] On Arch Linux, run `installers/arch/gp_install_arch.sh --uninstall` and
-      check for leftover services, routes, DNS entries, `gpd0` or processes. On
-      other distributions use the vendor uninstall path.
+- [ ] Uninstall the vendor CLI with its own uninstall path and check for
+      leftover services, routes, DNS entries, `gpd0` or processes.
 - [ ] Suspend and resume with an active tunnel.
 - [ ] Switch between Wi-Fi and Ethernet and verify reconnection.
 

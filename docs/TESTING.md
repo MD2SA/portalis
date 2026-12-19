@@ -194,12 +194,15 @@ Smoke results (`packaging/build.sh smoke`):
 
 ### CI
 
-`.github/workflows/ci.yml` runs the `portalis` job (fmt, Clippy, tests) on
-pushes and pull requests. The packaging matrix is not in CI, because of GitHub
-Actions minutes. It runs only on manual `workflow_dispatch`. The full matrix and
-smoke tests are normally run locally with `packaging/build.sh test` and
-`packaging/build.sh smoke`. The release workflow only builds and publishes the
-packages. Run the matrix locally before tagging.
+`.github/workflows/ci.yml` runs two jobs:
+
+| Job | Runs on | What it does |
+|---|---|---|
+| `portalis` | every push and pull request | `cargo fmt`, Clippy and tests |
+| `packages` | pushes to `main`, a weekly schedule and manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+
+The release workflow only builds and publishes the packages. It relies on the
+`packages` job of the tagged commit for the install matrix.
 
 ## Manual validation
 

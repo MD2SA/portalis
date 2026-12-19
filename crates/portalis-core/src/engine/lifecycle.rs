@@ -20,6 +20,7 @@ pub(super) struct Lifecycle {
     pub(super) known_gateways: Vec<GatewayInfo>,
     pub(super) gateways_loaded_for: Option<VpnState>,
     pub(super) resumed_at: Option<Instant>,
+    pub(super) network_lost_at: Option<Instant>,
 }
 
 impl Engine {
@@ -64,24 +65,83 @@ impl Engine {
         if !self.config.session.reconnect_on_network_change {
             return;
         }
-        let reason = match event {
-            SystemEvent::Suspending => {
-                self.push_log("system is suspending");
-                return;
-            }
-            SystemEvent::Resumed => {
-                self.lifecycle.resumed_at = Some(Instant::now());
-                ReconnectReason::Resumed
-            }
-            SystemEvent::NetworkUp => ReconnectReason::NetworkChanged,
-        };
-        if !self.session_was_lost() {
-            if self.connection.state() == VpnState::Connected {
-                self.push_log(format!("{}: tunnel still up", reason.label()));
-            }
+        match event {
+            SystemEvent::Suspending => self.push_log("system is suspending"),
+            SystemEvent::Resumed => self.handle_resumed(),
+            SystemEvent::NetworkDown => self.handle_network_down(),
+            SystemEvent::NetworkUp => self.handle_network_up(),
+        }
+    }
+
+    fn handle_network_down(&mut self) {
+        if !self.session_is_established() || !self.tunnel_is_live() {
             return;
         }
-        self.reconnect_now(reason);
+        self.lifecycle.network_lost_at = Some(Instant::now());
+        self.push_log("network lost");
+    }
+
+    fn handle_network_up(&mut self) {
+        let lost = self.lifecycle.network_lost_at.take().is_some();
+        if self.reconnect_pending_or_running() {
+            return;
+        }
+        if self.session_was_lost() {
+            self.reconnect_now(ReconnectReason::NetworkChanged);
+            return;
+        }
+        if lost && self.session_is_established() && self.tunnel_is_live() {
+            self.restart_live_tunnel(ReconnectReason::NetworkChanged);
+            return;
+        }
+        if self.connection.state() == VpnState::Connected {
+            self.push_log(format!(
+                "{}: tunnel still up",
+                ReconnectReason::NetworkChanged.label()
+            ));
+        }
+    }
+
+    fn handle_resumed(&mut self) {
+        self.lifecycle.resumed_at = Some(Instant::now());
+        if self.session_was_lost() {
+            self.reconnect_now(ReconnectReason::Resumed);
+            return;
+        }
+        if self.session_is_established()
+            && self.connection.has_child()
+            && !self.reconnect_pending_or_running()
+        {
+            self.lifecycle.network_lost_at = None;
+            self.restart_live_tunnel(ReconnectReason::Resumed);
+            return;
+        }
+        if self.connection.state() == VpnState::Connected {
+            self.push_log(format!(
+                "{}: tunnel still up",
+                ReconnectReason::Resumed.label()
+            ));
+        }
+    }
+
+    fn session_is_established(&self) -> bool {
+        self.lifecycle.established || self.connection.state() == VpnState::Connected
+    }
+
+    fn tunnel_is_live(&self) -> bool {
+        self.connection.state() == VpnState::Connected || self.connection.has_child()
+    }
+
+    fn reconnect_pending_or_running(&self) -> bool {
+        self.lifecycle.after_teardown.is_some()
+            || self.lifecycle.scheduled.is_some()
+            || self.connection.state().is_busy()
+            || self.connection.auth_cancel_reason().is_some()
+    }
+
+    fn restart_live_tunnel(&mut self, reason: ReconnectReason) {
+        let gateway = self.lifecycle.gateway_override.clone();
+        self.request_reconnect(reason, gateway);
     }
 
     pub fn session_info(&self) -> Option<&SessionInfo> {
@@ -105,6 +165,7 @@ impl Engine {
             attempt: self.lifecycle.attempt,
             gateway: self.lifecycle.gateway_override.clone(),
         };
+        self.lifecycle.network_lost_at = None;
         self.push_log(format!(
             "{}: reconnecting the dropped session",
             reason.label()
@@ -138,9 +199,7 @@ impl Engine {
             gateway,
         };
         if self.connection.has_child() || state == VpnState::Connected {
-            if reason.is_user_initiated() {
-                self.events.push_back(EngineEvent::UserStop);
-            }
+            self.events.push_back(EngineEvent::UserStop);
             self.lifecycle.after_teardown = Some(planned);
             self.push_log(format!(
                 "{}: disconnecting first, then signing in again",
@@ -192,6 +251,8 @@ impl Engine {
         self.lifecycle.armed = false;
         self.lifecycle.established = false;
         self.lifecycle.attempt = 0;
+        self.lifecycle.resumed_at = None;
+        self.lifecycle.network_lost_at = None;
         if teardown || scheduled {
             self.push_log("pending reconnect cancelled");
             self.events.push_back(EngineEvent::ReconnectCancelled);
@@ -209,6 +270,7 @@ impl Engine {
                 self.lifecycle.established = true;
             }
             self.lifecycle.attempt = 0;
+            self.lifecycle.network_lost_at = None;
             return;
         }
         if !matches!(state, VpnState::Disconnected | VpnState::Error) {

@@ -144,6 +144,9 @@ impl SignalParser {
             if state == NM_STATE_CONNECTED_GLOBAL && previous != Some(NM_STATE_CONNECTED_GLOBAL) {
                 return Some(SystemEvent::NetworkUp);
             }
+            if previous == Some(NM_STATE_CONNECTED_GLOBAL) && state < NM_STATE_CONNECTED_GLOBAL {
+                return Some(SystemEvent::NetworkDown);
+            }
         }
         None
     }
@@ -181,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn network_up_fires_once_per_transition_to_global() {
+    fn network_state_transitions_fire_once_per_side_of_global() {
         let mut parser = SignalParser::default();
         let line = |state: u32| {
             format!(
@@ -191,9 +194,27 @@ mod tests {
         assert_eq!(parser.parse(&line(20)), None);
         assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
         assert_eq!(parser.parse(&line(70)), None);
+        assert_eq!(parser.parse(&line(50)), Some(SystemEvent::NetworkDown));
         assert_eq!(parser.parse(&line(50)), None);
+        assert_eq!(parser.parse(&line(20)), None);
         assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
+        assert_eq!(parser.parse(&line(70)), None);
         assert_eq!(parser.parse("garbage StateChanged (uint32 x,)"), None);
+    }
+
+    #[test]
+    fn network_down_fires_when_leaving_global_and_not_when_already_low() {
+        let mut parser = SignalParser::default();
+        let line = |state: u32| {
+            format!(
+                "/org/freedesktop/NetworkManager: org.freedesktop.NetworkManager.StateChanged (uint32 {state},)"
+            )
+        };
+        assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
+        assert_eq!(parser.parse(&line(60)), Some(SystemEvent::NetworkDown));
+        assert_eq!(parser.parse(&line(50)), None);
+        assert_eq!(parser.parse(&line(20)), None);
+        assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
     }
 
     #[test]

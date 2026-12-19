@@ -65,9 +65,14 @@ fn ownership_predicates_enforce_root_and_invoking_uid() {
     assert!(!root_protected(0, 0o775));
     assert!(!root_protected(0, 0o757));
     assert!(!root_protected(1000, 0o755));
-    assert!(owner_allowed(0, 1000));
-    assert!(owner_allowed(1000, 1000));
-    assert!(!owner_allowed(1001, 1000));
+    assert!(owner_allowed(1000, 0o600, 1000, true));
+    assert!(owner_allowed(1000, 0o600, 1000, false));
+    assert!(owner_allowed(0, 0o644, 1000, true));
+    assert!(owner_allowed(0, 0o604, 1000, true));
+    assert!(!owner_allowed(0, 0o600, 1000, true));
+    assert!(!owner_allowed(0, 0o640, 1000, true));
+    assert!(!owner_allowed(0, 0o644, 1000, false));
+    assert!(!owner_allowed(1001, 0o644, 1000, true));
 }
 
 #[test]
@@ -178,24 +183,26 @@ fn default_vpnc_script_uses_first_candidate_that_validates() {
 #[test]
 fn default_vpnc_script_is_added_to_argv_only_when_configured_empty() {
     let mut req = valid_request();
-    apply_default_vpnc_script(&mut req, || {
+    ensure_vpnc_script(&mut req, || {
         Some(PathBuf::from("/usr/libexec/gpclient/vpnc-script"))
-    });
+    })
+    .unwrap();
     let argv = build_argv(&req, "alice");
     assert!(argv.contains(&"--script=/usr/libexec/gpclient/vpnc-script".to_string()));
 
     let mut req = valid_request();
     req.target.options.vpnc_script = "/etc/vpnc/custom-script".to_string();
-    apply_default_vpnc_script(&mut req, || {
+    ensure_vpnc_script(&mut req, || {
         panic!("configured script must not be replaced")
-    });
+    })
+    .unwrap();
     assert_eq!(req.target.options.vpnc_script, "/etc/vpnc/custom-script");
 
     let mut req = valid_request();
-    apply_default_vpnc_script(&mut req, || None);
+    let error = ensure_vpnc_script(&mut req, || None).unwrap_err();
+    assert_eq!(error, NO_TRUSTED_VPNC_SCRIPT);
     assert!(req.target.options.vpnc_script.is_empty());
-    let argv = build_argv(&req, "alice");
-    assert!(!argv.iter().any(|arg| arg.starts_with("--script=")));
+    assert_eq!(error, "No trusted vpnc-script found. Install vpnc-scripts.");
 }
 
 #[test]
@@ -347,7 +354,7 @@ fn rejects_foreign_owned_certificate_key_and_hip() {
     let uid = current_uid();
     if uid == 0 {
         // Root-owned files are always allowed; the predicate covers rejection as root.
-        assert!(owner_allowed(uid, 1234));
+        assert!(owner_allowed(uid, 0o644, 1234, true));
         return;
     }
     let foreign_uid = uid.checked_add(1).unwrap_or(1);
@@ -398,7 +405,24 @@ fn rejects_multiline_or_nul_payloads() {
         let req = request(sample_target(), payload);
         let error = validate_request(&req, current_uid()).unwrap_err();
         assert_eq!(error, "invalid payload", "{payload:?}");
+        let error = validate_request_with_payload(&req, current_uid(), payload).unwrap_err();
+        assert_eq!(error, "invalid payload", "{payload:?}");
     }
+}
+
+#[test]
+fn validate_request_with_payload_checks_decoded_bytes() {
+    let req = request(sample_target(), b"cookie-value");
+    assert!(validate_request_with_payload(&req, current_uid(), b"decoded").is_ok());
+    assert_eq!(
+        validate_request_with_payload(&req, current_uid(), b"").unwrap_err(),
+        "payload must not be empty"
+    );
+    assert_eq!(
+        validate_request_with_payload(&req, current_uid(), &vec![b'x'; MAX_PAYLOAD_BYTES + 1])
+            .unwrap_err(),
+        "payload is too large"
+    );
 }
 
 #[test]

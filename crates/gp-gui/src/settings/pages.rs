@@ -672,7 +672,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "VPNC script",
-                    "Script that sets routes and DNS. Must be executable and owned by root. Empty uses the default.",
+                    "Script that sets routes and DNS. Must be in /etc/vpnc/ or a system vpnc-script. Empty uses the default.",
                     self.field_control(Field::VpncScript, 320.0, window, cx),
                     false,
                 )

@@ -16,6 +16,34 @@ pub const RECONNECT_RANGE: (u32, u32) = (1, 86_400);
 // such as `--csd-wrapper=<script>` that run code as root.
 const ALLOWED_EXTRA_ARGS: &[&str] = &["-v", "-vv", "-vvv", "-q", "--hidpi", "--clean"];
 
+/// Installed vpnc-script locations that gpclient may run as root, in the
+/// order the helper tries them when no custom script is configured.
+pub const VPNC_SCRIPT_ALLOWLIST: &[&str] = &[
+    "/usr/libexec/gpclient/vpnc-script",
+    "/usr/local/libexec/gpclient/vpnc-script",
+    "/etc/vpnc/vpnc-script",
+    "/usr/share/vpnc-scripts/vpnc-script",
+    "/usr/lib/vpnc-scripts/vpnc-script",
+    "/usr/libexec/vpnc-scripts/vpnc-script",
+    "/usr/local/sbin/vpnc-script",
+    "/usr/sbin/vpnc-script",
+];
+
+/// True when a canonical path is an installed vpnc-script or a custom script
+/// directly inside `/etc/vpnc/`.
+pub fn vpnc_script_path_allowed(path: &Path) -> bool {
+    if VPNC_SCRIPT_ALLOWLIST
+        .iter()
+        .any(|allowed| path == Path::new(allowed))
+    {
+        return true;
+    }
+    path.parent() == Some(Path::new("/etc/vpnc"))
+        && path
+            .file_name()
+            .is_some_and(|name| !name.is_empty() && name != "." && name != "..")
+}
+
 // Passing these again via extra arguments would break the cookie handoff, tunnel lifecycle or
 // gateway selection.
 const RESERVED_ARGS: &[&str] = &[
@@ -582,6 +610,18 @@ impl ConnectionOptions {
                     "The VPNC script runs as root, so it must be owned by root and not writable by other users.",
                 ));
             }
+            let canonical = std::fs::canonicalize(&path).map_err(|error| {
+                OptionError::new(
+                    OptionField::VpncScript,
+                    format!("VPNC script cannot be resolved: {error}."),
+                )
+            })?;
+            if !vpnc_script_path_allowed(&canonical) {
+                return Err(OptionError::new(
+                    OptionField::VpncScript,
+                    "The VPNC script must be a vpnc-script installed by your system or placed in /etc/vpnc/.",
+                ));
+            }
         }
         if !self.certificate.trim().is_empty() {
             check_file(
@@ -1043,6 +1083,54 @@ mod tests {
         assert!(!root_protected(0, 0o757));
         assert!(!root_protected(0, 0o777));
         assert!(!root_protected(1000, 0o755));
+    }
+
+    #[test]
+    fn vpnc_script_allowlist_accepts_installed_and_etc_vpnc_scripts_only() {
+        for allowed in VPNC_SCRIPT_ALLOWLIST {
+            assert!(
+                vpnc_script_path_allowed(Path::new(allowed)),
+                "{allowed} should be allowed"
+            );
+        }
+        assert!(vpnc_script_path_allowed(Path::new("/etc/vpnc/custom.sh")));
+        assert!(vpnc_script_path_allowed(Path::new(
+            "/etc/vpnc/company-vpnc-script"
+        )));
+
+        for rejected in [
+            "/bin/sh",
+            "/usr/bin/bash",
+            "/usr/bin/python3",
+            "/usr/local/bin/evil.sh",
+            "/etc/vpnc",
+            "/etc/vpnc/",
+            "/etc/vpnc/sub/script",
+            "/etc/vpnc/../vpnc/script",
+            "/tmp/vpnc-script",
+            "/usr/libexec/gpclient/vpnc-script/extra",
+            "etc/vpnc/script",
+            "",
+        ] {
+            assert!(
+                !vpnc_script_path_allowed(Path::new(rejected)),
+                "{rejected} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_with_files_rejects_non_vpnc_scripts_with_the_allowlist_message() {
+        let options = ConnectionOptions {
+            vpnc_script: "/bin/sh".to_string(),
+            ..ConnectionOptions::default()
+        };
+        let error = options.validate_with_files().unwrap_err();
+        assert_eq!(error.field, OptionField::VpncScript);
+        assert_eq!(
+            error.message,
+            "The VPNC script must be a vpnc-script installed by your system or placed in /etc/vpnc/."
+        );
     }
 
     #[test]

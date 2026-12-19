@@ -101,6 +101,8 @@ impl HomeView {
         self.close_overlays();
         self.details_open = true;
         self.details_feedback = None;
+        // Details is live session state; refresh once on open for an immediate snapshot.
+        self.worker.refresh();
         cx.notify();
     }
 
@@ -335,6 +337,26 @@ impl HomeView {
             .child(label)
     }
 
+    pub(super) fn view_logs_button(id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(24.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .rounded(px(6.0))
+            .text_size(px(9.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::muted())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                crate::open_logs(cx, this.logs.clone());
+                cx.notify();
+            }))
+            .child("View logs")
+    }
+
     pub(super) fn details_sheet(&self, cx: &mut Context<Self>) -> Div {
         let error = self.snapshot.error.clone();
         let has_error = error.is_some();
@@ -520,14 +542,21 @@ impl HomeView {
                                                 "No engine events buffered yet".to_string()
                                             }),
                                     )
-                                    .child(Self::copy_button(
-                                        "details-copy-logs",
-                                        "Copy logs",
-                                        26.0,
-                                        has_logs,
-                                        HomeView::copy_logs,
-                                        cx,
-                                    )),
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(Self::copy_button(
+                                                "details-copy-logs",
+                                                "Copy logs",
+                                                26.0,
+                                                has_logs,
+                                                HomeView::copy_logs,
+                                                cx,
+                                            ))
+                                            .child(Self::view_logs_button("details-view-logs", cx)),
+                                    ),
                             )),
                     )
                     .child(

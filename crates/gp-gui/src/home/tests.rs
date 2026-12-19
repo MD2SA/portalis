@@ -397,6 +397,40 @@ fn quit_confirmation_only_when_a_tunnel_or_operation_exists() {
 }
 
 #[test]
+fn details_button_shows_only_for_live_or_failed_sessions() {
+    for state in [VpnState::Connected, VpnState::Connecting, VpnState::Error] {
+        assert!(details_button_visible(state), "{state:?}");
+    }
+    for state in [
+        VpnState::NoBackend,
+        VpnState::Disconnected,
+        VpnState::WaitingBrowser,
+        VpnState::WaitingSudo,
+        VpnState::Disconnecting,
+        VpnState::Unknown,
+    ] {
+        assert!(!details_button_visible(state), "{state:?}");
+    }
+}
+
+#[test]
+fn view_logs_action_shows_only_for_errors() {
+    assert!(view_logs_action_visible(VpnState::Error));
+    for state in [
+        VpnState::NoBackend,
+        VpnState::Disconnected,
+        VpnState::WaitingBrowser,
+        VpnState::WaitingSudo,
+        VpnState::Connecting,
+        VpnState::Connected,
+        VpnState::Disconnecting,
+        VpnState::Unknown,
+    ] {
+        assert!(!view_logs_action_visible(state), "{state:?}");
+    }
+}
+
+#[test]
 fn error_report_includes_connection_context_and_recent_logs() {
     let snapshot = report_snapshot();
     let logs = "10:00:00 Browser sign-in started\n10:00:05 gateway refused the session";

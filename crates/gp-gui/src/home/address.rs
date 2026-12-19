@@ -233,8 +233,6 @@ impl HomeView {
                 if self.quit_prompt
                     || self.mode_modal_open
                     || self.profile_popover_open
-                    || self.menu_open
-                    || self.help_open
                     || self.details_open
                 {
                     // Let the root Escape handler close the active overlay.

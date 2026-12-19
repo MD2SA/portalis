@@ -183,7 +183,13 @@ impl HomeView {
                                                     this.open_details(cx);
                                                 }))
                                                 .child("Details"),
-                                        ),
+                                        )
+                                        .when(view_logs_action_visible(self.state()), |this| {
+                                            this.child(Self::view_logs_button(
+                                                "home-notification-logs",
+                                                cx,
+                                            ))
+                                        }),
                                 ),
                         ),
                 ),

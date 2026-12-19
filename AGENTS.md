@@ -8,6 +8,15 @@ Rules for anyone (human or agent) changing this repository.
 - `crates/portalis-helper/`: the root helper `portalis-helper`. Security sensitive: every input is untrusted.
 - `crates/portalis-gui/`: the GPUI desktop app `portalis`.
 - `packaging/`, `installers/gui/`: packages, installers and install tests.
+- Architecture and module responsibilities: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Structure and naming
+
+- One responsibility per file. The file name says what it holds.
+- Split files at about 500 lines along real seams.
+- New GUI windows go under `crates/portalis-gui/src/windows/`. Shared widgets go under `crates/portalis-gui/src/components/`.
+- Core stays free of GUI code. Root-only code lives in `crates/portalis-helper`.
+- No `utils`, `misc` or `helpers` dumping grounds.
 
 ## Before you finish
 

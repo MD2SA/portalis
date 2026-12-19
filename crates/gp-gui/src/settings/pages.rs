@@ -160,66 +160,56 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(ui::PAGE_GAP))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(ui::section_heading(
-                        "Privileges",
-                        "How Portalis gets administrator access.",
-                    ))
-                    .child(ui::card(vec![ui::setting_row(
-                        "Connect without a password",
-                        "Uses the Portalis helper instead of asking for a password.",
-                        self.passwordless_control(cx),
+            .child(ui::section(
+                "Privileges",
+                "How Portalis gets administrator access.",
+                vec![ui::setting_row(
+                    "Connect without a password",
+                    "Uses the Portalis helper instead of asking for a password.",
+                    self.passwordless_control(cx),
+                    true,
+                )
+                .into_any_element()],
+            ))
+            .child(ui::section(
+                "Diagnostics",
+                "Logs and configuration file location.",
+                vec![
+                    ui::setting_row(
+                        "Logs",
+                        "Engine and backend output. Search, copy or export with secrets hidden.",
+                        div()
+                            .id("diagnostics-open-logs")
+                            .h(px(28.0))
+                            .px(px(12.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(theme::border())
+                            .bg(theme::surface())
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::text())
+                            .cursor_pointer()
+                            .hover(|this| this.bg(theme::surface_raised()))
+                            .child("Open logs")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                crate::desktop::open_logs(cx);
+                            })),
+                        false,
+                    )
+                    .into_any_element(),
+                    ui::setting_row(
+                        "Config file",
+                        "Where portalis keeps its settings.",
+                        ui::read_only_value(config_path, 360.0),
                         true,
                     )
-                    .into_any_element()])),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(ui::section_heading(
-                        "Diagnostics",
-                        "Logs and configuration file location.",
-                    ))
-                    .child(ui::card(vec![
-                        ui::setting_row(
-                            "Logs",
-                            "Engine and backend output. Search, copy or export with secrets hidden.",
-                            div()
-                                .id("diagnostics-open-logs")
-                                .h(px(28.0))
-                                .px(px(12.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(7.0))
-                                .border_1()
-                                .border_color(theme::border())
-                                .bg(theme::surface())
-                                .text_size(px(10.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme::text())
-                                .cursor_pointer()
-                                .hover(|this| this.bg(theme::surface_raised()))
-                                .child("Open logs")
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    crate::desktop::open_logs(cx);
-                                })),
-                            false,
-                        )
-                        .into_any_element(),
-                        ui::setting_row(
-                            "Config file",
-                            "Where portalis keeps its settings.",
-                            ui::read_only_value(config_path, 360.0),
-                            true,
-                        )
-                        .into_any_element(),
-                    ])),
-            )
+                    .into_any_element(),
+                ],
+            ))
     }
 
     pub(super) fn connection_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -235,98 +225,93 @@ impl SettingsView {
             .when_some(notice, |this, notice| {
                 this.child(self.notice_banner(notice))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(ui::section_heading(
-                        "Server",
-                        "Where to connect and how to reach the gateway.",
-                    ))
-                    .child(ui::card(vec![
+            .child(ui::section(
+                "Server",
+                "Where to connect and how to reach the gateway.",
+                vec![
+                    ui::setting_row(
+                        "Portal",
+                        "Portal address for Portal mode.",
+                        self.field_control(Field::Portal, 360.0, window, cx),
+                        false,
+                    )
+                    .into_any_element(),
+                    ui::setting_row(
+                        "User",
+                        "Optional username for sign-in.",
+                        self.text_input(Field::Username, 300.0, window, cx),
+                        false,
+                    )
+                    .into_any_element(),
+                    ui::setting_row(
+                        "Mode",
+                        "Portal finds gateways for you. Gateway connects directly.",
+                        self.selector(
+                            "connection-mode",
+                            &[
+                                (ConnectMode::Portal, "Portal"),
+                                (ConnectMode::Gateway, "Gateway"),
+                            ],
+                            mode,
+                            |this, mode| this.form.mode = mode,
+                            cx,
+                        ),
+                        false,
+                    )
+                    .into_any_element(),
+                    if mode == ConnectMode::Portal {
                         ui::setting_row(
-                            "Portal",
-                            "Portal address for Portal mode.",
-                            self.field_control(Field::Portal, 360.0, window, cx),
+                            "Gateway",
+                            "Gateway to use after portal sign-in. The list fills after the first connection. Auto picks by priority. Changing it while connected reconnects.",
+                            self.gateway_picker(cx),
                             false,
                         )
-                        .into_any_element(),
+                        .into_any_element()
+                    } else {
                         ui::setting_row(
-                            "User",
-                            "Optional username for sign-in.",
-                            self.text_input(Field::Username, 300.0, window, cx),
+                            "Gateway",
+                            "Gateway for Gateway mode. Empty uses the portal address.",
+                            self.field_control(Field::Gateway, 360.0, window, cx),
                             false,
                         )
-                        .into_any_element(),
-                        ui::setting_row(
-                            "Mode",
-                            "Portal finds gateways for you. Gateway connects directly.",
-                            self.selector(
-                                "connection-mode",
-                                &[
-                                    (ConnectMode::Portal, "Portal"),
-                                    (ConnectMode::Gateway, "Gateway"),
-                                ],
-                                mode,
-                                |this, mode| this.form.mode = mode,
-                                cx,
-                            ),
-                            false,
-                        )
-                        .into_any_element(),
-                        if mode == ConnectMode::Portal {
-                            ui::setting_row(
-                                "Gateway",
-                                "Gateway to use after portal sign-in. The list fills after the first connection. Auto picks by priority. Changing it while connected reconnects.",
-                                self.gateway_picker(cx),
-                                false,
-                            )
-                            .into_any_element()
-                        } else {
-                            ui::setting_row(
-                                "Gateway",
-                                "Gateway for Gateway mode. Empty uses the portal address.",
-                                self.field_control(Field::Gateway, 360.0, window, cx),
-                                false,
-                            )
-                            .into_any_element()
-                        },
-                        ui::setting_row(
-                            "Client OS",
-                            "Operating system reported to the gateway.",
-                            self.selector(
-                                "connection-client-os",
-                                &[
-                                    (ClientOs::Linux, "Linux"),
-                                    (ClientOs::Windows, "Windows"),
-                                    (ClientOs::Mac, "Mac"),
-                                ],
-                                client_os,
-                                |this, client_os| this.form.client_os = client_os,
-                                cx,
-                            ),
-                            false,
-                        )
-                        .into_any_element(),
-                        ui::setting_row(
-                            "Backend",
-                            "Tool used to connect. Auto prefers the official CLI.",
-                            self.selector(
-                                "connection-backend",
-                                &[
-                                    (BackendPreference::Auto, "auto"),
-                                    (BackendPreference::Official, "official"),
-                                    (BackendPreference::Gpclient, "gpclient"),
-                                ],
-                                backend,
-                                |this, backend| this.form.backend = backend,
-                                cx,
-                            ),
-                            true,
-                        )
-                        .into_any_element(),
-                    ])),
-            )
+                        .into_any_element()
+                    },
+                    ui::setting_row(
+                        "Client OS",
+                        "Operating system reported to the gateway.",
+                        self.selector(
+                            "connection-client-os",
+                            &[
+                                (ClientOs::Linux, "Linux"),
+                                (ClientOs::Windows, "Windows"),
+                                (ClientOs::Mac, "Mac"),
+                            ],
+                            client_os,
+                            |this, client_os| this.form.client_os = client_os,
+                            cx,
+                        ),
+                        false,
+                    )
+                    .into_any_element(),
+                    ui::setting_row(
+                        "Backend",
+                        "Tool used to connect. Auto prefers the official CLI.",
+                        self.selector(
+                            "connection-backend",
+                            &[
+                                (BackendPreference::Auto, "auto"),
+                                (BackendPreference::Official, "official"),
+                                (BackendPreference::Gpclient, "gpclient"),
+                            ],
+                            backend,
+                            |this, backend| this.form.backend = backend,
+                            cx,
+                        ),
+                        true,
+                    )
+                    .into_any_element(),
+                ],
+            ))
             .child(self.openconnect_card(window, cx))
             .when_some(self.backend_scope_note(), |this, note| this.child(note))
     }
@@ -352,7 +337,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(ui::PAGE_GAP))
             .when_some(self.backend_scope_note(), |this, note| this.child(note))
-            .child(div().flex().flex_col().child(heading).child(ui::card(rows)))
+            .child(ui::section_with_heading(heading, rows))
     }
 
     pub(super) fn hip_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {

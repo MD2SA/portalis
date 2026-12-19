@@ -130,6 +130,18 @@ fn section_heading_with_title(title: impl IntoElement, description: &'static str
         )
 }
 
+pub(crate) fn section(
+    title: &'static str,
+    description: &'static str,
+    rows: Vec<gpui::AnyElement>,
+) -> Div {
+    section_with_heading(section_heading(title, description), rows)
+}
+
+pub(crate) fn section_with_heading(heading: impl IntoElement, rows: Vec<gpui::AnyElement>) -> Div {
+    div().flex().flex_col().child(heading).child(card(rows))
+}
+
 pub(crate) fn setting_row(
     title: &'static str,
     description: &'static str,

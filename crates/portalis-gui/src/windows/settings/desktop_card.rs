@@ -31,6 +31,7 @@ fn set(cx: &mut gpui::App, change: impl FnOnce(&mut prefs::DesktopPrefs)) {
     if let Err(error) = update_prefs(cx, change) {
         eprintln!("portalis: {error}");
     }
+    cx.refresh_windows();
 }
 
 pub(crate) fn card(cx: &mut Context<SettingsView>) -> Div {
@@ -108,6 +109,18 @@ pub(crate) fn card(cx: &mut Context<SettingsView>) -> Div {
                     "desk-connect",
                     prefs.connect_on_launch,
                     |cx, on| set(cx, |p| p.connect_on_launch = on),
+                    cx,
+                ),
+                false,
+            )
+            .into_any_element(),
+            ui::setting_row(
+                "Check for updates",
+                "Ask GitHub once a day if a newer version exists.",
+                on_off(
+                    "desk-updates",
+                    prefs.check_for_updates,
+                    |cx, on| set(cx, |p| p.check_for_updates = on),
                     cx,
                 ),
                 false,

@@ -424,7 +424,49 @@ impl HomeView {
             }))
     }
 
+    fn copy_backend_command(&mut self, cx: &mut Context<Self>) {
+        let Some(command) = crate::components::backend_help::install_guide().command else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+        self.backend_command_copied = true;
+        cx.notify();
+    }
+
+    fn no_backend_body(&self, cx: &mut Context<Self>) -> Div {
+        let guide = crate::components::backend_help::install_guide();
+        let card = crate::components::backend_help::missing_card(
+            "home-backend",
+            guide,
+            self.backend_command_copied,
+            cx,
+            |this, _, cx| this.copy_backend_command(cx),
+            |this, _, cx| this.check_backend_again(cx),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .w_full()
+            .items_center()
+            .pt(px(14.0))
+            .when_some(self.update_notice(cx), |this, notice| this.child(notice))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(card),
+            )
+            .child(self.footer(cx).mt(px(5.0)))
+    }
+
     fn body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        if !self.snapshot.installed {
+            return self.no_backend_body(cx);
+        }
         div()
             .flex()
             .flex_col()
@@ -436,6 +478,7 @@ impl HomeView {
             .when(details_button_visible(self.state()), |this| {
                 this.child(self.details_button(cx))
             })
+            .when_some(self.update_notice(cx), |this, notice| this.child(notice))
             .child(div().flex_1())
             .child(self.server_block(window, cx))
             .child(self.primary_button(cx))

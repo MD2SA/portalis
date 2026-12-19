@@ -52,6 +52,9 @@ pub(super) fn reconcile_notification(
 impl HomeView {
     // Sibling of the base content so it never consumes layout height or moves Connect.
     pub(super) fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !self.snapshot.installed {
+            return None;
+        }
         let notification = self.notification.clone()?;
         let tone = notification.tone_color();
         let has_error = self.snapshot.error.is_some();
@@ -201,5 +204,74 @@ impl HomeView {
             self.notification_copied = false;
             cx.notify();
         }
+    }
+
+    pub(super) fn update_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let release = crate::desktop::available_update(cx)?;
+        let url = release.url.clone();
+        let version = release.version.to_string();
+        let dismiss_version = version.clone();
+
+        Some(
+            div()
+                .id("home-update-notice")
+                .mt(px(8.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(9.0))
+                .border_1()
+                .border_color(theme::accent_line())
+                .bg(theme::surface())
+                .px(px(10.0))
+                .py(px(7.0))
+                .child(ui::icon("icons/info.svg", 13.0, theme::accent()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(10.5))
+                        .line_height(px(14.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::text())
+                        .child(format!("Portalis {version} is available.")),
+                )
+                .child(
+                    div()
+                        .id("home-update-view")
+                        .h(px(22.0))
+                        .px(px(7.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.0))
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::accent())
+                        .cursor_pointer()
+                        .hover(|this| this.bg(theme::surface_raised()))
+                        .child("View release")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.open_url(&url);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("home-update-dismiss")
+                        .size(px(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .hover(|this| this.bg(theme::surface_raised()))
+                        .child(ui::icon("icons/x.svg", 11.0, theme::muted()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            crate::desktop::dismiss_update(cx, &dismiss_version);
+                            this.notification_copied = false;
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 }

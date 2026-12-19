@@ -4,6 +4,7 @@ pub(crate) mod passwordless;
 pub(crate) mod portal;
 pub(crate) mod prefs;
 pub(crate) mod tray;
+pub(crate) mod update_check;
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
@@ -13,11 +14,12 @@ use gpui::{App, AppContext, Entity, Global, WindowHandle};
 use crate::components::theme::{self, PortalScheme, ThemeMode};
 use crate::config_store::ConfigStore;
 use crate::windows::home::HomeView;
-use crate::windows::logs::LogStore;
+use crate::windows::logs::{LogLevel, LogStore};
 
 use self::notify::{Notice, Notifier};
 use self::prefs::DesktopPrefs;
 use self::tray::{TrayCommand, TrayLink, TrayModel, TraySpawn};
+use self::update_check::Checker;
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(100);
 // Avoids a dark-to-light flash.
@@ -36,6 +38,7 @@ struct Desktop {
     home_opening: bool,
     last_model: Option<TrayModel>,
     launch_connect: Option<std::time::Instant>,
+    update: Checker,
 }
 
 impl Global for Desktop {}
@@ -85,6 +88,7 @@ pub(crate) fn init(
         home_opening: false,
         last_model: None,
         launch_connect,
+        update: Checker::new(),
     });
 
     cx.observe(&store, |_, cx| publish_from_home(cx)).detach();
@@ -158,6 +162,9 @@ fn pump(cx: &mut App) {
             cx.global_mut::<Desktop>().launch_connect = None;
         }
     }
+
+    poll_update_check(cx);
+    maybe_start_update_check(cx);
 }
 
 fn handle_tray_command(command: TrayCommand, cx: &mut App) {
@@ -240,6 +247,131 @@ pub(crate) fn prefs(cx: &App) -> DesktopPrefs {
     cx.try_global::<Desktop>()
         .map(|desktop| desktop.prefs.clone())
         .unwrap_or_default()
+}
+
+pub(crate) fn update_snapshot(cx: &App) -> update_check::Snapshot {
+    cx.try_global::<Desktop>()
+        .map(|desktop| desktop.update.snapshot())
+        .unwrap_or_default()
+}
+
+pub(crate) fn available_update(cx: &App) -> Option<update_check::ReleaseInfo> {
+    let prefs = prefs(cx);
+    if !prefs.check_for_updates {
+        return None;
+    }
+    let snapshot = update_snapshot(cx);
+    match snapshot.result {
+        Some(update_check::CheckResult::Available(release)) => {
+            let version = release.version.to_string();
+            if prefs.dismissed_update.as_deref() == Some(version.as_str()) {
+                None
+            } else {
+                Some(release)
+            }
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn dismiss_update(cx: &mut App, version: &str) {
+    let mut next = prefs(cx);
+    if next.dismissed_update.as_deref() == Some(version) {
+        return;
+    }
+    next.dismissed_update = Some(version.to_string());
+    let save = next.save();
+    if cx.has_global::<Desktop>() {
+        cx.global_mut::<Desktop>().prefs = next;
+    }
+    if let Err(error) = save {
+        app_log(
+            cx,
+            LogLevel::Warn,
+            format!("Could not save dismissed update: {error}"),
+        );
+    }
+    notify_update_changed(cx);
+}
+
+fn app_log(cx: &mut App, level: LogLevel, message: String) {
+    let home = cx
+        .try_global::<Desktop>()
+        .map(|desktop| desktop.home.clone());
+    if let Some(home) = home {
+        let logs = home.read(cx).logs();
+        logs.update(cx, |store, cx| {
+            store.mutate(cx, |buffer| buffer.push_engine_now(level, message));
+        });
+    }
+}
+
+fn notify_update_changed(cx: &mut App) {
+    let home = cx
+        .try_global::<Desktop>()
+        .map(|desktop| desktop.home.clone());
+    if let Some(home) = home {
+        home.update(cx, |_, cx| cx.notify());
+    }
+    cx.refresh_windows();
+}
+
+fn poll_update_check(cx: &mut App) {
+    if !cx.has_global::<Desktop>() {
+        return;
+    }
+    let result = cx.global_mut::<Desktop>().update.poll();
+    if let Some(result) = result {
+        if let Err(error) = &result {
+            app_log(cx, LogLevel::Warn, format!("Update check failed: {error}"));
+        }
+        notify_update_changed(cx);
+    }
+}
+
+fn maybe_start_update_check(cx: &mut App) {
+    let (enabled, persisted_last, vpn_active) = {
+        let Some(desktop) = cx.try_global::<Desktop>() else {
+            return;
+        };
+        let home = desktop.home.clone();
+        let vpn_active = desktop.launch_connect.is_some() || home.read(cx).vpn_active();
+        (
+            desktop.prefs.check_for_updates,
+            desktop.prefs.last_update_check,
+            vpn_active,
+        )
+    };
+    let now = update_check::unix_now();
+    let should_start =
+        cx.global::<Desktop>()
+            .update
+            .should_start(enabled, persisted_last, now, vpn_active);
+    if !should_start {
+        return;
+    }
+
+    let save = {
+        let desktop = cx.global_mut::<Desktop>();
+        desktop.update.mark_attempt(now);
+        desktop.prefs.last_update_check = Some(now);
+        desktop.prefs.save()
+    };
+    if let Err(error) = save {
+        app_log(
+            cx,
+            LogLevel::Warn,
+            format!("Could not save update check time: {error}"),
+        );
+    }
+    let start = cx
+        .global_mut::<Desktop>()
+        .update
+        .start(portalis_core::VERSION);
+    match start {
+        Ok(()) => notify_update_changed(cx),
+        Err(error) => app_log(cx, LogLevel::Warn, error),
+    }
 }
 
 pub(crate) fn update_prefs(

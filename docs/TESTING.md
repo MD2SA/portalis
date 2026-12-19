@@ -198,9 +198,8 @@ Smoke results (`packaging/build.sh smoke`):
 pushes and pull requests. The packaging matrix is not in CI, because of GitHub
 Actions minutes. It runs only on manual `workflow_dispatch`. The full matrix and
 smoke tests are normally run locally with `packaging/build.sh test` and
-`packaging/build.sh smoke`. The release workflow runs `build.sh test --only` on
-`deb:debian`, `deb:ubuntu-24.04`, `rpm:fedora`, `rpm:tumbleweed` and
-`tarball:arch`.
+`packaging/build.sh smoke`. The release workflow only builds and publishes the
+packages. Run the matrix locally before tagging.
 
 ## Manual validation
 

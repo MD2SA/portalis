@@ -84,8 +84,9 @@ regressing. The first build compiles GPUI and takes several minutes.
    `portalis`, package builds, the install matrix and the smoke test. You can
    also run the `CI` workflow manually from the Actions tab.
 3. When CI passes, fast-forward `main` to `release/X.Y.Z`, tag `vX.Y.Z` on
-   `main` and push `main` and the tag. `main` and `v*` tags reject force pushes
-   and deletion, and `main` requires linear history.
+   `main` and push `main` and the tag. Repository rulesets protect `develop`,
+   `main` and `v*` tags from deletion and force pushes and require linear
+   history. `release/**` also requires linear history and rejects force pushes.
 4. `.github/workflows/release.yml` checks the tag against the workspace version,
    builds the three artifacts in the builder image, verifies `SHA256SUMS`, and
    publishes the GitHub release with the matching `CHANGELOG.md` section as

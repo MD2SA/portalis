@@ -208,7 +208,9 @@ and `main` holds release-ready code. `.github/workflows/ci.yml` runs two jobs:
 Neither job runs on pushes to `develop` or `main`, or on pull requests. The
 release workflow only builds and publishes the packages. Check the `packages`
 job on the release branch, or run the workflow manually, before fast-forwarding
-`main` and tagging.
+`main` and tagging. Repository rulesets protect `develop`, `main` and `v*` tags
+from deletion and force pushes and require linear history. `release/**`
+branches reject force pushes and require linear history.
 
 ## Manual validation
 

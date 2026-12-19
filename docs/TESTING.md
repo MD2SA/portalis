@@ -197,25 +197,23 @@ Smoke results (`packaging/build.sh smoke`):
 
 ### CI
 
-Daily work goes on `develop`. Release candidates go on `release/X.Y.Z` branches
-and `main` holds released code. `.github/workflows/ci.yml` runs two jobs:
+Daily work goes on `develop` and `main` holds released code.
+`.github/workflows/ci.yml` runs two jobs:
 
 | Job | Runs on | What it does |
 |---|---|---|
-| `portalis` | pull requests to `develop`, pushes to `release/**`, manual runs | `cargo fmt`, Clippy and tests |
-| `packages` | pushes to `release/**`, manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+| `portalis` | pull requests to `develop` or `main`, manual runs | `cargo fmt`, Clippy and tests |
+| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
 
-Pushes to `develop` and `main` run nothing. The release workflow only builds and
-publishes the packages, so check the `packages` job on the release branch before
-merging into `main` and tagging.
+Pushes run nothing. The release workflow only builds and publishes the
+packages, because the release pull request already ran the install matrix.
 
 Repository rulesets:
 
 | Ref | Protection |
 |---|---|
-| `develop` | no deletion or force push, linear history, pull requests need an up-to-date branch and a passing `portalis` check. The owner can push directly. |
-| `release/**` | no force push, linear history |
-| `main` | no deletion or force push. Merge commits are allowed to record releases. |
+| `develop` | no deletion or force push, linear history. Pull requests need an up-to-date branch and a passing `portalis` check. The owner can push directly. |
+| `main` | no deletion or force push. Changes only arrive through a pull request with passing `portalis` and `packages` checks, merged with a merge commit. |
 | `v*` tags | cannot be moved or deleted |
 
 ## Manual validation

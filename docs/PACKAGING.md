@@ -79,20 +79,30 @@ regressing. The first build compiles GPUI and takes several minutes.
 1. On `develop`, bump `version` in `[workspace.package]` of the root
    `Cargo.toml` (every crate inherits it) and `pkgver` in
    `packaging/arch/PKGBUILD`. Move the `Unreleased` section of `CHANGELOG.md`
-   under the new version and date it.
-2. Create `release/X.Y.Z` from `develop` and push it. That push runs the full CI:
-   `portalis`, package builds, the install matrix and the smoke test. You can
-   also run the `CI` workflow manually from the Actions tab.
-3. When CI passes, merge `release/X.Y.Z` into `main` with `--no-ff` to record
-   the release merge, tag `vX.Y.Z` on that merge commit, and push `main` and the
-   tag. The repository rulesets are listed in
-   [TESTING.md](TESTING.md#ci).
-4. `.github/workflows/release.yml` checks the tag against the workspace version,
+   under the new version and date it. Push `develop`.
+2. Open a pull request from `develop` to `main`:
+
+   ```bash
+   gh pr create --base main --head develop --title "Release X.Y.Z"
+   ```
+
+   It runs the full CI: `portalis`, package builds, the install matrix and the
+   smoke test. Fix failures on `develop` and push. The pull request updates and
+   CI runs again.
+3. When CI passes, merge the pull request with **Create a merge commit**.
+4. Tag the merge commit and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "Portalis X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+5. `.github/workflows/release.yml` checks the tag against the workspace version,
    builds the three artifacts in the builder image, verifies `SHA256SUMS`, and
    publishes the GitHub release with the matching `CHANGELOG.md` section as
-   notes. It does not run the install matrix again.
-5. Run `updpkgsums` on the PKGBUILD and push it to the AUR.
-6. Delete `release/X.Y.Z` after the release if you no longer need it.
+   notes.
+6. Run `updpkgsums` on the PKGBUILD and push it to the AUR.
 
 Install results for every target are kept in
 [TESTING.md](TESTING.md#current-matrix-status).

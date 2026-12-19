@@ -2,9 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [develop]
-  push:
-    branches: ['release/**']
+    branches: [develop, main]
   workflow_dispatch:
 
 permissions:
@@ -37,7 +35,7 @@ jobs:
       - run: cargo test --workspace
 
   packages:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

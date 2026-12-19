@@ -69,9 +69,8 @@ Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpcl
 ## Branches
 
 - Do daily work on `develop`. Base new branches and worktrees on `develop`.
-- Pull requests target `develop`, must be up to date with it, and need the `portalis` check (fmt, Clippy, tests) to pass. They merge by squash or rebase, never with a merge commit.
-- For a release, create `release/X.Y.Z` from `develop` and push it. That push runs the full CI with the install matrix.
-- `main` only receives tested release branches, merged locally with `--no-ff` so each release has a merge commit. Create release tags on `main`.
+- Pull requests to `develop` must be up to date with it and pass the `portalis` check (fmt, Clippy, tests). They merge by squash or rebase.
+- A release is a pull request from `develop` to `main`. It runs the full CI with the install matrix and merges with a merge commit. Tag the release on that merge commit.
 
 ## Commits
 

@@ -1,9 +1,9 @@
 # Packaging
 
-Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Debian stable
-container so glibc is the lowest of the tested set), and Arch `PKGBUILD` /
-`PKGBUILD-git`. All install the GUI binary `portalis`, the desktop entry, icons
-and licenses. System package installs also install:
+Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Rocky
+Linux 9 container, glibc 2.34, so the artifacts run on that or newer), and Arch
+`PKGBUILD` / `PKGBUILD-git`. All install the GUI binary `portalis`, the desktop
+entry, icons and licenses. System package installs also install:
 
 - `/usr/libexec/portalis/portalis-helper` (mode 0755), the polkit-launched
   helper that runs the validated `gpclient` connect and disconnect commands. It
@@ -31,9 +31,11 @@ fallback for systems without polkit or outside an active local session. The
 optional rather than required.
 
 - Debian and Ubuntu (`crates/gp-gui/Cargo.toml` `[package.metadata.deb]`):
-  depends on `libvulkan1` and `libwayland-client0`, recommends
+  depends on `libc6 (>= 2.34)`, `libgcc-s1`, `libxcb1`, `libxkbcommon0`,
+  `libxkbcommon-x11-0`, `libvulkan1` and `libwayland-client0`, recommends
   `pkexec | policykit-1`, `sudo | doas`, a Vulkan driver and fontconfig, and
-  suggests `globalprotect-openconnect` and `libegl1`.
+  suggests `globalprotect-openconnect` and `libegl1`. The explicit list
+  replaces `$auto` because the RPM-based builder has no `dpkg-shlibdeps`.
 - RPM (`[package.metadata.generate-rpm.requires]` and `.recommends`): requires
   the Vulkan and Wayland client sonames, recommends `polkit`, `sudo`, `doas`
   and `fontconfig`.
@@ -53,11 +55,13 @@ packaging/build.sh arch            # makepkg PKGBUILD in an archlinux container,
 ```
 
 `packaging/build-artifacts.sh` does the actual work inside the builder image
-(`packaging/containers/Containerfile.builder`). It can also run on any Debian
-host with rustup, cargo-deb and cargo-generate-rpm. Package metadata is in
+(`packaging/containers/Containerfile.builder`, Rocky Linux 9 with rustup,
+cargo-deb and cargo-generate-rpm). It can also run on any Linux host with
+rustup, cargo-deb and cargo-generate-rpm. Package metadata is in
 `crates/gp-gui/Cargo.toml` (`[package.metadata.deb]`,
-`[package.metadata.generate-rpm]`). The first build compiles GPUI and takes
-several minutes.
+`[package.metadata.generate-rpm]`). The build fails if either binary requires a
+GLIBC symbol above `MAX_GLIBC` (default 2.34), keeping the glibc baseline from
+regressing. The first build compiles GPUI and takes several minutes.
 
 ## Arch
 
@@ -80,13 +84,13 @@ several minutes.
 
 ## Tested (local, podman)
 
+Built once in the Rocky Linux 9 builder image against glibc 2.34.
+
 | Artifact | Result |
 |---|---|
-| `.deb` | PASS on debian:stable (13) and ubuntu:24.04 (v0.12.2): `apt install ./x.deb`, files present, `ldd` clean, Vulkan/Wayland libs pulled in, starts headless without loader error, removal clean |
-| `.deb` | PASS on ubuntu:26.04 (glibc 2.43, v0.13.0): same checks with `apt install ./x.deb`, removal clean |
-| `.rpm` | PASS on fedora:latest (45) (v0.12.2): same checks with `dnf install ./x.rpm` |
-| `.rpm` | PASS on opensuse/tumbleweed (glibc 2.44, v0.13.0) and opensuse/leap:16.0 (glibc 2.40, v0.13.0): same checks with `zypper install ./x.rpm`, removal clean |
-| tarball | PASS on debian:stable and fedora:latest via `install.sh` (and `--uninstall`) |
+| `.deb` | PASS on debian:stable (13), debian:oldstable (12), debian:testing, ubuntu 22.04/24.04/26.04 and linuxmint-22: `apt install ./x.deb`, files present, `ldd` clean, Vulkan/Wayland libs pulled in, starts headless without loader error, removal clean |
+| `.rpm` | PASS on fedora:latest (45), fedora:44, opensuse/tumbleweed, opensuse/leap:16.0, rockylinux:9 and rockylinux:10: `dnf` or `zypper install ./x.rpm`, same checks, removal clean |
+| tarball | PASS on debian:stable, fedora:latest, archlinux and void-glibc via `install.sh` (and `--uninstall`); XFAIL on alpine (musl libc) |
 | PKGBUILD / -git | `makepkg --printsrcinfo` parses. The full `build.sh arch` build was not run. |
 
 Not run: the full `build.sh arch` makepkg build, `updpkgsums` without a tag, the

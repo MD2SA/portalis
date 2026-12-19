@@ -5,7 +5,7 @@
 # Usage: packaging/build.sh [--no-test] [--no-image] [--only LIST] [--list] [STEP...]
 #
 # Steps (default: build test):
-#   build      build the builder image (Debian stable + rustup) and produce the
+#   build      build the builder image (Rocky Linux 9 + rustup) and produce the
 #              tarball, .deb, .rpm and SHA256SUMS in target/packages/
 #   test       install each artifact in clean containers across the distribution
 #              matrix (deb on Debian/Ubuntu/Linux Mint, rpm on Fedora/openSUSE/
@@ -26,7 +26,7 @@
 #
 # Environment: CONTAINER_RUNTIME (podman|docker; auto-detected).
 # Cargo downloads and build output are cached in the gp-packaging-cargo-home
-# and gp-packaging-target-debian volumes. Nothing is installed on the host.
+# and gp-packaging-target-el9 volumes. Nothing is installed on the host.
 #
 set -euo pipefail
 
@@ -165,7 +165,7 @@ step_build() {
         -v "$ROOT:/src:ro" \
         -v "$OUT:/out" \
         -v gp-packaging-cargo-home:/cargo-home \
-        -v gp-packaging-target-debian:/target \
+        -v gp-packaging-target-el9:/target \
         -e CARGO_HOME=/cargo-home -e CARGO_TARGET_DIR=/target \
         "$BUILDER" bash /src/packaging/build-artifacts.sh /out
 }
@@ -236,7 +236,7 @@ step_test() {
             printf '%s\n' "${results[@]}"
         fi
     } | tee "$summary"
-    case "${results[*]:-}" in *FAIL* | *XPASS*) return 1 ;; esac
+    case "${results[*]:-}" in *" FAIL "* | *" XPASS "*) return 1 ;; esac
     return 0
 }
 

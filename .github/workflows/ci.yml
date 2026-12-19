@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Build tarball, .deb, .rpm (Debian stable builder image)
+      - name: Build tarball, .deb, .rpm (Rocky Linux 9 builder image)
         id: build
         run: |
           mkdir -p target/packages

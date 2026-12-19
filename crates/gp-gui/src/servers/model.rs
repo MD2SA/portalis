@@ -45,20 +45,6 @@ impl ServerEntry {
     }
 }
 
-pub(super) fn mode_label(mode: ConnectMode) -> &'static str {
-    match mode {
-        ConnectMode::Portal => "Portal",
-        ConnectMode::Gateway => "Gateway",
-    }
-}
-
-pub(super) fn mode_icon(mode: ConnectMode) -> &'static str {
-    match mode {
-        ConnectMode::Portal => "icons/globe.svg",
-        ConnectMode::Gateway => "icons/server.svg",
-    }
-}
-
 pub(super) fn delete_notice(name: &str, active: &str, no_profile: bool) -> String {
     if no_profile {
         format!("Deleted '{name}'. No profile remains active.")
@@ -82,11 +68,11 @@ pub(super) fn edit_block_message(connected: bool) -> Option<&'static str> {
 }
 
 // The connected rule wins so the user is never told to add a server when disconnecting is the fix.
-pub(super) fn delete_block_message(connected: bool, profile_count: usize) -> Option<&'static str> {
+pub(super) fn delete_block_message(connected: bool, server_count: usize) -> Option<&'static str> {
     if let Some(message) = edit_block_message(connected) {
         return Some(message);
     }
-    (profile_count <= 1).then_some(LAST_PROFILE_ERROR)
+    (server_count <= 1).then_some(LAST_SERVER_ERROR)
 }
 
 // A failed atomic write is not a name error: the name is still valid and a retry may succeed.

@@ -15,7 +15,7 @@ const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
 
 /// Spawn the watcher. It sends the initial value (if any) and every change.
-pub fn spawn(tx: Sender<PortalScheme>) {
+pub(crate) fn spawn(tx: Sender<PortalScheme>) {
     let _ = thread::Builder::new()
         .name("portalis-portal".to_string())
         .spawn(move || {

@@ -1,19 +1,5 @@
 use super::*;
 
-pub(super) fn mode_label(mode: ConnectMode) -> &'static str {
-    match mode {
-        ConnectMode::Portal => "Portal",
-        ConnectMode::Gateway => "Gateway",
-    }
-}
-
-pub(super) fn mode_icon(mode: ConnectMode) -> &'static str {
-    match mode {
-        ConnectMode::Portal => "icons/globe.svg",
-        ConnectMode::Gateway => "icons/server.svg",
-    }
-}
-
 impl HomeView {
     fn save_no_profile_as_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.commit_address(cx) {
@@ -207,8 +193,8 @@ impl HomeView {
                         this.open_mode_modal(window, cx);
                     }))
             })
-            .child(ui::icon(mode_icon(mode), 11.0, icon_color))
-            .child(mode_label(mode))
+            .child(ui::icon(ui::mode_icon(mode), 11.0, icon_color))
+            .child(ui::mode_label(mode))
             .child(ui::icon("icons/chevron-down.svg", 10.0, icon_color))
     }
 
@@ -278,7 +264,7 @@ impl HomeView {
                     .rounded(px(8.0))
                     .when(is_selected, |this| this.bg(theme::accent_soft()))
                     .when(!is_selected, |this| this.bg(theme::surface_raised()))
-                    .child(ui::icon(mode_icon(mode), 15.0, glyph_color)),
+                    .child(ui::icon(ui::mode_icon(mode), 15.0, glyph_color)),
             )
             .child(
                 div()
@@ -343,11 +329,7 @@ impl HomeView {
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface())
-                    .shadow(vec![
-                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
-                            .blur_radius(px(36.0)),
-                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
-                    ])
+                    .shadow(ui::modal_shadow())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
@@ -363,21 +345,9 @@ impl HomeView {
                                     .text_color(theme::text())
                                     .child("Connect as"),
                             )
-                            .child(
-                                div()
-                                    .id("mode-modal-close")
-                                    .size(px(24.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(theme::surface_raised()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_mode_modal(cx);
-                                    }))
-                                    .child(ui::icon("icons/x.svg", 13.0, theme::muted())),
-                            ),
+                            .child(ui::close_button("mode-modal-close", cx, |this, _, cx| {
+                                this.close_mode_modal(cx);
+                            })),
                     )
                     .child(self.mode_option(ConnectMode::Portal, current, cx))
                     .child(self.mode_option(ConnectMode::Gateway, current, cx))
@@ -489,7 +459,7 @@ impl HomeView {
                         _ => profile.portal.trim(),
                     };
                     let host_summary = if host.is_empty() { "No server" } else { host };
-                    let summary = format!("{} · {}", host_summary, mode_label(profile.mode));
+                    let summary = format!("{} · {}", host_summary, ui::mode_label(profile.mode));
                     let selected = !no_profile && profile.name == active;
                     (profile.name.clone(), summary, selected)
                 })

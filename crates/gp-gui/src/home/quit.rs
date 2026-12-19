@@ -195,11 +195,7 @@ impl HomeView {
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface())
-                    .shadow(vec![
-                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
-                            .blur_radius(px(36.0)),
-                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
-                    ])
+                    .shadow(ui::modal_shadow())
                     .child(
                         div()
                             .flex()

@@ -1,13 +1,13 @@
 //! Desktop integration: tray icon, notifications, theme following and launch
 //! behaviour.
 
-pub mod autostart;
-pub mod notify;
-pub mod passwordless;
-pub mod portal;
-pub mod prefs;
-pub mod settings_ui;
-pub mod tray;
+pub(crate) mod autostart;
+pub(crate) mod notify;
+pub(crate) mod passwordless;
+pub(crate) mod portal;
+pub(crate) mod prefs;
+pub(crate) mod settings_ui;
+pub(crate) mod tray;
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
@@ -28,7 +28,7 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(100);
 const PORTAL_STARTUP_WAIT: Duration = Duration::from_millis(300);
 const LAUNCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub struct Desktop {
+struct Desktop {
     prefs: DesktopPrefs,
     portal: Option<PortalScheme>,
     portal_rx: Receiver<PortalScheme>,
@@ -45,7 +45,12 @@ pub struct Desktop {
 impl Global for Desktop {}
 
 /// Build Home, start the tray/portal/notification threads and open the first window(s).
-pub fn init(cx: &mut App, store: Entity<ConfigStore>, logs: Entity<LogStore>, settings_only: bool) {
+pub(crate) fn init(
+    cx: &mut App,
+    store: Entity<ConfigStore>,
+    logs: Entity<LogStore>,
+    settings_only: bool,
+) {
     autostart::repair_if_stale();
     let prefs = DesktopPrefs::load();
 
@@ -188,7 +193,7 @@ fn home(cx: &App) -> Entity<HomeView> {
 }
 
 /// Open the Logs window using the shared log history owned by Home.
-pub fn open_logs(cx: &mut App) -> bool {
+pub(crate) fn open_logs(cx: &mut App) -> bool {
     let logs = cx
         .try_global::<Desktop>()
         .map(|desktop| desktop.home.read(cx).logs());
@@ -201,7 +206,7 @@ pub fn open_logs(cx: &mut App) -> bool {
 }
 
 /// Open Home, or raise it if it is already open.
-pub fn show_home(cx: &mut App) {
+pub(crate) fn show_home(cx: &mut App) {
     let (home, window) = {
         let desktop = cx.global::<Desktop>();
         if desktop.home_opening {
@@ -223,31 +228,34 @@ pub fn show_home(cx: &mut App) {
 }
 
 /// Called once the asynchronous window open finished.
-pub fn home_window_opened(cx: &mut App, handle: Option<WindowHandle<HomeView>>) {
+pub(crate) fn home_window_opened(cx: &mut App, handle: Option<WindowHandle<HomeView>>) {
     let desktop = cx.global_mut::<Desktop>();
     desktop.home_opening = false;
     desktop.home_window = handle;
 }
 
 /// Whether closing Home should hide it instead of quitting.
-pub fn keep_in_tray(cx: &App) -> bool {
+pub(crate) fn keep_in_tray(cx: &App) -> bool {
     cx.try_global::<Desktop>()
         .is_some_and(|desktop| desktop.prefs.keep_in_tray(desktop.tray.is_some()))
 }
 
-pub fn tray_available(cx: &App) -> bool {
+pub(crate) fn tray_available(cx: &App) -> bool {
     cx.try_global::<Desktop>()
         .is_some_and(|desktop| desktop.tray.is_some())
 }
 
-pub fn prefs(cx: &App) -> DesktopPrefs {
+pub(crate) fn prefs(cx: &App) -> DesktopPrefs {
     cx.try_global::<Desktop>()
         .map(|desktop| desktop.prefs.clone())
         .unwrap_or_default()
 }
 
 /// Change and persist the desktop preferences, then apply the theme.
-pub fn update_prefs(cx: &mut App, change: impl FnOnce(&mut DesktopPrefs)) -> Result<(), String> {
+pub(crate) fn update_prefs(
+    cx: &mut App,
+    change: impl FnOnce(&mut DesktopPrefs),
+) -> Result<(), String> {
     let mut next = prefs(cx);
     change(&mut next);
     next.save()?;
@@ -268,7 +276,7 @@ fn apply_theme(cx: &mut App) {
 }
 
 /// Called by Home after each engine update.
-pub fn publish(model: TrayModel, notices: Vec<Notice>, cx: &mut App) {
+pub(crate) fn publish(model: TrayModel, notices: Vec<Notice>, cx: &mut App) {
     if !cx.has_global::<Desktop>() {
         return;
     }

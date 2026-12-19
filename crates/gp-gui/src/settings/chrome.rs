@@ -175,7 +175,7 @@ impl SettingsView {
         }
         div()
             .flex_none()
-            .px(px(40.0))
+            .px(px(PAGE_PAD_X))
             .pt(px(24.0))
             .pb(px(16.0))
             .border_b_1()
@@ -184,7 +184,7 @@ impl SettingsView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(760.0))
+                    .max_w(px(CONTENT_MAX_WIDTH))
                     .flex()
                     .flex_col()
                     .gap(px(3.0))
@@ -219,7 +219,7 @@ impl SettingsView {
 
         div()
             .flex_none()
-            .px(px(40.0))
+            .px(px(PAGE_PAD_X))
             .pt(px(18.0))
             .pb(px(14.0))
             .border_b_1()
@@ -228,7 +228,7 @@ impl SettingsView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(760.0))
+                    .max_w(px(CONTENT_MAX_WIDTH))
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
@@ -393,46 +393,26 @@ impl SettingsView {
             .child(self.discard_button(cx))
             .child(self.save_button(cx));
 
-        Some(
+        Some(footer_bar(
             div()
-                .flex_none()
-                .h(px(62.0))
-                .px(px(40.0))
                 .flex()
+                .flex_1()
+                .min_w(px(0.0))
                 .items_center()
-                .border_t_1()
-                .border_color(theme::divider())
-                .bg(theme::bg())
+                .gap(px(8.0))
+                .child(ui::dot(5.0, theme::warning()))
                 .child(
                     div()
-                        .w_full()
-                        .max_w(px(760.0))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(24.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(ui::dot(5.0, theme::warning()))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_size(px(11.5))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(theme::warning())
-                                        .whitespace_nowrap()
-                                        .child("Unsaved changes"),
-                                ),
-                        )
-                        .child(actions),
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(11.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::warning())
+                        .whitespace_nowrap()
+                        .child("Unsaved changes"),
                 ),
-        )
+            actions,
+        ))
     }
 
     fn confirm_footer(&self, action: PendingAction, cx: &mut Context<Self>) -> Div {
@@ -473,53 +453,33 @@ impl SettingsView {
             .text_color(theme::white())
             .hover(|this| this.bg(theme::accent_hover()));
 
-        div()
-            .flex_none()
-            .h(px(62.0))
-            .px(px(40.0))
-            .flex()
-            .items_center()
-            .border_t_1()
-            .border_color(theme::divider())
-            .bg(theme::bg())
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(760.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(24.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(ui::dot(5.0, theme::warning()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .text_size(px(10.5))
-                                    .line_height(px(15.0))
-                                    .line_clamp(2)
-                                    .text_color(theme::warning())
-                                    .child(message),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(stay)
-                            .child(discard)
-                            .child(save),
-                    ),
-            )
+        footer_bar(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(8.0))
+                .child(ui::dot(5.0, theme::warning()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(10.5))
+                        .line_height(px(15.0))
+                        .line_clamp(2)
+                        .text_color(theme::warning())
+                        .child(message),
+                ),
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .child(stay)
+                .child(discard)
+                .child(save),
+        )
     }
 
     fn confirm_button(
@@ -593,6 +553,29 @@ impl SettingsView {
             .child("Discard")
             .on_click(cx.listener(|this, _, _, cx| this.request_reload(cx)))
     }
+}
+
+fn footer_bar(status: Div, actions: Div) -> Div {
+    div()
+        .flex_none()
+        .h(px(62.0))
+        .px(px(PAGE_PAD_X))
+        .flex()
+        .items_center()
+        .border_t_1()
+        .border_color(theme::divider())
+        .bg(theme::bg())
+        .child(
+            div()
+                .w_full()
+                .max_w(px(CONTENT_MAX_WIDTH))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(24.0))
+                .child(status)
+                .child(actions),
+        )
 }
 
 fn active_badge() -> Div {

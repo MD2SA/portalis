@@ -114,10 +114,10 @@ fn only_validation_errors_mark_the_name_field() {
 fn deleting_is_blocked_for_the_last_profile_and_prefers_the_connected_rule() {
     assert_eq!(
         delete_block_message(false, 1),
-        Some(LAST_PROFILE_ERROR),
+        Some(LAST_SERVER_ERROR),
         "the last profile must stay"
     );
-    assert_eq!(delete_block_message(false, 0), Some(LAST_PROFILE_ERROR));
+    assert_eq!(delete_block_message(false, 0), Some(LAST_SERVER_ERROR));
     assert_eq!(delete_block_message(false, 2), None);
     assert_eq!(
         delete_block_message(true, 1),
@@ -128,7 +128,7 @@ fn deleting_is_blocked_for_the_last_profile_and_prefers_the_connected_rule() {
 
 #[test]
 fn add_form_draft_captures_typed_values() {
-    let mut form = ProfileForm::add();
+    let mut form = ServerForm::add();
     form.name.insert("lab");
     form.portal.insert("https://lab.example.com/");
 
@@ -142,7 +142,7 @@ fn add_form_draft_captures_typed_values() {
 
 #[test]
 fn rename_form_prefills_target_and_name() {
-    let form = ProfileForm::rename("work");
+    let form = ServerForm::rename("work");
     let draft = form.draft();
 
     assert_eq!(draft.mode, FormMode::Rename);

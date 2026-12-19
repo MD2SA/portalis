@@ -155,124 +155,9 @@ impl HomeView {
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface())
-                    .shadow(vec![
-                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
-                            .blur_radius(px(36.0)),
-                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
-                    ])
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.0))
-                            .child(
-                                div()
-                                    .size(px(30.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(8.0))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::surface_raised())
-                                    .child(ui::icon(
-                                        "icons/lock-keyhole.svg",
-                                        15.0,
-                                        theme::accent(),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .gap(px(1.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme::text())
-                                            .child(title),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .text_color(theme::muted())
-                                            .child(description),
-                                    )
-                                    .when(kind == PromptKind::Sudo, |this| {
-                                        this.child(
-                                            div()
-                                                .text_size(px(9.5))
-                                                .line_height(px(13.0))
-                                                .text_color(theme::muted())
-                                                .child(
-                                                    "Tip: install the Portalis package to connect without a sudo password (Settings › General).",
-                                                ),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("sudo-close")
-                                    .size(px(24.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(theme::surface_raised()))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.cancel_sudo(window, cx);
-                                    }))
-                                    .child(ui::icon("icons/x.svg", 13.0, theme::muted())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("sudo-password")
-                            .track_focus(&self.sudo_focus)
-                            .h(px(40.0))
-                            .px(px(11.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(if focused {
-                                theme::accent_line()
-                            } else {
-                                theme::border()
-                            })
-                            .bg(theme::bg())
-                            .cursor(CursorStyle::IBeam)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    window.focus(&this.sudo_focus, cx);
-                                    cx.notify();
-                                }),
-                            )
-                            .on_key_down(cx.listener(Self::on_sudo_key))
-                            .child(ui::icon("icons/key-round.svg", 14.0, theme::muted()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .text_color(if empty { theme::muted() } else { theme::text() })
-                                    .child(if busy {
-                                        busy_label.to_string()
-                                    } else if empty {
-                                        "Password".to_string()
-                                    } else {
-                                        masked
-                                    }),
-                            )
-                            .when(focused && !busy, |this| {
-                                this.child(div().w(px(1.5)).h(px(16.0)).bg(theme::accent()))
-                            }),
-                    )
+                    .shadow(ui::modal_shadow())
+                    .child(self.sudo_header(kind, title, description, cx))
+                    .child(self.sudo_password_field(focused, busy, empty, busy_label, masked, cx))
                     .when_some(prompt.error.clone(), |this, error| {
                         this.child(
                             div()
@@ -282,68 +167,7 @@ impl HomeView {
                                 .child(error),
                         )
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id("sudo-cancel")
-                                    .flex_1()
-                                    .h(px(38.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(8.0))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::surface_raised())
-                                    .text_size(px(11.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme::muted())
-                                    .cursor_pointer()
-                                    .hover(|this| this.text_color(theme::text()))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.cancel_sudo(window, cx);
-                                    }))
-                                    .child("Cancel"),
-                            )
-                            .child(
-                                div()
-                                    .id("sudo-submit")
-                                    .flex_1()
-                                    .h(px(38.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(8.0))
-                                    .bg(if can_submit {
-                                        theme::accent()
-                                    } else {
-                                        theme::surface_raised()
-                                    })
-                                    .text_size(px(11.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(if can_submit {
-                                        theme::white()
-                                    } else {
-                                        theme::muted().alpha(0.65)
-                                    })
-                                    .when(can_submit, |this| {
-                                        this.cursor_pointer()
-                                            .hover(|this| this.bg(theme::accent_hover()))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.submit_sudo(cx);
-                                            }))
-                                    })
-                                    .child(if busy {
-                                        busy_label.to_string()
-                                    } else {
-                                        submit_label.to_string()
-                                    }),
-                            ),
-                    )
+                    .child(self.sudo_actions(can_submit, busy, busy_label, submit_label, cx))
                     .child(
                         div()
                             .text_size(px(9.5))
@@ -351,6 +175,193 @@ impl HomeView {
                             .text_center()
                             .child("Esc cancels · Enter submits"),
                     ),
+            )
+    }
+
+    fn sudo_header(
+        &self,
+        kind: PromptKind,
+        title: &'static str,
+        description: String,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .child(
+                div()
+                    .size(px(30.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface_raised())
+                    .child(ui::icon(
+                        "icons/lock-keyhole.svg",
+                        15.0,
+                        theme::accent(),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(theme::muted())
+                            .child(description),
+                    )
+                    .when(kind == PromptKind::Sudo, |this| {
+                        this.child(
+                            div()
+                                .text_size(px(9.5))
+                                .line_height(px(13.0))
+                                .text_color(theme::muted())
+                                .child(
+                                    "Tip: install the Portalis package to connect without a sudo password (Settings › General).",
+                                ),
+                        )
+                    }),
+            )
+            .child(ui::close_button("sudo-close", cx, |this, window, cx| {
+                this.cancel_sudo(window, cx);
+            }))
+    }
+
+    fn sudo_password_field(
+        &self,
+        focused: bool,
+        busy: bool,
+        empty: bool,
+        busy_label: &'static str,
+        masked: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id("sudo-password")
+            .track_focus(&self.sudo_focus)
+            .h(px(40.0))
+            .px(px(11.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(if focused {
+                theme::accent_line()
+            } else {
+                theme::border()
+            })
+            .bg(theme::bg())
+            .cursor(CursorStyle::IBeam)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.sudo_focus, cx);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(Self::on_sudo_key))
+            .child(ui::icon("icons/key-round.svg", 14.0, theme::muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .text_color(if empty { theme::muted() } else { theme::text() })
+                    .child(if busy {
+                        busy_label.to_string()
+                    } else if empty {
+                        "Password".to_string()
+                    } else {
+                        masked
+                    }),
+            )
+            .when(focused && !busy, |this| {
+                this.child(div().w(px(1.5)).h(px(16.0)).bg(theme::accent()))
+            })
+    }
+
+    fn sudo_actions(
+        &self,
+        can_submit: bool,
+        busy: bool,
+        busy_label: &'static str,
+        submit_label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id("sudo-cancel")
+                    .flex_1()
+                    .h(px(38.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface_raised())
+                    .text_size(px(11.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|this| this.text_color(theme::text()))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.cancel_sudo(window, cx);
+                    }))
+                    .child("Cancel"),
+            )
+            .child(
+                div()
+                    .id("sudo-submit")
+                    .flex_1()
+                    .h(px(38.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.0))
+                    .bg(if can_submit {
+                        theme::accent()
+                    } else {
+                        theme::surface_raised()
+                    })
+                    .text_size(px(11.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(if can_submit {
+                        theme::white()
+                    } else {
+                        theme::muted().alpha(0.65)
+                    })
+                    .when(can_submit, |this| {
+                        this.cursor_pointer()
+                            .hover(|this| this.bg(theme::accent_hover()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.submit_sudo(cx);
+                            }))
+                    })
+                    .child(if busy {
+                        busy_label.to_string()
+                    } else {
+                        submit_label.to_string()
+                    }),
             )
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::text_field::{scroll_offset_for_caret, CARET_WIDTH};
+use crate::text_field::{caret_scroll, CARET_WIDTH};
 
 const ADDRESS_CARD_WIDTH: f32 = 320.0;
 const ADDRESS_CARD_HEIGHT: f32 = 44.0;
@@ -318,23 +318,14 @@ impl HomeView {
             - ADDRESS_FIELD_ICON_SIZE
             - ADDRESS_FIELD_GAP)
             .max(1.0);
-        let scroll = if focused && !empty {
-            let run = TextRun {
-                len: value.len(),
-                font: gpui::font(theme::FONT_UI),
-                color: theme::text(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(
-                value.to_string().into(),
-                px(ADDRESS_FIELD_TEXT_SIZE),
-                &[run],
-                None,
-            );
-            let caret_x: f32 = line.x_for_index(cursor).into();
-            scroll_offset_for_caret(caret_x, line.width().into(), viewport_width)
+        let scroll = if focused {
+            caret_scroll(
+                window,
+                value,
+                cursor,
+                ADDRESS_FIELD_TEXT_SIZE,
+                viewport_width,
+            )
         } else {
             0.0
         };
@@ -373,7 +364,7 @@ impl HomeView {
         }
 
         let leading_icon = if editing {
-            mode_icon(mode)
+            ui::mode_icon(mode)
         } else {
             "icons/lock-keyhole.svg"
         };

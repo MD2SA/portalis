@@ -2,6 +2,50 @@ use std::sync::Mutex;
 
 use super::*;
 
+// An empty portal is rejected because `Config::connect_target` cannot use it.
+fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
+    draft.validate().map_err(|error| error.message)?;
+    write_connection(config, draft);
+    Ok(())
+}
+
+trait StoreExt {
+    fn view(&self) -> &ConfigView;
+    fn profile_display(&self) -> &str;
+    fn connection_is_dirty(&self, draft: &ConnectionDraft) -> bool;
+    fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String>;
+}
+
+impl StoreExt for ConfigStore {
+    fn view(&self) -> &ConfigView {
+        &self.view
+    }
+
+    fn profile_display(&self) -> &str {
+        self.view.profile_display()
+    }
+
+    fn connection_is_dirty(&self, draft: &ConnectionDraft) -> bool {
+        self.connection() != *draft
+    }
+
+    fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        apply_connection(&mut next, draft)?;
+        self.commit(next)
+    }
+}
+
+trait ViewExt {
+    fn profile_display(&self) -> &str;
+}
+
+impl ViewExt for ConfigView {
+    fn profile_display(&self) -> &str {
+        self.profile.as_deref().unwrap_or("No profile")
+    }
+}
+
 fn profile_config() -> Config {
     let mut config = Config::default();
     config
@@ -718,7 +762,7 @@ fn delete_profile_refuses_the_last_profile_without_writing() {
 
     let error = store.delete_profile("work").unwrap_err();
 
-    assert_eq!(error, LAST_PROFILE_ERROR);
+    assert_eq!(error, LAST_SERVER_ERROR);
     assert_eq!(store.revision(), 0);
     assert_eq!(store.profile_display(), "work");
     assert_eq!(backend.saves(), 0);

@@ -4,14 +4,14 @@ const TAIL_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Status of one followed backend file, shown in the footer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TailSource {
-    pub label: Arc<str>,
-    pub path: PathBuf,
-    pub status: TailStatus,
+pub(crate) struct TailSource {
+    pub(crate) label: Arc<str>,
+    pub(crate) path: PathBuf,
+    pub(crate) status: TailStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TailStatus {
+pub(crate) enum TailStatus {
     Waiting,
     Following,
     Missing,
@@ -75,7 +75,7 @@ fn run_tail_thread(files: Vec<PathBuf>, tx: Sender<TailMessage>) {
 
 /// GPUI entity wrapper around [`LogBuffer`].
 #[derive(Default)]
-pub struct LogStore {
+pub(crate) struct LogStore {
     buffer: LogBuffer,
     snapshot: Option<EngineSnapshot>,
     sources: Vec<TailSource>,
@@ -83,12 +83,12 @@ pub struct LogStore {
 }
 
 impl LogStore {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Start following every backend log file.
-    pub fn start_tailing(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_tailing(&mut self, cx: &mut Context<Self>) {
         if self.tail_task.is_some() {
             return;
         }
@@ -188,7 +188,7 @@ impl LogStore {
     }
 
     /// Run a mutation and notify observers only when the buffer actually changed.
-    pub fn mutate<R>(
+    pub(crate) fn mutate<R>(
         &mut self,
         cx: &mut Context<Self>,
         update: impl FnOnce(&mut LogBuffer) -> R,
@@ -201,35 +201,35 @@ impl LogStore {
         result
     }
 
-    /// Publish the latest engine snapshot for export headers. Does not notify:
-    pub fn set_snapshot(&mut self, snapshot: EngineSnapshot) {
+    /// Publish the latest engine snapshot for export headers without notifying observers.
+    pub(crate) fn set_snapshot(&mut self, snapshot: EngineSnapshot) {
         self.snapshot = Some(snapshot);
     }
 
-    pub fn buffer(&self) -> &LogBuffer {
+    pub(crate) fn buffer(&self) -> &LogBuffer {
         &self.buffer
     }
 
-    pub fn sources(&self) -> &[TailSource] {
+    pub(crate) fn sources(&self) -> &[TailSource] {
         &self.sources
     }
 
     /// Connection context block for export headers.
-    pub fn report_context(&self) -> Option<String> {
+    pub(crate) fn report_context(&self) -> Option<String> {
         self.snapshot
             .as_ref()
             .map(crate::home::format_report_context)
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.buffer.is_empty()
     }
 
-    pub fn is_following(&self) -> bool {
+    pub(crate) fn is_following(&self) -> bool {
         self.buffer.is_following()
     }
 
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.buffer.text()
     }
 }

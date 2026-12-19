@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, Subscription, TextRun, Window,
+    MouseButton, Render, Stateful, Subscription, Window,
 };
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{
@@ -22,12 +22,13 @@ mod controls;
 mod form;
 mod pages;
 mod session_card;
-mod text_field;
 use form::*;
-use text_field::*;
+
+const PAGE_PAD_X: f32 = 40.0;
+const CONTENT_MAX_WIDTH: f32 = 760.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SettingsSection {
+pub(crate) enum SettingsSection {
     General,
     Servers,
     Privileges,
@@ -37,14 +38,6 @@ pub enum SettingsSection {
 type Section = SettingsSection;
 
 impl SettingsSection {
-    #[cfg(test)]
-    const ALL: [Section; 4] = [
-        Section::General,
-        Section::Servers,
-        Section::Privileges,
-        Section::About,
-    ];
-
     fn label(self) -> &'static str {
         match self {
             Section::General => "General",
@@ -172,9 +165,9 @@ fn navigation_guard(detail_open: bool, dirty: bool) -> NavigationGuard {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct HelpContent {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub body: &'static str,
+    id: &'static str,
+    title: &'static str,
+    body: &'static str,
 }
 
 const HELP_BACKEND_AUTO: HelpContent = HelpContent {
@@ -203,7 +196,7 @@ fn toggle_help(current: Option<&'static str>, id: &'static str) -> Option<&'stat
     }
 }
 
-pub struct SettingsView {
+pub(crate) struct SettingsView {
     section: Section,
     detail: Option<String>,
     tab: ServerTab,
@@ -228,7 +221,7 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    pub fn new(
+    pub(crate) fn new(
         store: Entity<ConfigStore>,
         section: SettingsSection,
         cx: &mut Context<Self>,
@@ -700,7 +693,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .child(tabs)
             .when_some(notice, |this, notice| this.child(notice))
             .child(content)
@@ -765,13 +758,13 @@ impl Render for SettingsView {
                             .min_h(px(0.0))
                             .overflow_y_scroll()
                             .scrollbar_width(px(6.0))
-                            .px(px(40.0))
+                            .px(px(PAGE_PAD_X))
                             .pt(px(22.0))
                             .pb(px(26.0))
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(px(760.0))
+                                    .max_w(px(CONTENT_MAX_WIDTH))
                                     .flex()
                                     .flex_col()
                                     .when_some(self.feedback_banner(), |this, banner| {

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use anyhow::Result;
 use gpui::{App, AssetSource, SharedString};
 
-pub struct Assets;
+pub(crate) struct Assets;
 
 const ICONS: &[(&str, &[u8])] = &[
     (
@@ -132,8 +132,7 @@ impl AssetSource for Assets {
     }
 }
 
-/// Register the bundled UI face.
-pub fn load_fonts(cx: &App) {
+pub(crate) fn load_fonts(cx: &App) {
     let fonts = vec![
         Cow::Borrowed(FONT_REGULAR),
         Cow::Borrowed(FONT_MEDIUM),

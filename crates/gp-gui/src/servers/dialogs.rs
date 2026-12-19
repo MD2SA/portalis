@@ -83,7 +83,7 @@ impl ServersView {
             )
     }
 
-    fn editor_overlay(&self, form: &ProfileForm, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn editor_overlay(&self, form: &ServerForm, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut card = Self::dialog_card().child(Self::dialog_heading(
             form.mode,
             form.mode.title().to_string(),
@@ -142,28 +142,7 @@ impl ServersView {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .id("server-editor-cancel")
-                        .h(px(30.0))
-                        .px(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(7.0))
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::bg())
-                        .text_size(px(10.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .cursor_pointer()
-                        .hover(|this| this.bg(theme::surface_raised()))
-                        .child("Cancel")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel_dialog(window, cx);
-                        })),
-                )
+                .child(self.cancel_button("server-editor-cancel", cx))
                 .child(
                     div()
                         .id("server-editor-submit")
@@ -253,28 +232,7 @@ impl ServersView {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .id("server-delete-cancel")
-                        .h(px(30.0))
-                        .px(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(7.0))
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::bg())
-                        .text_size(px(10.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .cursor_pointer()
-                        .hover(|this| this.bg(theme::surface_raised()))
-                        .child("Cancel")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel_dialog(window, cx);
-                        })),
-                )
+                .child(self.cancel_button("server-delete-cancel", cx))
                 .child(
                     div()
                         .id("server-delete-confirm")
@@ -306,6 +264,29 @@ impl ServersView {
             }))
     }
 
+    fn cancel_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(30.0))
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::bg())
+            .text_size(px(10.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::text())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::surface_raised()))
+            .child("Cancel")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.cancel_dialog(window, cx);
+            }))
+    }
+
     fn editor_input(
         &self,
         field: EditorField,
@@ -325,23 +306,14 @@ impl ServersView {
         // same text style the field paints, then shift the line left by the
         // amount that keeps the caret visible. Unfocused fields show their start.
         let viewport_width = (EDITOR_FIELD_WIDTH - FIELD_PAD_X * 2.0).max(1.0);
-        let scroll = if focused && !empty {
-            let run = TextRun {
-                len: input.value.len(),
-                font: gpui::font(theme::FONT_UI),
-                color: theme::text(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(
-                input.value.clone().into(),
-                px(FIELD_TEXT_SIZE),
-                &[run],
-                None,
-            );
-            let caret_x: f32 = line.x_for_index(cursor).into();
-            scroll_offset_for_caret(caret_x, line.width().into(), viewport_width)
+        let scroll = if focused {
+            caret_scroll(
+                window,
+                &input.value,
+                cursor,
+                FIELD_TEXT_SIZE,
+                viewport_width,
+            )
         } else {
             0.0
         };

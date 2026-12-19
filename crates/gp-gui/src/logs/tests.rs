@@ -9,20 +9,22 @@ fn backend_label() -> Arc<str> {
 fn appends_are_stamped_and_capped_at_the_limit() {
     let mut buffer = LogBuffer::default();
     buffer.push_at("10:00:00", "first");
-    assert_eq!(buffer.len(), 1);
-    assert_eq!(buffer.entries().front().unwrap().at, "10:00:00");
+    assert_eq!(buffer.merged().len(), 1);
+    let merged = buffer.merged();
+    assert_eq!(merged.first().unwrap().at, "10:00:00");
 
     for index in 0..MAX_LOG_LINES + 5 {
         buffer.push_at("10:00:01", format!("line {index}"));
     }
 
-    assert_eq!(buffer.len(), MAX_LOG_LINES);
-    assert_eq!(buffer.entries().front().unwrap().text, "line 5");
+    assert_eq!(buffer.merged().len(), MAX_LOG_LINES);
+    let merged = buffer.merged();
+    assert_eq!(merged.first().unwrap().text, "line 5");
     assert_eq!(
-        buffer.entries().back().unwrap().text,
+        merged.last().unwrap().text,
         format!("line {}", MAX_LOG_LINES + 4)
     );
-    assert!(buffer.entries().iter().all(|entry| entry.at == "10:00:01"));
+    assert!(merged.iter().all(|entry| entry.at == "10:00:01"));
 }
 
 #[test]
@@ -36,7 +38,14 @@ fn backend_lines_have_their_own_cap_and_do_not_evict_engine_events() {
         (0..MAX_BACKEND_LINES + 10).map(|index| format!("backend {index}")),
     );
 
-    assert_eq!(buffer.len(), 1);
+    assert_eq!(
+        buffer
+            .merged()
+            .iter()
+            .filter(|entry| entry.source == LogSource::Engine)
+            .count(),
+        1
+    );
     assert_eq!(buffer.total_len(), 1 + MAX_BACKEND_LINES);
     assert_eq!(buffer.text(), "10:00:00 engine event");
     let merged = buffer.merged();
@@ -73,7 +82,7 @@ fn follow_defaults_on_and_toggles_without_dropping_lines() {
     assert!(!buffer.is_following());
     buffer.push_at("10:00:01", "two");
 
-    assert_eq!(buffer.len(), 2);
+    assert_eq!(buffer.merged().len(), 2);
     assert!(!buffer.is_following());
 
     buffer.toggle_follow();
@@ -100,7 +109,7 @@ fn multiline_and_blank_lines_become_separate_entries() {
     buffer.push_at("10:00:00", "one\r\n\r\ntwo\n");
 
     let texts: Vec<&str> = buffer
-        .entries()
+        .merged()
         .iter()
         .map(|entry| entry.text.as_str())
         .collect();
@@ -144,7 +153,7 @@ fn explicit_engine_levels_are_kept() {
     let mut buffer = LogBuffer::default();
     buffer.push_engine_now(LogLevel::Error, "Error: x");
     buffer.push_engine_now(LogLevel::Info, "State → Connecting");
-    let levels: Vec<LogLevel> = buffer.entries().iter().map(|entry| entry.level).collect();
+    let levels: Vec<LogLevel> = buffer.merged().iter().map(|entry| entry.level).collect();
     assert_eq!(levels, vec![LogLevel::Error, LogLevel::Info]);
 }
 

@@ -1,4 +1,4 @@
-//! Server profiles: saved servers, activation and profile CRUD.
+//! Saved servers: activation and add, rename and delete.
 //!
 //! Rendered inside Settings rather than in its own window.
 
@@ -7,12 +7,12 @@
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Stateful, Subscription, TextRun, WeakEntity, Window,
+    KeyDownEvent, MouseButton, Stateful, Subscription, WeakEntity, Window,
 };
 use portalis_vpn::config::{Config, ConnectMode};
 
-use crate::config::{ConfigStore, LAST_PROFILE_ERROR};
-use crate::text_field::{scroll_offset_for_caret, TextField, CARET_WIDTH};
+use crate::config::{ConfigStore, LAST_SERVER_ERROR};
+use crate::text_field::{caret_scroll, TextField, CARET_WIDTH, FIELD_PAD_X, FIELD_TEXT_SIZE};
 use crate::theme;
 use crate::ui;
 
@@ -27,12 +27,10 @@ use model::*;
 
 const CONNECTED_EDIT_NOTICE: &str = "Disconnect before adding, renaming or deleting a server.";
 
-const FIELD_TEXT_SIZE: f32 = 11.5;
-const FIELD_PAD_X: f32 = 10.0;
 const EDITOR_WIDTH: f32 = 424.0;
 const EDITOR_FIELD_WIDTH: f32 = 380.0;
 
-pub struct ServersView {
+pub(crate) struct ServersView {
     store: Entity<ConfigStore>,
     settings: WeakEntity<crate::settings::SettingsView>,
     notice: Option<Notice>,
@@ -43,13 +41,13 @@ pub struct ServersView {
 }
 
 impl ServersView {
-    pub fn new(
+    pub(crate) fn new(
         store: Entity<ConfigStore>,
         settings: WeakEntity<crate::settings::SettingsView>,
         cx: &mut Context<Self>,
     ) -> Self {
         // The store and Home can change while Settings is open: Settings saves,
-        // a profile is activated, or the tunnel connects.
+        // a server is activated, or the tunnel connects.
         let store_subscription = cx.observe(&store, |_, _, cx| cx.notify());
         let home = cx
             .try_global::<crate::HomeHandle>()
@@ -68,7 +66,7 @@ impl ServersView {
         }
     }
 
-    pub(super) fn connected(&self, cx: &App) -> bool {
+    fn connected(&self, cx: &App) -> bool {
         cx.try_global::<crate::HomeHandle>()
             .is_some_and(|handle| handle.0.read(cx).is_connected())
     }
@@ -109,7 +107,7 @@ impl ServersView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .child(
                 div()
                     .flex()

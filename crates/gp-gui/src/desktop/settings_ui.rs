@@ -1,7 +1,7 @@
 //! The "Desktop" card on Settings > General.
 
 use gpui::prelude::*;
-use gpui::{div, Context, Div};
+use gpui::{Context, Div};
 
 use super::{autostart, prefs, tray_available, update_prefs};
 use crate::settings::SettingsView;
@@ -35,7 +35,7 @@ fn set(cx: &mut gpui::App, change: impl FnOnce(&mut prefs::DesktopPrefs)) {
     }
 }
 
-pub fn card(cx: &mut Context<SettingsView>) -> Div {
+pub(crate) fn card(cx: &mut Context<SettingsView>) -> Div {
     let prefs = super::prefs(cx);
     let tray = tray_available(cx);
     let keep = prefs.keep_in_tray(tray);
@@ -46,14 +46,10 @@ pub fn card(cx: &mut Context<SettingsView>) -> Div {
         "No system tray was found, so closing the window quits."
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .child(ui::section_heading(
-            "Desktop",
-            "Theme, tray, notifications and launch behaviour.",
-        ))
-        .child(ui::card(vec![
+    ui::section(
+        "Desktop",
+        "Theme, tray, notifications and launch behaviour.",
+        vec![
             ui::setting_row(
                 "Theme",
                 "System follows the desktop's light or dark setting.",
@@ -135,5 +131,6 @@ pub fn card(cx: &mut Context<SettingsView>) -> Div {
                 true,
             )
             .into_any_element(),
-        ]))
+        ],
+    )
 }

@@ -13,16 +13,15 @@ use portalis_vpn::model::VpnState;
 
 /// What the user picked in the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TrayCommand {
+pub(crate) enum TrayCommand {
     Primary,
     SelectProfile(Option<String>),
     ShowWindow,
     Quit,
 }
 
-/// The four icon states the tray distinguishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayIconKind {
+pub(crate) enum TrayIconKind {
     Disconnected,
     Connecting,
     Connected,
@@ -30,7 +29,7 @@ pub enum TrayIconKind {
 }
 
 impl TrayIconKind {
-    pub fn for_state(state: VpnState) -> Self {
+    pub(crate) fn for_state(state: VpnState) -> Self {
         match state {
             VpnState::Connected => TrayIconKind::Connected,
             VpnState::WaitingBrowser
@@ -65,16 +64,16 @@ impl TrayIconKind {
 
 /// Everything the tray shows. Built by Home from its snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrayModel {
-    pub state: VpnState,
-    pub primary_label: &'static str,
-    pub primary_enabled: bool,
-    pub profiles: Vec<String>,
+pub(crate) struct TrayModel {
+    pub(crate) state: VpnState,
+    pub(crate) primary_label: &'static str,
+    pub(crate) primary_enabled: bool,
+    pub(crate) profiles: Vec<String>,
     /// `None` = No profile.
-    pub active_profile: Option<String>,
+    pub(crate) active_profile: Option<String>,
     /// Profile switching is only allowed while idle, like Home's picker.
-    pub profiles_enabled: bool,
-    pub target: String,
+    pub(crate) profiles_enabled: bool,
+    pub(crate) target: String,
 }
 
 impl Default for TrayModel {
@@ -232,24 +231,24 @@ impl ksni::Tray for GpTray {
 }
 
 /// Connected tray: push models, drain commands.
-pub struct TrayLink {
+pub(crate) struct TrayLink {
     models: Sender<TrayModel>,
-    pub commands: Receiver<TrayCommand>,
+    pub(crate) commands: Receiver<TrayCommand>,
 }
 
 impl TrayLink {
-    pub fn update(&self, model: TrayModel) {
+    pub(crate) fn update(&self, model: TrayModel) {
         let _ = self.models.send(model);
     }
 }
 
 /// Outcome of the registration attempt, reported back to the UI thread.
-pub type TraySpawn = Result<TrayLink, String>;
+pub(crate) type TraySpawn = Result<TrayLink, String>;
 
 // Registration fails cleanly when no StatusNotifierWatcher/host exists (plain GNOME without
 // AppIndicator, bare compositors).
 /// Register the tray off the UI thread.
-pub fn spawn() -> Receiver<TraySpawn> {
+pub(crate) fn spawn() -> Receiver<TraySpawn> {
     let (result_tx, result_rx) = mpsc::channel();
     let _ = thread::Builder::new()
         .name("portalis-tray".to_string())
@@ -290,7 +289,7 @@ pub fn spawn() -> Receiver<TraySpawn> {
 }
 
 /// How long startup waits for the tray before deciding whether Home can start hidden.
-pub const STARTUP_WAIT: Duration = Duration::from_millis(1500);
+pub(crate) const STARTUP_WAIT: Duration = Duration::from_millis(1500);
 
 /// The hicolor app icon installed by packaging; used for the idle tray state only.
 const APP_ICON: &str = "portalis";

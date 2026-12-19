@@ -60,14 +60,10 @@ impl SettingsView {
             ))
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .child(ui::section_heading(
-                "Session",
-                "Recover automatically after an unexpected drop.",
-            ))
-            .child(ui::card(vec![
+        ui::section(
+            "Session",
+            "Recover automatically after an unexpected drop.",
+            vec![
                 ui::setting_row(
                     "Auto-reconnect",
                     "Retry after an unexpected drop, never after you disconnect.",
@@ -95,22 +91,23 @@ impl SettingsView {
                 )
                 .into_any_element(),
                 ui::setting_row("Clear credentials", description, clear, true).into_any_element(),
-            ]))
-            .when(self.clear_confirm, |this| {
-                this.child(
-                    div()
-                        .mt(px(8.0))
-                        .text_size(px(10.5))
-                        .text_color(theme::muted())
-                        .children(locations.into_iter().map(|location| {
-                            div().child(format!(
-                                "{}: {}",
-                                location.path.display(),
-                                location.description
-                            ))
-                        })),
-                )
-            })
+            ],
+        )
+        .when(self.clear_confirm, |this| {
+            this.child(
+                div()
+                    .mt(px(8.0))
+                    .text_size(px(10.5))
+                    .text_color(theme::muted())
+                    .children(locations.into_iter().map(|location| {
+                        div().child(format!(
+                            "{}: {}",
+                            location.path.display(),
+                            location.description
+                        ))
+                    })),
+            )
+        })
     }
 
     fn save_session_setting(

@@ -12,17 +12,16 @@ use portalis_vpn::model::VpnState;
 use portalis_vpn::platform::{LinuxSystemEvents, SystemEvent, SystemEventSource, SystemEventWatch};
 
 /// Fast enough to follow a sign-in or tunnel transition.
-pub const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Slow enough to stay cheap while idle.
-pub const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 // Only pumps queued events; the backend is still polled at the normal cadence.
 const BUSY_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 // A backend poll can block for seconds; after this the thread is detached instead of freezing the
 // UI.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
-/// Full backend poll cadence for the current state.
-pub fn poll_interval(state: VpnState) -> Duration {
+fn poll_interval(state: VpnState) -> Duration {
     if state.is_active() {
         ACTIVE_POLL_INTERVAL
     } else {
@@ -41,7 +40,7 @@ fn event_interval(state: VpnState) -> Duration {
 // Deliberately not `Debug`: the password variants carry secret bytes.
 /// Everything the GUI can ask the engine to do.
 #[derive(Clone)]
-pub enum HomeCommand {
+enum HomeCommand {
     Connect,
     Disconnect,
     CancelAuth,
@@ -61,23 +60,23 @@ pub enum HomeCommand {
 
 /// One consistent view of the engine after a poll, command or event pump.
 #[derive(Debug, Clone)]
-pub struct WorkerUpdate {
-    pub snapshot: EngineSnapshot,
+pub(crate) struct WorkerUpdate {
+    pub(crate) snapshot: EngineSnapshot,
     /// Purpose of the currently open sudo prompt, if any.
-    pub sudo_purpose: Option<SudoPurpose>,
-    pub events: Vec<EngineEvent>,
+    pub(crate) sudo_purpose: Option<SudoPurpose>,
+    pub(crate) events: Vec<EngineEvent>,
 }
 
 /// Messages sent from the engine thread back to the view.
 #[derive(Debug, Clone)]
-pub enum WorkerMessage {
+pub(crate) enum WorkerMessage {
     Update(Box<WorkerUpdate>),
     CommandFailed(String),
     Notice(String),
 }
 
 /// Sender half plus the receive side the view drains on its UI timer.
-pub struct WorkerHandle {
+pub(crate) struct WorkerHandle {
     commands: Sender<HomeCommand>,
     messages: Receiver<WorkerMessage>,
     // Lets Drop join a prompt shutdown without blocking on a long backend call.
@@ -87,7 +86,7 @@ pub struct WorkerHandle {
 
 impl WorkerHandle {
     /// Move an already constructed engine onto its own thread.
-    pub fn spawn(engine: Engine) -> Self {
+    pub(crate) fn spawn(engine: Engine) -> Self {
         let (command_tx, command_rx) = mpsc::channel();
         let (message_tx, message_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
@@ -110,20 +109,20 @@ impl WorkerHandle {
         }
     }
 
-    pub fn connect(&self) {
+    pub(crate) fn connect(&self) {
         self.send(HomeCommand::Connect);
     }
 
-    pub fn disconnect(&self) {
+    pub(crate) fn disconnect(&self) {
         self.send(HomeCommand::Disconnect);
     }
 
-    pub fn cancel_auth(&self) {
+    pub(crate) fn cancel_auth(&self) {
         self.send(HomeCommand::CancelAuth);
     }
 
     /// Hand the password to the engine worker and forget the local copy as soon as it is queued.
-    pub fn submit_sudo(&self, password: Vec<u8>) {
+    pub(crate) fn submit_sudo(&self, password: Vec<u8>) {
         if let Err(error) = self.commands.send(HomeCommand::SubmitSudo(password)) {
             if let HomeCommand::SubmitSudo(mut bytes) = error.0 {
                 bytes.fill(0);
@@ -132,7 +131,7 @@ impl WorkerHandle {
     }
 
     /// Hand a VPN username/password sign-in password to the engine worker.
-    pub fn submit_vpn_password(&self, password: Vec<u8>) {
+    pub(crate) fn submit_vpn_password(&self, password: Vec<u8>) {
         if let Err(error) = self.commands.send(HomeCommand::SubmitVpnPassword(password)) {
             if let HomeCommand::SubmitVpnPassword(mut bytes) = error.0 {
                 bytes.fill(0);
@@ -140,23 +139,23 @@ impl WorkerHandle {
         }
     }
 
-    pub fn refresh(&self) {
+    pub(crate) fn refresh(&self) {
         self.send(HomeCommand::Refresh);
     }
 
-    pub fn retry(&self) {
+    pub(crate) fn retry(&self) {
         self.send(HomeCommand::Retry);
     }
 
-    pub fn switch_gateway(&self, host: String) {
+    pub(crate) fn switch_gateway(&self, host: String) {
         self.send(HomeCommand::SwitchGateway(host));
     }
 
-    pub fn extend_session(&self) {
+    pub(crate) fn extend_session(&self) {
         self.send(HomeCommand::ExtendSession);
     }
 
-    pub fn clear_credentials(&self, retry: bool) {
+    pub(crate) fn clear_credentials(&self, retry: bool) {
         self.send(if retry {
             HomeCommand::ClearCredentialsAndRetry
         } else {
@@ -164,16 +163,16 @@ impl WorkerHandle {
         });
     }
 
-    pub fn cancel_reconnect(&self) {
+    pub(crate) fn cancel_reconnect(&self) {
         self.send(HomeCommand::CancelReconnect);
     }
 
     /// Replace the engine's config after a save or reload in Settings.
-    pub fn replace_config(&self, config: Config) {
+    pub(crate) fn replace_config(&self, config: Config) {
         self.send(HomeCommand::ReplaceConfig(Box::new(config)));
     }
 
-    pub fn try_recv(&self) -> Option<WorkerMessage> {
+    pub(crate) fn try_recv(&self) -> Option<WorkerMessage> {
         self.messages.try_recv().ok()
     }
 

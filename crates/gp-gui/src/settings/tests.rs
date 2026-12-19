@@ -96,6 +96,13 @@ fn every_field_maps_to_a_detail_tab() {
     }
 }
 
+const ALL_SECTIONS: [Section; 4] = [
+    Section::General,
+    Section::Servers,
+    Section::Privileges,
+    Section::About,
+];
+
 #[test]
 fn every_section_appears_exactly_once_in_the_sidebar_groups() {
     let mut seen: Vec<Section> = Vec::new();
@@ -104,8 +111,8 @@ fn every_section_appears_exactly_once_in_the_sidebar_groups() {
         seen.extend_from_slice(group.sections);
     }
 
-    assert_eq!(seen.len(), Section::ALL.len());
-    for section in Section::ALL {
+    assert_eq!(seen.len(), ALL_SECTIONS.len());
+    for section in ALL_SECTIONS {
         let count = seen.iter().filter(|grouped| **grouped == section).count();
         assert_eq!(
             count, 1,

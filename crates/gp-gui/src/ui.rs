@@ -5,12 +5,30 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, svg, App, ClickEvent, Context, Div, ElementId, Hsla, SharedString, Stateful, Window,
+    div, px, svg, App, BoxShadow, ClickEvent, Context, Div, ElementId, Hsla, SharedString,
+    Stateful, Window,
 };
+use portalis_vpn::config::ConnectMode;
 
 use crate::theme;
 
-pub fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
+pub(crate) const PAGE_GAP: f32 = 22.0;
+
+pub(crate) fn mode_label(mode: ConnectMode) -> &'static str {
+    match mode {
+        ConnectMode::Portal => "Portal",
+        ConnectMode::Gateway => "Gateway",
+    }
+}
+
+pub(crate) fn mode_icon(mode: ConnectMode) -> &'static str {
+    match mode {
+        ConnectMode::Portal => "icons/globe.svg",
+        ConnectMode::Gateway => "icons/server.svg",
+    }
+}
+
+pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .path(path)
         .size(px(size))
@@ -18,7 +36,7 @@ pub fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
         .text_color(color)
 }
 
-pub fn icon_button(
+pub(crate) fn icon_button(
     id: &'static str,
     path: &'static str,
     active: bool,
@@ -46,11 +64,11 @@ pub fn icon_button(
         .on_click(listener)
 }
 
-pub fn dot(size: f32, color: Hsla) -> Div {
+pub(crate) fn dot(size: f32, color: Hsla) -> Div {
     div().size(px(size)).rounded_full().bg(color)
 }
 
-pub fn card(children: Vec<gpui::AnyElement>) -> Div {
+pub(crate) fn card(children: Vec<gpui::AnyElement>) -> Div {
     div()
         .w_full()
         .overflow_hidden()
@@ -61,7 +79,7 @@ pub fn card(children: Vec<gpui::AnyElement>) -> Div {
         .children(children)
 }
 
-pub fn section_heading(title: &'static str, description: &'static str) -> Div {
+pub(crate) fn section_heading(title: &'static str, description: &'static str) -> Div {
     section_heading_with_title(
         div()
             .text_size(px(12.5))
@@ -74,7 +92,7 @@ pub fn section_heading(title: &'static str, description: &'static str) -> Div {
 
 /// A section heading with a trailing control (for example a help button)
 /// beside the title.
-pub fn section_heading_with_help(
+pub(crate) fn section_heading_with_help(
     title: &'static str,
     description: &'static str,
     help: impl IntoElement,
@@ -112,7 +130,19 @@ fn section_heading_with_title(title: impl IntoElement, description: &'static str
         )
 }
 
-pub fn setting_row(
+pub(crate) fn section(
+    title: &'static str,
+    description: &'static str,
+    rows: Vec<gpui::AnyElement>,
+) -> Div {
+    section_with_heading(section_heading(title, description), rows)
+}
+
+pub(crate) fn section_with_heading(heading: impl IntoElement, rows: Vec<gpui::AnyElement>) -> Div {
+    div().flex().flex_col().child(heading).child(card(rows))
+}
+
+pub(crate) fn setting_row(
     title: &'static str,
     description: &'static str,
     control: impl IntoElement,
@@ -160,7 +190,7 @@ pub fn setting_row(
 }
 
 /// The one segmented selector used for every choice and boolean toggle.
-pub fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
+pub(crate) fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
     selected: T,
@@ -171,7 +201,7 @@ pub fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
 }
 
 /// [`segmented`] stretched to the full width, with equal-width segments (tab bars).
-pub fn segmented_full<T: Copy + PartialEq + 'static, V: 'static>(
+pub(crate) fn segmented_full<T: Copy + PartialEq + 'static, V: 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
     selected: T,
@@ -240,8 +270,7 @@ fn segmented_inner<T: Copy + PartialEq + 'static, V: 'static>(
         .children(children)
 }
 
-/// A value shown in place of an editable control.
-pub fn read_only_value(value: impl Into<SharedString>, max_width: f32) -> Div {
+pub(crate) fn read_only_value(value: impl Into<SharedString>, max_width: f32) -> Div {
     div()
         .max_w(px(max_width))
         .flex()
@@ -252,4 +281,55 @@ pub fn read_only_value(value: impl Into<SharedString>, max_width: f32) -> Div {
         .text_color(theme::text())
         .truncate()
         .child(value.into())
+}
+
+pub(crate) fn close_button<V: 'static>(
+    id: &'static str,
+    cx: &mut Context<V>,
+    action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(24.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::surface_raised()))
+        .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
+        .child(icon("icons/x.svg", 13.0, theme::muted()))
+}
+
+pub(crate) fn link_button(
+    id: &'static str,
+    glyph: &'static str,
+    label: &'static str,
+    listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::bg())
+        .text_size(px(11.5))
+        .text_color(theme::text())
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::surface_raised()))
+        .on_click(listener)
+        .child(icon(glyph, 12.0, theme::muted()))
+        .child(label)
+}
+
+pub(crate) fn modal_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft()).blur_radius(px(36.0)),
+        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+    ]
 }

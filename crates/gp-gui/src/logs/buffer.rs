@@ -1,14 +1,12 @@
 use super::*;
 
 /// Engine history cap. Home Details renders this ring as one text block.
-pub const MAX_LOG_LINES: usize = 1000;
-// Separate so a noisy `gpclient` cannot evict the engine timeline.
+pub(crate) const MAX_LOG_LINES: usize = 1000;
 /// Backend file tail cap, kept separate so a noisy `gpclient` cannot evict the engine timeline.
-pub const MAX_BACKEND_LINES: usize = 4000;
+pub(crate) const MAX_BACKEND_LINES: usize = 4000;
 
-/// Severity of one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LogLevel {
+pub(crate) enum LogLevel {
     Debug,
     Info,
     Warn,
@@ -16,7 +14,7 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             LogLevel::Debug => "DEBUG",
             LogLevel::Info => "INFO",
@@ -26,7 +24,7 @@ impl LogLevel {
     }
 
     /// Guess a level from free-form text.
-    pub fn classify(text: &str) -> Self {
+    pub(crate) fn classify(text: &str) -> Self {
         let head: String = text.chars().take(64).collect();
         for token in head.split(|ch: char| !ch.is_ascii_alphabetic()) {
             match token {
@@ -61,15 +59,14 @@ impl LogLevel {
     }
 }
 
-/// Where a line came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LogSource {
+pub(crate) enum LogSource {
     Engine,
     Backend(Arc<str>),
 }
 
 impl LogSource {
-    pub fn label(&self) -> &str {
+    pub(crate) fn label(&self) -> &str {
         match self {
             LogSource::Engine => "app",
             LogSource::Backend(label) => label,
@@ -78,20 +75,19 @@ impl LogSource {
 }
 
 // `at` is receipt time, not parsed, because gpclient lines are not reliably timestamped.
-/// One stamped log line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogEntry {
+pub(crate) struct LogEntry {
     /// Global arrival order across both rings.
-    pub seq: u64,
-    pub at: String,
-    pub source: LogSource,
-    pub level: LogLevel,
-    pub text: String,
+    pub(crate) seq: u64,
+    pub(crate) at: String,
+    pub(crate) source: LogSource,
+    pub(crate) level: LogLevel,
+    pub(crate) text: String,
 }
 
 impl LogEntry {
     /// `HH:MM:SS [source] LEVEL text`, the export/copy line format.
-    pub fn export_line(&self) -> String {
+    pub(crate) fn export_line(&self) -> String {
         format!(
             "{} [{}] {:<5} {}",
             self.at,
@@ -104,7 +100,7 @@ impl LogEntry {
 
 /// Pure bounded rings plus follow state.
 #[derive(Debug)]
-pub struct LogBuffer {
+pub(crate) struct LogBuffer {
     engine: VecDeque<LogEntry>,
     backend: VecDeque<LogEntry>,
     next_seq: u64,
@@ -125,34 +121,23 @@ impl Default for LogBuffer {
 }
 
 impl LogBuffer {
-    /// Number of engine entries (what Home Details shows).
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.engine.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.engine.is_empty()
     }
 
-    #[cfg(test)]
-    pub fn entries(&self) -> &VecDeque<LogEntry> {
-        &self.engine
-    }
-
-    pub fn total_len(&self) -> usize {
+    pub(crate) fn total_len(&self) -> usize {
         self.engine.len() + self.backend.len()
     }
 
-    pub fn revision(&self) -> u64 {
+    pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
 
-    pub fn is_following(&self) -> bool {
+    pub(crate) fn is_following(&self) -> bool {
         self.following
     }
 
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.engine
             .iter()
             .map(|entry| format!("{} {}", entry.at, entry.text))
@@ -160,7 +145,7 @@ impl LogBuffer {
             .join("\n")
     }
 
-    pub fn merged(&self) -> Vec<&LogEntry> {
+    pub(crate) fn merged(&self) -> Vec<&LogEntry> {
         let mut out = Vec::with_capacity(self.total_len());
         let mut engine = self.engine.iter().peekable();
         let mut backend = self.backend.iter().peekable();
@@ -182,25 +167,24 @@ impl LogBuffer {
     }
 
     /// Append an engine line with the current local receipt time and a level guessed from its text.
-    pub fn push_now(&mut self, text: impl Into<String>) {
+    pub(crate) fn push_now(&mut self, text: impl Into<String>) {
         self.push_at(portalis_vpn::clock::timestamp(), text);
     }
 
     /// Append an engine line with an explicit level.
-    pub fn push_engine_now(&mut self, level: LogLevel, text: impl Into<String>) {
+    pub(crate) fn push_engine_now(&mut self, level: LogLevel, text: impl Into<String>) {
         let at = portalis_vpn::clock::timestamp();
         self.push_lines(&at, LogSource::Engine, Some(level), text.into().lines());
     }
 
     /// Append one engine message at an explicit receipt time.
-    pub fn push_at(&mut self, at: impl Into<String>, text: impl Into<String>) {
+    pub(crate) fn push_at(&mut self, at: impl Into<String>, text: impl Into<String>) {
         let at = at.into();
         let text = text.into();
         self.push_lines(&at, LogSource::Engine, None, text.lines());
     }
 
-    /// Append lines tailed from a backend log file.
-    pub fn push_backend_lines<I, S>(&mut self, at: &str, label: &Arc<str>, lines: I)
+    pub(crate) fn push_backend_lines<I, S>(&mut self, at: &str, label: &Arc<str>, lines: I)
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -247,7 +231,7 @@ impl LogBuffer {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         if self.engine.is_empty() && self.backend.is_empty() {
             return;
         }
@@ -256,7 +240,7 @@ impl LogBuffer {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    pub fn set_following(&mut self, following: bool) {
+    pub(crate) fn set_following(&mut self, following: bool) {
         if self.following == following {
             return;
         }
@@ -265,7 +249,7 @@ impl LogBuffer {
     }
 
     /// Flip follow and return the new state so the caller can jump to the bottom when auto-follow is re-enabled.
-    pub fn toggle_follow(&mut self) -> bool {
+    pub(crate) fn toggle_follow(&mut self) -> bool {
         self.set_following(!self.following);
         self.following
     }

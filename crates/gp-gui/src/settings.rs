@@ -574,6 +574,7 @@ impl Render for SettingsView {
                         div()
                             .id("settings-scroll")
                             .flex_1()
+                            .min_w(px(0.0))
                             .min_h(px(0.0))
                             .min_w(px(0.0))
                             .overflow_y_scroll()

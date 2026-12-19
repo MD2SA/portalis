@@ -92,9 +92,13 @@ pub fn setting_row(
     div()
         .w_full()
         .flex()
+        // Narrow windows wrap the control under its label instead of letting
+        // it overflow the card.
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(28.0))
+        .gap_x(px(28.0))
+        .gap_y(px(10.0))
         .px(px(16.0))
         .py(px(12.0))
         .when(!last, |this| {
@@ -105,6 +109,7 @@ pub fn setting_row(
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w(px(220.0))
                 .gap(px(2.0))
                 .child(
                     div()
@@ -121,7 +126,7 @@ pub fn setting_row(
                         .child(description),
                 ),
         )
-        .child(div().flex_none().child(control))
+        .child(div().flex_none().ml_auto().max_w_full().child(control))
 }
 
 /// The one segmented selector used for every choice and boolean toggle.

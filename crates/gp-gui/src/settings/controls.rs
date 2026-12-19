@@ -16,6 +16,8 @@ impl SettingsView {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .gap(px(3.0))
                     .child(
                         div()
@@ -247,6 +249,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_w(px(0.0))
                     .gap(px(3.0))
                     .child(
                         div()

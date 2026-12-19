@@ -52,14 +52,14 @@ impl EditorField {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ProfileDraft {
+pub(super) struct ServerDraft {
     pub(super) mode: FormMode,
     pub(super) target: String,
     pub(super) name: String,
     pub(super) portal: String,
 }
 
-pub(super) struct ProfileForm {
+pub(super) struct ServerForm {
     pub(super) mode: FormMode,
     target: String,
     pub(super) name: TextField,
@@ -67,7 +67,7 @@ pub(super) struct ProfileForm {
     pub(super) error: Option<String>,
 }
 
-impl ProfileForm {
+impl ServerForm {
     pub(super) fn add() -> Self {
         Self {
             mode: FormMode::Add,
@@ -107,8 +107,8 @@ impl ProfileForm {
         }
     }
 
-    pub(super) fn draft(&self) -> ProfileDraft {
-        ProfileDraft {
+    pub(super) fn draft(&self) -> ServerDraft {
+        ServerDraft {
             mode: self.mode,
             target: self.target.clone(),
             name: self.name.value.clone(),
@@ -123,6 +123,6 @@ pub(super) struct DeleteDialog {
 }
 
 pub(super) enum Dialog {
-    Editor(ProfileForm),
+    Editor(ServerForm),
     Delete(DeleteDialog),
 }

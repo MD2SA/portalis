@@ -68,11 +68,11 @@ pub(super) fn edit_block_message(connected: bool) -> Option<&'static str> {
 }
 
 // The connected rule wins so the user is never told to add a server when disconnecting is the fix.
-pub(super) fn delete_block_message(connected: bool, profile_count: usize) -> Option<&'static str> {
+pub(super) fn delete_block_message(connected: bool, server_count: usize) -> Option<&'static str> {
     if let Some(message) = edit_block_message(connected) {
         return Some(message);
     }
-    (profile_count <= 1).then_some(LAST_PROFILE_ERROR)
+    (server_count <= 1).then_some(LAST_PROFILE_ERROR)
 }
 
 // A failed atomic write is not a name error: the name is still valid and a retry may succeed.

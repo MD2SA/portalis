@@ -1,4 +1,4 @@
-//! Server profiles: saved servers, activation and profile CRUD.
+//! Saved servers: activation and add, rename and delete.
 //!
 //! Rendered inside Settings rather than in its own window.
 
@@ -30,7 +30,7 @@ const CONNECTED_EDIT_NOTICE: &str = "Disconnect before adding, renaming or delet
 const EDITOR_WIDTH: f32 = 424.0;
 const EDITOR_FIELD_WIDTH: f32 = 380.0;
 
-pub struct ServersView {
+pub(crate) struct ServersView {
     store: Entity<ConfigStore>,
     settings: WeakEntity<crate::settings::SettingsView>,
     notice: Option<Notice>,
@@ -41,13 +41,13 @@ pub struct ServersView {
 }
 
 impl ServersView {
-    pub fn new(
+    pub(crate) fn new(
         store: Entity<ConfigStore>,
         settings: WeakEntity<crate::settings::SettingsView>,
         cx: &mut Context<Self>,
     ) -> Self {
         // The store and Home can change while Settings is open: Settings saves,
-        // a profile is activated, or the tunnel connects.
+        // a server is activated, or the tunnel connects.
         let store_subscription = cx.observe(&store, |_, _, cx| cx.notify());
         let home = cx
             .try_global::<crate::HomeHandle>()
@@ -66,7 +66,7 @@ impl ServersView {
         }
     }
 
-    pub(super) fn connected(&self, cx: &App) -> bool {
+    fn connected(&self, cx: &App) -> bool {
         cx.try_global::<crate::HomeHandle>()
             .is_some_and(|handle| handle.0.read(cx).is_connected())
     }

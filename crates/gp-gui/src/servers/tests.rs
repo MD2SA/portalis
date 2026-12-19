@@ -128,7 +128,7 @@ fn deleting_is_blocked_for_the_last_profile_and_prefers_the_connected_rule() {
 
 #[test]
 fn add_form_draft_captures_typed_values() {
-    let mut form = ProfileForm::add();
+    let mut form = ServerForm::add();
     form.name.insert("lab");
     form.portal.insert("https://lab.example.com/");
 
@@ -142,7 +142,7 @@ fn add_form_draft_captures_typed_values() {
 
 #[test]
 fn rename_form_prefills_target_and_name() {
-    let form = ProfileForm::rename("work");
+    let form = ServerForm::rename("work");
     let draft = form.draft();
 
     assert_eq!(draft.mode, FormMode::Rename);

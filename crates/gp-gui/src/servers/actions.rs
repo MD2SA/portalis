@@ -33,14 +33,14 @@ impl ServersView {
         cx.notify();
     }
 
-    pub(super) fn editor(&self) -> Option<&ProfileForm> {
+    pub(super) fn editor(&self) -> Option<&ServerForm> {
         match self.dialog.as_ref()? {
             Dialog::Editor(form) => Some(form),
             Dialog::Delete(_) => None,
         }
     }
 
-    fn editor_mut(&mut self) -> Option<&mut ProfileForm> {
+    fn editor_mut(&mut self) -> Option<&mut ServerForm> {
         match self.dialog.as_mut()? {
             Dialog::Editor(form) => Some(form),
             Dialog::Delete(_) => None,
@@ -58,7 +58,7 @@ impl ServersView {
             return;
         }
 
-        let mut form = ProfileForm::add();
+        let mut form = ServerForm::add();
         form.ensure_focus(cx);
         window.focus(&form.name.focus_handle(), cx);
         self.dialog = Some(Dialog::Editor(form));
@@ -72,7 +72,7 @@ impl ServersView {
             return;
         }
 
-        let mut form = ProfileForm::rename(name);
+        let mut form = ServerForm::rename(name);
         form.ensure_focus(cx);
         window.focus(&form.name.focus_handle(), cx);
         self.dialog = Some(Dialog::Editor(form));
@@ -81,8 +81,8 @@ impl ServersView {
     }
 
     pub(crate) fn open_delete(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let profile_count = self.store.read(cx).config().profiles.len();
-        if let Some(message) = delete_block_message(self.connected(cx), profile_count) {
+        let server_count = self.store.read(cx).config().profiles.len();
+        if let Some(message) = delete_block_message(self.connected(cx), server_count) {
             self.refuse_edit(message, cx);
             return;
         }

@@ -83,7 +83,7 @@ impl ServersView {
             )
     }
 
-    fn editor_overlay(&self, form: &ProfileForm, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn editor_overlay(&self, form: &ServerForm, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut card = Self::dialog_card().child(Self::dialog_heading(
             form.mode,
             form.mode.title().to_string(),
@@ -142,28 +142,7 @@ impl ServersView {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .id("server-editor-cancel")
-                        .h(px(30.0))
-                        .px(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(7.0))
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::bg())
-                        .text_size(px(10.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .cursor_pointer()
-                        .hover(|this| this.bg(theme::surface_raised()))
-                        .child("Cancel")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel_dialog(window, cx);
-                        })),
-                )
+                .child(self.cancel_button("server-editor-cancel", cx))
                 .child(
                     div()
                         .id("server-editor-submit")
@@ -253,28 +232,7 @@ impl ServersView {
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .id("server-delete-cancel")
-                        .h(px(30.0))
-                        .px(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(7.0))
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::bg())
-                        .text_size(px(10.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .cursor_pointer()
-                        .hover(|this| this.bg(theme::surface_raised()))
-                        .child("Cancel")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel_dialog(window, cx);
-                        })),
-                )
+                .child(self.cancel_button("server-delete-cancel", cx))
                 .child(
                     div()
                         .id("server-delete-confirm")
@@ -303,6 +261,29 @@ impl ServersView {
             .track_focus(&self.dialog_focus)
             .on_key_down(cx.listener(|this, event, window, cx| {
                 this.handle_delete_key(event, window, cx);
+            }))
+    }
+
+    fn cancel_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(30.0))
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::bg())
+            .text_size(px(10.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::text())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::surface_raised()))
+            .child("Cancel")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.cancel_dialog(window, cx);
             }))
     }
 

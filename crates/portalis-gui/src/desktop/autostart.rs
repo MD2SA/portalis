@@ -1,6 +1,3 @@
-//! XDG autostart entry (`$XDG_CONFIG_HOME/autostart/portalis.desktop`).
-//!
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -33,9 +30,8 @@ pub(crate) fn set_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
-/// Bare `portalis` when the running binary is the one on PATH and lives in a standard system
-/// directory (the graphical session's autostart PATH may lack `~/.cargo/bin` or `~/.local/bin`),
-/// so the entry survives upgrades and moves; otherwise the absolute path.
+/// Bare `portalis` when the running binary is on PATH in a standard system directory, so the
+/// entry survives upgrades; the session PATH may lack user bin dirs. Otherwise the absolute path.
 fn exec_target() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("Could not find the portalis binary: {error}"))?;
@@ -70,7 +66,6 @@ fn choose_target_in(
     }
 }
 
-/// Split an `Exec=` value into its unquoted command word and the verbatim remainder.
 fn split_command(value: &str) -> Option<(String, &str)> {
     let value = value.trim_start();
     let (command, rest) = if let Some(quoted) = value.strip_prefix('"') {
@@ -95,7 +90,6 @@ fn split_command(value: &str) -> Option<(String, &str)> {
     (!command.is_empty()).then(|| (command.replace("%%", "%"), rest))
 }
 
-/// The `Exec=` command word of an entry, unquoted; `None` if there is no usable `Exec=` line.
 fn stored_command(text: &str) -> Option<String> {
     let value = text.lines().find_map(|line| line.strip_prefix("Exec="))?;
     split_command(value).map(|(command, _)| command)
@@ -110,7 +104,6 @@ fn entry_is_stale(text: &str, exists: impl Fn(&Path) -> bool) -> bool {
     }
 }
 
-/// Rewrite an enabled entry whose absolute `Exec=` no longer exists. Other lines are kept.
 pub(crate) fn repair_if_stale() {
     let Some(path) = path() else { return };
     let Ok(text) = fs::read_to_string(&path) else {
@@ -128,8 +121,6 @@ pub(crate) fn repair_if_stale() {
     }
 }
 
-/// Replace the command word of the `[Desktop Entry]` `Exec=` line, keeping its arguments and every
-/// other group untouched. A missing line is inserted at the end of that group.
 fn replace_exec(text: &str, exe: &Path) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut in_entry = false;

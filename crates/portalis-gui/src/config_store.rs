@@ -1,6 +1,3 @@
-//! Shared config store and read/write view for the GPUI shell.
-//!
-
 use std::sync::Arc;
 
 use portalis_core::backend_api::BackendPreference;
@@ -15,7 +12,6 @@ use portalis_core::session::SessionSettings;
 
 pub(crate) const LAST_SERVER_ERROR: &str = "Add another server before deleting the last one.";
 
-/// Owned snapshot of the active profile, refreshed after every successful save or reload.
 #[derive(Debug, Clone)]
 struct ConfigView {
     config: Config,
@@ -177,7 +173,6 @@ pub(crate) struct ConnectionValidationError {
 }
 
 impl ConnectionDraft {
-    /// Validate the same rules saving applies, before touching the file or the in-memory snapshot.
     pub(crate) fn validate(&self) -> Result<(), ConnectionValidationError> {
         let portal = normalize_server(&self.portal);
         let gateway = normalize_server(&self.gateway);
@@ -200,7 +195,6 @@ impl ConnectionDraft {
         }
     }
 
-    /// [`Self::validate`] plus checks that configured certificate, key and HIP script files exist.
     pub(crate) fn validate_with_files(&self) -> Result<(), ConnectionValidationError> {
         self.validate()?;
         self.options
@@ -231,12 +225,10 @@ impl ConfigView {
         }
     }
 
-    /// The full config behind this view. Used to build the status engine.
     fn config(&self) -> &Config {
         &self.config
     }
 
-    /// Connection fields of the active profile, ready for the Settings form.
     fn connection(&self) -> ConnectionDraft {
         ConnectionDraft {
             portal: self.portal.clone(),
@@ -249,7 +241,6 @@ impl ConfigView {
         }
     }
 
-    /// Connection fields of a saved profile, ready for the Settings form.
     fn connection_for(&self, name: &str) -> Option<ConnectionDraft> {
         self.config
             .profiles
@@ -258,12 +249,10 @@ impl ConfigView {
             .map(connection_from_profile)
     }
 
-    /// Gateways remembered for the current connection.
     fn known_gateways(&self) -> Vec<KnownGateway> {
         self.config.options().known_gateways
     }
 
-    /// Load warning from the last read, if any.
     fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
@@ -313,7 +302,6 @@ pub(crate) fn gateway_to_switch_to(
     (can_switch && same_connection && changed && !host.is_empty() && !already_live).then_some(host)
 }
 
-/// The single config owner shared by Home and Settings.
 pub(crate) struct ConfigStore {
     view: ConfigView,
     revision: u64,
@@ -323,7 +311,6 @@ pub(crate) struct ConfigStore {
 }
 
 impl ConfigStore {
-    /// Load the same file the TUI loads, including its migration warning.
     pub(crate) fn load() -> Self {
         Self::with_backend(Arc::new(DiskConfig))
     }
@@ -342,7 +329,6 @@ impl ConfigStore {
         self.credential_clears
     }
 
-    /// Ask Home's engine to drop its in-memory cookie too.
     pub(crate) fn request_credential_clear(&mut self) {
         self.credential_clears += 1;
     }
@@ -356,12 +342,10 @@ impl ConfigStore {
         }
     }
 
-    /// Monotonic version of the in-memory config snapshot.
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// The full config behind the shared snapshot.
     pub(crate) fn config(&self) -> &Config {
         self.view.config()
     }
@@ -374,22 +358,18 @@ impl ConfigStore {
         self.view.no_profile
     }
 
-    /// Gateways remembered for the current connection.
     pub(crate) fn known_gateways(&self) -> Vec<KnownGateway> {
         self.view.known_gateways()
     }
 
-    /// Connection fields of the current connection, ready for the Settings form.
     pub(crate) fn connection(&self) -> ConnectionDraft {
         self.view.connection()
     }
 
-    /// Connection fields of a named saved profile, whether or not it is active.
     pub(crate) fn connection_for(&self, name: &str) -> Option<ConnectionDraft> {
         self.view.connection_for(name)
     }
 
-    /// Apply `draft` to the saved profile `name` and write it to disk.
     pub(crate) fn save_connection_for(
         &mut self,
         name: &str,
@@ -408,7 +388,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Save direct Home edits without modifying any saved profile.
     pub(crate) fn save_home_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         draft.validate().map_err(|error| error.message)?;
         let mut next = self.view.config().clone();
@@ -417,7 +396,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Change the direct Home connection mode without validating the address.
     pub(crate) fn set_home_mode(&mut self, mode: ConnectMode) -> Result<(), String> {
         if self.view.config().mode() == mode {
             return Ok(());
@@ -428,7 +406,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Explicitly switch to no-profile mode, keeping saved profiles intact.
     pub(crate) fn select_no_profile(&mut self) -> Result<(), String> {
         if self.view.config().is_no_profile() {
             return Ok(());
@@ -444,7 +421,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Make an already saved profile the active one and persist the choice.
     pub(crate) fn select_profile(&mut self, name: &str) -> Result<(), String> {
         if name.trim().is_empty() {
             return Err("Server name cannot be empty.".to_string());
@@ -457,7 +433,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Add a profile through the core `Config::add_profile` rules.
     pub(crate) fn add_profile(&mut self, name: &str, portal: &str) -> Result<(), String> {
         let mut next = self.view.config().clone();
         next.add_profile(name.trim().to_string(), normalize_server(portal))
@@ -465,14 +440,12 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Rename a saved profile through the core `Config::rename_profile` rules.
     pub(crate) fn rename_profile(&mut self, old: &str, new: &str) -> Result<(), String> {
         let mut next = self.view.config().clone();
         next.rename_profile(old, new).map_err(profile_error)?;
         self.commit(next)
     }
 
-    /// Delete a saved profile, refusing the last remaining one.
     pub(crate) fn delete_profile(&mut self, name: &str) -> Result<(), String> {
         if self.view.config().profiles.len() <= 1 {
             return Err(LAST_SERVER_ERROR.to_string());
@@ -485,7 +458,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Turn the ad-hoc "No profile" connection into a saved profile and make it active.
     pub(crate) fn save_manual_as_profile(&mut self, name: &str) -> Result<(), String> {
         if !self.view.config().is_no_profile() {
             return Err("Only the No profile connection can be saved as a new server.".to_string());
@@ -495,7 +467,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Remember gateways the backend reported for the current connection.
     pub(crate) fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> Result<bool, String> {
         if gateways.is_empty() {
             return Ok(false);
@@ -508,7 +479,6 @@ impl ConfigStore {
         Ok(true)
     }
 
-    /// Persist the global session recovery preferences (`[session]`).
     pub(crate) fn save_session(&mut self, settings: SessionSettings) -> Result<(), String> {
         if self.view.config().session == settings {
             return Ok(());
@@ -518,7 +488,6 @@ impl ConfigStore {
         self.commit(next)
     }
 
-    /// Re-read the TUI config from disk, replacing any uncommitted form state.
     pub(crate) fn reload(&mut self) {
         let (config, notice) = self.backend.load();
         self.view = ConfigView::from_owned_config(config, notice);

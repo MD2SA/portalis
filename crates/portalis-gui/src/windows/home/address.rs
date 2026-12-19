@@ -187,7 +187,6 @@ impl HomeView {
         }
     }
 
-    // Even when the address field was never touched.
     pub(super) fn validate_connect_address(&mut self, cx: &mut Context<Self>) -> bool {
         let draft = self.store.read(cx).connection();
         let portal = normalize_server(&draft.portal);

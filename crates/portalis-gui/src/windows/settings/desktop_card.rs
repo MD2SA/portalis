@@ -1,5 +1,3 @@
-//! The "Desktop" card on Settings > General.
-
 use gpui::prelude::*;
 use gpui::{Context, Div};
 

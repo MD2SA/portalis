@@ -1,5 +1,3 @@
-//! Shared bounded log history and the standalone Logs window.
-//!
 //! Copy all and Export pass through `redact` so secrets never leave the app.
 
 use std::collections::VecDeque;

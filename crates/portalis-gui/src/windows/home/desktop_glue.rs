@@ -1,6 +1,3 @@
-//! Home's side of the desktop integration: tray model, tray commands, launch
-//! behaviour and notification hand-off. Kept out of `home.rs` on purpose.
-
 use gpui::Context;
 use portalis_core::engine::EngineEvent;
 use portalis_core::vpn_state::VpnState;

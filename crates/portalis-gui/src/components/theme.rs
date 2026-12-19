@@ -1,22 +1,16 @@
-//! Visual tokens for the GPUI shell.
-//!
-
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use gpui::{rgb, Hsla};
 use serde::{Deserialize, Serialize};
 
-/// Bundled open-source UI face (Inter, SIL OFL).
 pub(crate) const FONT_UI: &str = "Inter";
 
-/// Resolved color scheme actually used for painting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scheme {
     Dark,
     Light,
 }
 
-/// User preference in Settings › General.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ThemeMode {
@@ -26,7 +20,7 @@ pub(crate) enum ThemeMode {
     Light,
 }
 
-/// `org.freedesktop.appearance color-scheme` as reported by the Settings portal.
+/// `org.freedesktop.appearance color-scheme` from the Settings portal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PortalScheme {
     NoPreference,
@@ -156,7 +150,6 @@ pub(crate) fn accent() -> Hsla {
     rgb(palette().accent).into()
 }
 
-/// Interaction-only shade, derived from the accent token.
 pub(crate) fn accent_hover() -> Hsla {
     rgb(palette().accent_hover).into()
 }
@@ -173,7 +166,6 @@ pub(crate) fn error() -> Hsla {
     rgb(palette().error).into()
 }
 
-/// Text on accent-filled buttons in both schemes.
 pub(crate) fn white() -> Hsla {
     rgb(0xffffff).into()
 }

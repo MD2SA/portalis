@@ -302,9 +302,6 @@ impl ServersView {
         let input_handle = input.focus_handle();
         let placeholder = field.placeholder();
 
-        // Keep the caret inside the fixed-width field: shape the value with the
-        // same text style the field paints, then shift the line left by the
-        // amount that keeps the caret visible. Unfocused fields show their start.
         let viewport_width = (EDITOR_FIELD_WIDTH - FIELD_PAD_X * 2.0).max(1.0);
         let scroll = if focused {
             caret_scroll(

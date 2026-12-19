@@ -1,6 +1,3 @@
-//! StatusNotifierItem tray icon (KDE, GNOME with AppIndicator, waybar, …).
-//!
-
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::OnceLock;
@@ -11,7 +8,6 @@ use ksni::blocking::TrayMethods;
 use ksni::menu::{MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use portalis_core::vpn_state::VpnState;
 
-/// What the user picked in the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrayCommand {
     Primary,
@@ -62,7 +58,6 @@ impl TrayIconKind {
     }
 }
 
-/// Everything the tray shows. Built by Home from its snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrayModel {
     pub(crate) state: VpnState,
@@ -121,10 +116,8 @@ impl ksni::Tray for GpTray {
         }
     }
 
-    // Hosts prefer a non-empty name over the pixmap, so an empty name selects the pixmap. The
-    // themed app icon carries no state, so only the idle state uses it; the others keep the
-    // coloured pixmaps that show the tunnel state at a glance. The pixmap is always provided as a
-    // fallback for hosts that cannot resolve the icon name; hosts that can resolve it ignore it.
+    // StatusNotifierItem hosts prefer a non-empty name over the pixmap, so keep the name empty for
+    // stateful icons and use the themed app icon while idle. The pixmap is always a fallback.
     fn icon_name(&self) -> String {
         if self.uses_app_icon() {
             APP_ICON.to_string()
@@ -230,7 +223,6 @@ impl ksni::Tray for GpTray {
     }
 }
 
-/// Connected tray: push models, drain commands.
 pub(crate) struct TrayLink {
     models: Sender<TrayModel>,
     pub(crate) commands: Receiver<TrayCommand>,
@@ -242,12 +234,10 @@ impl TrayLink {
     }
 }
 
-/// Outcome of the registration attempt, reported back to the UI thread.
 pub(crate) type TraySpawn = Result<TrayLink, String>;
 
 // Registration fails cleanly when no StatusNotifierWatcher/host exists (plain GNOME without
 // AppIndicator, bare compositors).
-/// Register the tray off the UI thread.
 pub(crate) fn spawn() -> Receiver<TraySpawn> {
     let (result_tx, result_rx) = mpsc::channel();
     let _ = thread::Builder::new()
@@ -288,10 +278,9 @@ pub(crate) fn spawn() -> Receiver<TraySpawn> {
     result_rx
 }
 
-/// How long startup waits for the tray before deciding whether Home can start hidden.
 pub(crate) const STARTUP_WAIT: Duration = Duration::from_millis(1500);
 
-/// The hicolor app icon installed by packaging; used for the idle tray state only.
+/// Hicolor app icon installed by packaging; used for the idle tray state only.
 const APP_ICON: &str = "portalis";
 
 impl GpTray {

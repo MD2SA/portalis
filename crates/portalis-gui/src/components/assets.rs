@@ -1,6 +1,3 @@
-//! Embedded fonts and SVG icons.
-//!
-
 use std::borrow::Cow;
 
 use anyhow::Result;

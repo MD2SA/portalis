@@ -1,6 +1,3 @@
-//! Follow `org.freedesktop.appearance color-scheme` through the Settings
-//! portal on a background thread.
-
 // GPUI maps "no preference" to light; the app wants the original dark look, so it reads the raw
 // value itself.
 use std::sync::mpsc::Sender;
@@ -14,7 +11,6 @@ use crate::components::theme::PortalScheme;
 const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
 
-/// Spawn the watcher. It sends the initial value (if any) and every change.
 pub(crate) fn spawn(tx: Sender<PortalScheme>) {
     let _ = thread::Builder::new()
         .name("portalis-portal".to_string())

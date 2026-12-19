@@ -1,6 +1,3 @@
-//! GPUI desktop shell for portalis.
-//!
-
 mod components;
 mod config_store;
 mod desktop;
@@ -31,7 +28,7 @@ const SETTINGS_MIN_WIDTH: f32 = 820.0;
 const SETTINGS_MIN_HEIGHT: f32 = 560.0;
 const APP_ID: &str = "portalis";
 
-/// Shared Home entity so Settings can observe tunnel state without another argument.
+/// Shared Home entity so Settings can observe tunnel state.
 #[derive(Clone)]
 pub(crate) struct HomeHandle(pub(crate) Entity<HomeView>);
 
@@ -201,9 +198,8 @@ fn main() {
         .with_assets(components::assets::Assets)
         .run(move |cx: &mut App| {
             components::assets::load_fonts(cx);
-            // Match the GPUI example: closing the last window quits the app
-            // instead of leaving a windowless process behind. Home registers
-            // its own close guard so an active tunnel is never dropped silently.
+            // Match the GPUI example: closing the last window quits the app instead of leaving a
+            // windowless process. Home registers its own close guard so a tunnel is never dropped silently.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() && !desktop::keep_in_tray(cx) {
                     cx.quit();

@@ -1,7 +1,3 @@
-//! Saved servers: activation and add, rename and delete.
-//!
-//! Rendered inside Settings rather than in its own window.
-
 // Edits are refused while connected (Home's established-tunnel state is observable
 // through the shared Home entity); activation applies to the next connection.
 use gpui::prelude::*;

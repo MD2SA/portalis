@@ -1,6 +1,3 @@
-//! Production Home window.
-//!
-
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -20,7 +17,6 @@ use crate::worker::{WorkerHandle, WorkerMessage, WorkerUpdate};
 
 const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
 
-/// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrimaryCommand {
     Connect,
@@ -28,7 +24,6 @@ enum PrimaryCommand {
     CancelAuth,
 }
 
-/// Presentation and command mapping for the current connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PrimaryAction {
     command: Option<PrimaryCommand>,
@@ -38,7 +33,6 @@ struct PrimaryAction {
 
 // A tracked child outlives a visible Error or stale Disconnected, so Disconnect must still be
 // offered instead of a second Connect.
-/// Pure state -> primary action mapping, kept separate for tests and so the click handler can never act on a stale label.
 fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -> PrimaryAction {
     match state {
         VpnState::Connected => PrimaryAction {
@@ -118,12 +112,10 @@ fn state_title_label_for(
     }
 }
 
-/// Whether closing the Home window may leave a tunnel (or a connection operation that owns a child process) behind.
 fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
-/// Live session details are useful once a tunnel exists, is being established or has failed.
 fn details_button_visible(state: VpnState) -> bool {
     matches!(
         state,
@@ -131,7 +123,6 @@ fn details_button_visible(state: VpnState) -> bool {
     )
 }
 
-/// The logs shortcut only makes sense while Home is showing a connection failure.
 fn view_logs_action_visible(state: VpnState) -> bool {
     state == VpnState::Error
 }
@@ -176,9 +167,8 @@ impl SudoPrompt {
 
 impl Drop for SudoPrompt {
     fn drop(&mut self) {
-        // Overwrite the heap buffer before releasing it. Submit already moves
-        // the buffer into the worker, so this only fires for cancellations,
-        // replacements and a closed window.
+        // Overwrite the buffer before releasing it. Submit moves it into the worker, so this only
+        // covers cancellations, replacements and a closed window.
         let mut bytes = std::mem::take(&mut self.password).into_bytes();
         bytes.fill(0);
     }
@@ -191,7 +181,6 @@ enum PromptChange {
     Closed,
 }
 
-/// Visual severity for the floating Home failure notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NotificationTone {
     Error,
@@ -207,7 +196,7 @@ impl NotificationTone {
     }
 }
 
-/// Compact, dismissible failure notice shown over Home content instead of taking permanent layout height inline.
+/// Floating failure notice shown over Home content so it never takes layout height.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HomeNotification {
     tone: NotificationTone,
@@ -238,14 +227,13 @@ impl HomeNotification {
     }
 }
 
-/// Reducer for engine events that do not belong in the immutable snapshot.
+/// Engine events kept out of the immutable snapshot.
 #[derive(Default)]
 struct HomeEvents {
     prompt: Option<SudoPrompt>,
 }
 
 impl HomeEvents {
-    /// Apply a worker update and report whether the sudo prompt appeared or disappeared because of it.
     fn apply_update(
         &mut self,
         state: VpnState,
@@ -414,11 +402,8 @@ fn gateway_label_for(snapshot: &EngineSnapshot) -> String {
     }
 }
 
-/// Host shown in the connected card's **Server** row.
-///
-/// In portal mode this is the portal host. In gateway mode the server address
-/// is the direct gateway (falling back to the portal when gateway is empty),
-/// matching the editable Server address field.
+/// Server row host: portal host in portal mode, direct gateway in gateway mode
+/// (falling back to the portal), matching the editable Server address field.
 fn server_label_for(snapshot: &EngineSnapshot) -> String {
     let server = match snapshot.mode {
         ConnectMode::Portal => snapshot.portal.clone(),

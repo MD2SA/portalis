@@ -1,6 +1,3 @@
-//! Off-thread owner of the shared connection engine.
-//!
-
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,9 +10,7 @@ use portalis_core::platform::{
 };
 use portalis_core::vpn_state::VpnState;
 
-/// Fast enough to follow a sign-in or tunnel transition.
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
-/// Slow enough to stay cheap while idle.
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 // Only pumps queued events; the backend is still polled at the normal cadence.
 const BUSY_EVENT_INTERVAL: Duration = Duration::from_millis(250);
@@ -40,7 +35,6 @@ fn event_interval(state: VpnState) -> Duration {
 }
 
 // Deliberately not `Debug`: the password variants carry secret bytes.
-/// Everything the GUI can ask the engine to do.
 #[derive(Clone)]
 enum HomeCommand {
     Connect,
@@ -60,16 +54,13 @@ enum HomeCommand {
     Stop,
 }
 
-/// One consistent view of the engine after a poll, command or event pump.
 #[derive(Debug, Clone)]
 pub(crate) struct WorkerUpdate {
     pub(crate) snapshot: EngineSnapshot,
-    /// Purpose of the currently open sudo prompt, if any.
     pub(crate) sudo_purpose: Option<SudoPurpose>,
     pub(crate) events: Vec<EngineEvent>,
 }
 
-/// Messages sent from the engine thread back to the view.
 #[derive(Debug, Clone)]
 pub(crate) enum WorkerMessage {
     Update(Box<WorkerUpdate>),
@@ -77,7 +68,6 @@ pub(crate) enum WorkerMessage {
     Notice(String),
 }
 
-/// Sender half plus the receive side the view drains on its UI timer.
 pub(crate) struct WorkerHandle {
     commands: Sender<HomeCommand>,
     messages: Receiver<WorkerMessage>,
@@ -87,7 +77,6 @@ pub(crate) struct WorkerHandle {
 }
 
 impl WorkerHandle {
-    /// Move an already constructed engine onto its own thread.
     pub(crate) fn spawn(engine: Engine) -> Self {
         let (command_tx, command_rx) = mpsc::channel();
         let (message_tx, message_rx) = mpsc::channel();
@@ -97,8 +86,7 @@ impl WorkerHandle {
             .name("portalis-engine".to_string())
             .spawn(move || {
                 run_worker(engine, command_rx, events_tx, message_tx);
-                // Only reached when the loop ends; a detached thread that is
-                // still in a backend call never sends this.
+                // Only reached when the loop ends; a detached thread still in a backend call never sends this.
                 let _ = stopped_tx.send(());
             })
             .expect("spawn portalis engine worker");
@@ -123,7 +111,7 @@ impl WorkerHandle {
         self.send(HomeCommand::CancelAuth);
     }
 
-    /// Hand the password to the engine worker and forget the local copy as soon as it is queued.
+    /// Hand the password to the worker; zero it if the channel is closed.
     pub(crate) fn submit_sudo(&self, password: Vec<u8>) {
         if let Err(error) = self.commands.send(HomeCommand::SubmitSudo(password)) {
             if let HomeCommand::SubmitSudo(mut bytes) = error.0 {
@@ -132,7 +120,6 @@ impl WorkerHandle {
         }
     }
 
-    /// Hand a VPN username/password sign-in password to the engine worker.
     pub(crate) fn submit_vpn_password(&self, password: Vec<u8>) {
         if let Err(error) = self.commands.send(HomeCommand::SubmitVpnPassword(password)) {
             if let HomeCommand::SubmitVpnPassword(mut bytes) = error.0 {
@@ -169,7 +156,6 @@ impl WorkerHandle {
         self.send(HomeCommand::CancelReconnect);
     }
 
-    /// Replace the engine's config after a save or reload in Settings.
     pub(crate) fn replace_config(&self, config: Config) {
         self.send(HomeCommand::ReplaceConfig(Box::new(config)));
     }
@@ -185,11 +171,8 @@ impl WorkerHandle {
 
 impl Drop for WorkerHandle {
     fn drop(&mut self) {
-        // Ask the engine to stop, then only join if it can acknowledge within
-        // the grace period. A `client::snapshot` call can block on an external
-        // command; in that case detach instead of freezing window teardown.
-        // The detached thread observes `Stop` after the call, drops `Engine`
-        // (which terminates a tracked child), and exits on its own.
+        // Ask the engine to stop and join only if it acknowledges within the grace period. A
+        // blocking backend call detaches instead of freezing teardown; the thread observes Stop and exits.
         let _ = self.commands.send(HomeCommand::Stop);
         if self.stopped.recv_timeout(SHUTDOWN_GRACE).is_ok() {
             if let Some(join) = self.join.take() {

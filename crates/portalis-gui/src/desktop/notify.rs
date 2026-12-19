@@ -1,6 +1,3 @@
-//! Native desktop notifications (`org.freedesktop.Notifications`).
-//!
-
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
@@ -8,7 +5,6 @@ use std::time::Duration;
 use portalis_core::engine::EngineEvent;
 use portalis_core::vpn_state::VpnState;
 
-/// Something worth telling the user while the window may be hidden.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Notice {
     Connected { target: String },
@@ -55,16 +51,13 @@ impl Notice {
     }
 }
 
-/// Turns engine updates into notices.
 #[derive(Debug, Default)]
 pub(crate) struct NoticeTracker {
     connected: bool,
     // A persistent error repeated by consecutive updates is reported once.
     last_failure: Option<String>,
-    // Set by the engine's `UserStop` event and kept only for the teardown itself: the resulting
-    // disconnect or cancellation error is expected and must stay silent. It ends once the state
-    // reaches Disconnected or a new attempt starts after the teardown, because Retry, gateway
-    // switch and credential clears start a new sign-in without a Connect click.
+    // Set by `UserStop`: its teardown error stays silent until Disconnected or a new sign-in attempt
+    // after the teardown (Retry, gateway switch and credential clears start one without Connect).
     user_stop: bool,
     // Disconnecting or Disconnected was observed since the stop.
     teardown_seen: bool,
@@ -146,7 +139,6 @@ impl NoticeTracker {
         notices
     }
 
-    /// A new user Connect starts a fresh attempt.
     pub(crate) fn begin_attempt(&mut self) {
         self.last_failure = None;
         self.user_stop = false;
@@ -156,7 +148,6 @@ impl NoticeTracker {
 
 // Each notice replaces the previous so a flapping connection does not stack popups; a slow daemon
 // never blocks the UI.
-/// Fire-and-forget delivery thread.
 pub(crate) struct Notifier {
     tx: Sender<Notice>,
 }

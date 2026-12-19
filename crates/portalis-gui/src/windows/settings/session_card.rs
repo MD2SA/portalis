@@ -1,6 +1,3 @@
-//! Settings > General "Session" card: opt-in reconnect preferences
-//! (`[session]` in the config) and a confirmed "Clear credentials" action.
-
 use gpui::prelude::*;
 use gpui::{div, px, Context, Div, Stateful};
 use portalis_core::backend::BackendSet;

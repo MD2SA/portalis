@@ -5,14 +5,17 @@
 
 use crate::backend::gpclient::gpclient_connect_args_for;
 use crate::config::{AuthMethod, ConnectTarget};
-use crate::options::{expand_home, root_protected, OptionField};
+use crate::options::{
+    expand_home, root_protected, vpnc_script_path_allowed, OptionField, VPNC_SCRIPT_ALLOWLIST,
+};
 use crate::platform::linux::tools::is_executable_file;
 use crate::platform::{EnvSnapshot, LinuxToolLocator, ManagedChild, ToolId, ToolLocator};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -21,7 +24,11 @@ use std::time::{Duration, Instant};
 
 pub const HELPER_PATH: &str = "/usr/libexec/portalis/portalis-helper";
 pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy";
+pub const RUN_DIR: &str = "/run/portalis-helper";
 pub const GPCLIENT_CANDIDATES: &[&str] = &["/usr/bin/gpclient", "/usr/local/bin/gpclient"];
+const OWNER_FILE_NAME: &str = "owner";
+const CONNECT_LOCK_FILE_NAME: &str = "connect.lock";
+const REQUEST_ALARM_SECONDS: u32 = 15;
 
 // Payload plus the optional newline must always fit in a fresh 64 KiB pipe
 // buffer, so writing the credential to gpclient's stdin cannot block before the
@@ -291,6 +298,23 @@ fn canonical_metadata(path: &str, label: &str) -> Result<(PathBuf, fs::Metadata)
     Ok((canonical, metadata))
 }
 
+fn validate_root_ancestors(path: &Path, label: &str) -> Result<(), String> {
+    for ancestor in path.ancestors().skip(1) {
+        let directory = fs::metadata(ancestor)
+            .map_err(|error| format!("{label} directory cannot be read: {error}"))?;
+        if !directory.is_dir() {
+            return Err(format!("{label} has a non-directory parent"));
+        }
+        if !root_protected(directory.uid(), directory.mode()) {
+            return Err(format!(
+                "{label} directory {} must be owned by root with no group or other write permission",
+                ancestor.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_vpnc_script(script: &str) -> Result<PathBuf, String> {
     let (canonical, metadata) = canonical_metadata(script, "vpnc_script")?;
     if !metadata.is_file() {
@@ -301,20 +325,36 @@ fn validate_vpnc_script(script: &str) -> Result<PathBuf, String> {
             "vpnc_script must be owned by root with no group or other write permission".to_string(),
         );
     }
-    for ancestor in canonical.ancestors().skip(1) {
-        let directory = fs::metadata(ancestor)
-            .map_err(|error| format!("vpnc_script directory cannot be read: {error}"))?;
-        if !directory.is_dir() {
-            return Err("vpnc_script has a non-directory parent".to_string());
-        }
-        if !root_protected(directory.uid(), directory.mode()) {
-            return Err(format!(
-                "vpnc_script directory {} must be owned by root with no group or other write permission",
-                ancestor.display()
-            ));
-        }
+    validate_root_ancestors(&canonical, "vpnc_script")?;
+    if !vpnc_script_path_allowed(&canonical) {
+        return Err(
+            "vpnc_script must be a vpnc-script installed by your system or placed in /etc/vpnc/"
+                .to_string(),
+        );
     }
     Ok(canonical)
+}
+
+fn select_default_vpnc_script(
+    candidates: &[&str],
+    validate: impl Fn(&str) -> Result<PathBuf, String>,
+) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find_map(|candidate| validate(candidate).ok())
+}
+
+fn default_vpnc_script() -> Option<PathBuf> {
+    select_default_vpnc_script(VPNC_SCRIPT_ALLOWLIST, validate_vpnc_script)
+}
+
+fn apply_default_vpnc_script(req: &mut ConnectRequest, resolve: impl FnOnce() -> Option<PathBuf>) {
+    if !req.target.options.vpnc_script.trim().is_empty() {
+        return;
+    }
+    if let Some(script) = resolve() {
+        req.target.options.vpnc_script = script.display().to_string();
+    }
 }
 
 fn validate_owned_file(
@@ -399,6 +439,12 @@ pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<Canon
     }
 
     let payload = decode_hex(&req.payload_hex)?;
+    if payload
+        .iter()
+        .any(|&byte| matches!(byte, b'\n' | b'\r' | 0))
+    {
+        return Err("invalid payload".to_string());
+    }
     if payload.is_empty() {
         return Err("payload must not be empty".to_string());
     }
@@ -433,7 +479,11 @@ pub fn build_argv(req: &ConnectRequest, invoking_user: &str) -> Vec<String> {
 
 /// Resolve the first installed gpclient candidate that is safe to execute as root.
 pub fn resolve_gpclient() -> Result<PathBuf, String> {
-    for candidate in GPCLIENT_CANDIDATES {
+    resolve_gpclient_from(GPCLIENT_CANDIDATES)
+}
+
+fn resolve_gpclient_from(candidates: &[&str]) -> Result<PathBuf, String> {
+    for candidate in candidates {
         let resolved = match fs::canonicalize(candidate) {
             Ok(resolved) => resolved,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -453,12 +503,13 @@ pub fn resolve_gpclient() -> Result<PathBuf, String> {
                 "gpclient path {candidate} must be owned by root with no group or other write permission"
             ));
         }
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err(format!("gpclient path {candidate} is not executable"));
+        }
+        validate_root_ancestors(&resolved, "gpclient")?;
         return Ok(resolved);
     }
-    Err(format!(
-        "gpclient not found in {}",
-        GPCLIENT_CANDIDATES.join(", ")
-    ))
+    Err(format!("gpclient not found in {}", candidates.join(", ")))
 }
 
 fn status_code(status: ExitStatus) -> i32 {
@@ -499,6 +550,16 @@ pub fn run(
     invoking_uid: u32,
     invoking_user: &str,
 ) -> i32 {
+    run_with_base(args, stdin, invoking_uid, invoking_user, Path::new(RUN_DIR))
+}
+
+fn run_with_base(
+    args: &[String],
+    stdin: impl BufRead + Send + 'static,
+    invoking_uid: u32,
+    invoking_user: &str,
+    base: &Path,
+) -> i32 {
     let Some(action) = args.first().map(String::as_str) else {
         eprintln!("{USAGE}");
         return 2;
@@ -509,8 +570,8 @@ pub fn run(
     }
     match action {
         "check" => 0,
-        "disconnect" => run_disconnect(),
-        "connect" => run_connect(stdin, invoking_uid, invoking_user),
+        "disconnect" => run_disconnect(invoking_uid, base),
+        "connect" => run_connect(stdin, invoking_uid, invoking_user, base),
         _ => {
             eprintln!("{USAGE}");
             2
@@ -518,7 +579,132 @@ pub fn run(
     }
 }
 
-fn run_disconnect() -> i32 {
+fn owner_path(base: &Path) -> PathBuf {
+    base.join(OWNER_FILE_NAME)
+}
+
+fn connect_lock_path(base: &Path) -> PathBuf {
+    base.join(CONNECT_LOCK_FILE_NAME)
+}
+
+fn may_disconnect(owner: Option<u32>, caller: u32) -> bool {
+    match owner {
+        Some(owner) => owner == caller || caller == 0,
+        None => true,
+    }
+}
+
+fn ensure_run_dir(base: &Path) -> io::Result<()> {
+    fs::create_dir_all(base)?;
+    fs::set_permissions(base, fs::Permissions::from_mode(0o755))
+}
+
+fn write_owner_at(base: &Path, uid: u32) -> io::Result<()> {
+    ensure_run_dir(base)?;
+    let temp = base.join(format!(".{OWNER_FILE_NAME}.{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&temp)?;
+    let result = (|| -> io::Result<()> {
+        file.set_permissions(fs::Permissions::from_mode(0o644))?;
+        writeln!(file, "{uid}")?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temp, owner_path(base)) {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn read_owner_at(base: &Path) -> io::Result<Option<u32>> {
+    match fs::read_to_string(owner_path(base)) {
+        Ok(text) => text.trim().parse::<u32>().map(Some).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "tunnel owner file is invalid")
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_owner_at(base: &Path) -> io::Result<()> {
+    match fs::remove_file(owner_path(base)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+struct OwnerGuard {
+    base: PathBuf,
+}
+
+impl OwnerGuard {
+    fn write(base: &Path, uid: u32) -> io::Result<Self> {
+        write_owner_at(base, uid)?;
+        Ok(Self {
+            base: base.to_path_buf(),
+        })
+    }
+}
+
+impl Drop for OwnerGuard {
+    fn drop(&mut self) {
+        if let Err(error) = remove_owner_at(&self.base) {
+            eprintln!("portalis-helper: failed to remove tunnel owner: {error}");
+        }
+    }
+}
+
+fn acquire_connect_lock_at(base: &Path) -> Result<fs::File, String> {
+    ensure_run_dir(base).map_err(|error| format!("cannot prepare run directory: {error}"))?;
+    let path = connect_lock_path(base);
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|error| format!("cannot open connection lock: {error}"))?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("cannot secure connection lock: {error}"))?;
+    // SAFETY: flock only operates on the valid open file descriptor.
+    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if result != 0 {
+        let error = io::Error::last_os_error();
+        if matches!(
+            error.raw_os_error(),
+            Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN
+        ) {
+            return Err("another connection is already running".to_string());
+        }
+        return Err(format!("cannot lock connection file: {error}"));
+    }
+    Ok(file)
+}
+
+fn run_disconnect(invoking_uid: u32, base: &Path) -> i32 {
+    let owner = match read_owner_at(base) {
+        Ok(owner) => owner,
+        Err(error) => {
+            eprintln!("portalis-helper: cannot read tunnel owner: {error}");
+            return 1;
+        }
+    };
+    if !may_disconnect(owner, invoking_uid) {
+        eprintln!("portalis-helper: the VPN was started by another user");
+        return 1;
+    }
     let program = match resolve_gpclient() {
         Ok(program) => program,
         Err(error) => {
@@ -585,8 +771,27 @@ fn run_connect<R: BufRead + Send + 'static>(
     mut stdin: R,
     invoking_uid: u32,
     invoking_user: &str,
+    base: &Path,
 ) -> i32 {
-    let mut line = match read_request_line(&mut stdin) {
+    let _lock = match acquire_connect_lock_at(base) {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("portalis-helper: {error}");
+            return 1;
+        }
+    };
+
+    // SAFETY: alarm(2) only arms the process-wide SIGALRM timer, whose default
+    // action terminates this helper if the request line never arrives.
+    unsafe {
+        libc::alarm(REQUEST_ALARM_SECONDS);
+    }
+    let read_result = read_request_line(&mut stdin);
+    // SAFETY: alarm(0) cancels the request timer.
+    unsafe {
+        libc::alarm(0);
+    }
+    let mut line = match read_result {
         Ok(line) => line,
         Err(error) => {
             eprintln!("portalis-helper: {error}");
@@ -610,6 +815,7 @@ fn run_connect<R: BufRead + Send + 'static>(
         }
     };
     apply_canonical_paths(&mut req, &canonical);
+    apply_default_vpnc_script(&mut req, default_vpnc_script);
     let mut payload = match decode_hex(&req.payload_hex) {
         Ok(payload) => payload,
         Err(error) => {
@@ -629,7 +835,15 @@ fn run_connect<R: BufRead + Send + 'static>(
     let password_auth = req.target.options.auth_method == AuthMethod::Password;
     // Move the reader into the control thread; it continues reading stop
     // commands after the request line has been consumed.
-    spawn_connect(&program, &argv, payload, password_auth, stdin)
+    spawn_connect(
+        &program,
+        &argv,
+        payload,
+        password_auth,
+        stdin,
+        invoking_uid,
+        base,
+    )
 }
 
 fn spawn_connect<R: BufRead + Send + 'static>(
@@ -638,6 +852,8 @@ fn spawn_connect<R: BufRead + Send + 'static>(
     mut payload: Vec<u8>,
     password_auth: bool,
     mut stdin: R,
+    invoking_uid: u32,
+    base: &Path,
 ) -> i32 {
     let mut command = Command::new(program);
     command
@@ -659,6 +875,17 @@ fn spawn_connect<R: BufRead + Send + 'static>(
         }
     };
     let pgid = child.id() as libc::pid_t;
+    let _owner = match OwnerGuard::write(base, invoking_uid) {
+        Ok(owner) => owner,
+        Err(error) => {
+            payload.fill(0);
+            eprintln!("portalis-helper: failed to record tunnel owner: {error}");
+            send_group_signal(pgid, libc::SIGTERM);
+            let _ = child.kill();
+            let _ = child.wait();
+            return 1;
+        }
+    };
 
     if password_auth {
         // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
@@ -952,6 +1179,64 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_vpnc_scripts_even_when_root_owned() {
+        for script in ["/bin/sh", "/bin/bash", "/usr/bin/python3"] {
+            if !Path::new(script).exists() {
+                continue;
+            }
+            let mut req = valid_request();
+            req.target.options.vpnc_script = script.to_string();
+            let error = validate_request(&req, current_uid()).unwrap_err();
+            assert_eq!(
+                error, "vpnc_script: file is missing or not allowed",
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_vpnc_script_uses_first_candidate_that_validates() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let selected = select_default_vpnc_script(&["/first", "/second", "/third"], |candidate| {
+            seen.borrow_mut().push(candidate.to_string());
+            match candidate {
+                "/first" => Err("missing".to_string()),
+                "/second" => Ok(PathBuf::from("/canonical/second")),
+                _ => panic!("must stop at the first valid script"),
+            }
+        });
+        assert_eq!(selected, Some(PathBuf::from("/canonical/second")));
+        assert_eq!(*seen.borrow(), vec!["/first", "/second"]);
+
+        let none =
+            select_default_vpnc_script(&["/first", "/second"], |_| Err("missing".to_string()));
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn default_vpnc_script_is_added_to_argv_only_when_configured_empty() {
+        let mut req = valid_request();
+        apply_default_vpnc_script(&mut req, || {
+            Some(PathBuf::from("/usr/libexec/gpclient/vpnc-script"))
+        });
+        let argv = build_argv(&req, "alice");
+        assert!(argv.contains(&"--script=/usr/libexec/gpclient/vpnc-script".to_string()));
+
+        let mut req = valid_request();
+        req.target.options.vpnc_script = "/etc/vpnc/custom-script".to_string();
+        apply_default_vpnc_script(&mut req, || {
+            panic!("configured script must not be replaced")
+        });
+        assert_eq!(req.target.options.vpnc_script, "/etc/vpnc/custom-script");
+
+        let mut req = valid_request();
+        apply_default_vpnc_script(&mut req, || None);
+        assert!(req.target.options.vpnc_script.is_empty());
+        let argv = build_argv(&req, "alice");
+        assert!(!argv.iter().any(|arg| arg.starts_with("--script=")));
+    }
+
+    #[test]
     fn rejects_non_absolute_and_tilde_paths() {
         let dir = TempDir::new("helper-relative");
         let cert = dir.write_file("client.pem", b"cert", 0o600);
@@ -1047,20 +1332,15 @@ mod tests {
         req.target.options.ssl_key = key_link.display().to_string();
         req.target.options.hip = true;
         req.target.options.hip_script = hip_link.display().to_string();
-        // `/bin/sh` is normally a root-owned symlink; use it when available to
+        // Use an installed root-owned vpnc-script when the system has one to
         // cover the root-only vpnc_script path too.
-        let vpnc_candidate = Path::new("/bin/sh");
-        let vpnc_expected = fs::canonicalize(vpnc_candidate).ok().filter(|canonical| {
-            fs::metadata(canonical).is_ok_and(|metadata| {
-                metadata.is_file() && root_protected(metadata.uid(), metadata.mode())
-            }) && canonical.ancestors().skip(1).all(|ancestor| {
-                fs::metadata(ancestor).is_ok_and(|metadata| {
-                    metadata.is_dir() && root_protected(metadata.uid(), metadata.mode())
-                })
-            })
-        });
-        if vpnc_expected.is_some() {
-            req.target.options.vpnc_script = vpnc_candidate.display().to_string();
+        let vpnc_expected = VPNC_SCRIPT_ALLOWLIST
+            .iter()
+            .find_map(|candidate| validate_vpnc_script(candidate).ok());
+        if let Some(expected) = &vpnc_expected {
+            let vpnc_link = dir.join("vpnc-link.sh");
+            symlink(expected, &vpnc_link).unwrap();
+            req.target.options.vpnc_script = vpnc_link.display().to_string();
         }
 
         let paths = validate_request(&req, current_uid()).expect("request validates");
@@ -1218,6 +1498,15 @@ mod tests {
     }
 
     #[test]
+    fn rejects_multiline_or_nul_payloads() {
+        for payload in [&b"pw\nrest"[..], &b"pw\r"[..], &b"a\0b"[..]] {
+            let req = request(sample_target(), payload);
+            let error = validate_request(&req, current_uid()).unwrap_err();
+            assert_eq!(error, "invalid payload", "{payload:?}");
+        }
+    }
+
+    #[test]
     fn build_argv_matches_shared_builder() {
         let req = valid_request();
         assert_eq!(
@@ -1248,6 +1537,94 @@ mod tests {
     }
 
     #[test]
+    fn resolve_gpclient_requires_executable_root_protected_candidate_and_ancestors() {
+        let error =
+            resolve_gpclient_from(&["/definitely/missing/gpclient", "/etc/passwd"]).unwrap_err();
+        assert!(error.contains("not executable"), "{error}");
+
+        let dir = TempDir::new("helper-gpclient-ancestors");
+        let open = dir.mkdir("open");
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        let error = validate_root_ancestors(&open.join("gpclient"), "gpclient").unwrap_err();
+        assert!(error.contains("must be owned by root"), "{error}");
+    }
+
+    #[test]
+    fn disconnect_ownership_decision_and_owner_file_lifecycle() {
+        assert!(may_disconnect(None, 1000));
+        assert!(may_disconnect(Some(1000), 1000));
+        assert!(!may_disconnect(Some(1000), 1001));
+        assert!(!may_disconnect(Some(0), 1000));
+        assert!(may_disconnect(Some(1000), 0));
+        assert!(may_disconnect(Some(0), 0));
+
+        let dir = TempDir::new("helper-owner-file");
+        let base = dir.join("run");
+
+        write_owner_at(&base, 1234).unwrap();
+        assert_eq!(read_owner_at(&base).unwrap(), Some(1234));
+        assert_eq!(
+            fs::metadata(&base).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(owner_path(&base))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
+        let entries: Vec<_> = fs::read_dir(&base)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from(OWNER_FILE_NAME)]);
+
+        write_owner_at(&base, 5678).unwrap();
+        assert_eq!(read_owner_at(&base).unwrap(), Some(5678));
+
+        {
+            let _owner = OwnerGuard::write(&base, 4321).unwrap();
+            assert_eq!(read_owner_at(&base).unwrap(), Some(4321));
+        }
+        assert_eq!(read_owner_at(&base).unwrap(), None);
+        remove_owner_at(&base).unwrap();
+
+        let other = TempDir::new("helper-owner-refuse");
+        write_owner_at(other.path(), 1000).unwrap();
+        assert_eq!(
+            run_with_base(
+                &["disconnect".to_string()],
+                Cursor::new(Vec::new()),
+                1001,
+                "bob",
+                other.path(),
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn connect_lock_rejects_second_holder_until_released() {
+        let dir = TempDir::new("helper-connect-lock");
+        let base = dir.join("run");
+        let first = acquire_connect_lock_at(&base).expect("first lock succeeds");
+        assert_eq!(
+            fs::metadata(connect_lock_path(&base))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let error = acquire_connect_lock_at(&base).expect_err("second lock must fail");
+        assert_eq!(error, "another connection is already running");
+        drop(first);
+        let _second = acquire_connect_lock_at(&base).expect("lock works after release");
+    }
+
+    #[test]
     fn run_rejects_bad_action_without_spawning() {
         let stdin = Cursor::new(Vec::new());
         assert_eq!(run(&["bogus".to_string()], stdin, 1000, "alice"), 2);
@@ -1269,16 +1646,24 @@ mod tests {
 
     #[test]
     fn run_rejects_oversized_json_without_spawning() {
+        let dir = TempDir::new("helper-oversized-json");
         let mut line = vec![b' '; MAX_REQUEST_LINE_BYTES + 1];
         line.push(b'\n');
         let stdin = Cursor::new(line);
-        assert_ne!(run(&["connect".to_string()], stdin, 1000, "alice"), 0);
+        assert_ne!(
+            run_with_base(&["connect".to_string()], stdin, 1000, "alice", dir.path()),
+            0
+        );
     }
 
     #[test]
     fn run_rejects_invalid_json_and_invalid_request_without_spawning() {
+        let dir = TempDir::new("helper-invalid-json");
         let stdin = Cursor::new(b"{not json\n".to_vec());
-        assert_ne!(run(&["connect".to_string()], stdin, 1000, "alice"), 0);
+        assert_ne!(
+            run_with_base(&["connect".to_string()], stdin, 1000, "alice", dir.path()),
+            0
+        );
 
         let mut req = valid_request();
         req.target.host = "-bad.example.com".to_string();
@@ -1286,7 +1671,10 @@ mod tests {
         let mut line = json;
         line.push(b'\n');
         let stdin = Cursor::new(line);
-        assert_ne!(run(&["connect".to_string()], stdin, 1000, "alice"), 0);
+        assert_ne!(
+            run_with_base(&["connect".to_string()], stdin, 1000, "alice", dir.path()),
+            0
+        );
     }
 
     #[test]

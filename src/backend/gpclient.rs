@@ -464,6 +464,11 @@ impl GpclientBackend {
         ) =
             self.helper_path.clone()
         {
+            if cookie.bytes().any(|byte| matches!(byte, b'\n' | b'\r' | 0)) {
+                return Err(BackendError::failed(
+                    "The credential contains a newline or NUL byte, which portalis-helper does not allow.",
+                ));
+            }
             if cookie.len() > MAX_PAYLOAD_BYTES {
                 return Err(BackendError::failed(format!(
                         "credential is too large for portalis-helper ({} bytes, maximum {MAX_PAYLOAD_BYTES})",

@@ -1747,6 +1747,33 @@ fn helper_mode_rejects_oversized_cookie_or_password_before_spawning() {
 }
 
 #[test]
+fn helper_mode_rejects_invalid_credentials_before_spawning() {
+    for auth_method in [
+        crate::config::AuthMethod::Sso,
+        crate::config::AuthMethod::Password,
+    ] {
+        for credential in ["pw\nrest", "pw\r", "a\0b"] {
+            let dir = TempDir::new("gpclient-helper-credential");
+            let marker = dir.join("spawned");
+            let script = format!("touch '{}'\nexit 0", marker.display());
+            let (backend, _) = helper_fixture(&dir, &script);
+            let mut target = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+            target.options.auth_method = auth_method;
+            let error = backend
+                .gpclient_start(credential, &target)
+                .expect_err("unsafe credential must be rejected");
+            assert!(matches!(error, BackendError::Failed { .. }));
+            assert!(
+                error.message().contains("newline or NUL"),
+                "{}",
+                error.message()
+            );
+            assert!(!marker.exists(), "pkexec must not be spawned");
+        }
+    }
+}
+
+#[test]
 fn helper_mode_maps_polkit_cancel_and_denial_exit_codes() {
     for (code, expected) in [
         (126, "Polkit authorization was dismissed"),

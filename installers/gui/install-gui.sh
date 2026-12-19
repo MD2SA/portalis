@@ -326,7 +326,7 @@ install_all() {
     (
         cd -- "$ROOT"
         cargo build --release -p "$BIN_NAME"
-        cargo build --release -p portalis-core --bin portalis-helper
+        cargo build --release -p portalis-helper --bin portalis-helper
     ) || die "cargo build failed"
 
     BIN_SRC="$TARGET_DIR/release/$BIN_NAME"

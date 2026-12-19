@@ -402,19 +402,22 @@ at runtime instead of detecting a distribution or package manager.
 
 ## Architecture and development
 
-The shared core library is `portalis-core` and the GPUI frontend lives in
-`crates/portalis-gui`.
+The shared core library is `portalis-core`, the root helper is
+`portalis-helper` and the GPUI frontend lives in `crates/portalis-gui`.
 
 ```text
-Cargo.toml                 # workspace, default-members = ["crates/portalis-core"]
+Cargo.toml                 # workspace, default-members = ["crates/portalis-core", "crates/portalis-helper"]
 crates/portalis-core/      # shared core library
   src/lib.rs               # shared modules
   src/config.rs            # profiles, manual connection and config file
   src/engine.rs            # frontend-neutral connection engine
   src/backend/             # official, gpclient and fake backends
   src/connection/          # auth cancellation and child lifecycle
-  src/helper/              # root helper protocol and validation
+  src/helper/              # shared helper protocol, validation and app-side integration
   src/platform/            # Linux adapters for tools, privilege, processes and services
+crates/portalis-helper/    # root helper binary
+  src/main.rs              # pkexec entry point
+  src/lib.rs               # gpclient supervision and request runtime
 crates/portalis-gui/       # GPUI desktop binary
   assets/fonts/            # Inter weights and SIL OFL licence
   assets/icons/            # Lucide SVGs and ISC licence
@@ -428,9 +431,9 @@ crates/portalis-gui/       # GPUI desktop binary
   src/worker.rs            # off-thread engine owner
 ```
 
-- `default-members = ["crates/portalis-core"]` keeps `cargo test` from building
-  GPUI unless requested. Check and test the GUI with `cargo check -p portalis`
-  and `cargo test -p portalis`.
+- `default-members = ["crates/portalis-core", "crates/portalis-helper"]` keeps
+  `cargo test` from building GPUI unless requested. Check and test the GUI with
+  `cargo check -p portalis` and `cargo test -p portalis`.
 - `ConfigStore` is one GPUI entity shared by Home and Settings. It owns the
   loaded config, a revision counter and the load notice. Saving goes through
   the shared `Config::save` with validation before the write.

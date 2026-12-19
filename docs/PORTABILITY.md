@@ -49,8 +49,9 @@ Not covered by the table:
 
 ## What each step checks
 
-- Core tests: `cargo test --locked` for the `portalis-core` crate (library, example and
-  doc tests) with the distribution `rustc`/`cargo` and again with rustup stable.
+- Core and helper tests: `cargo test --locked` for the `portalis-core` and
+  `portalis-helper` crates (library, example and doc tests) with the
+  distribution `rustc`/`cargo` and again with rustup stable.
 - GUI: `cargo check --locked -p portalis` (type-check only; no GPU needed).
 - Installer: `bash -n`, `--help`, option errors, `--user` and `--system`
   install and uninstall as an unprivileged user with a fake `cargo`, helper

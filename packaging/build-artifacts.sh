@@ -51,7 +51,7 @@ BIN="$TARGET_DIR/release/portalis"
 log "building portalis-helper $VERSION (release, stripped) in $TARGET_DIR"
 (
     cd -- "$ROOT"
-    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p portalis-core --bin portalis-helper
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p portalis-helper --bin portalis-helper
 )
 HELPER_BIN="$TARGET_DIR/release/portalis-helper"
 [ -x "$HELPER_BIN" ] || die "build finished but $HELPER_BIN is missing"

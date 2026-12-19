@@ -4,8 +4,8 @@ Rules for anyone (human or agent) changing this repository.
 
 ## Layout
 
-- `crates/portalis-core/src/`: core library `portalis-core` (engine, backends, config, options, platform layer, root helper).
-- `crates/portalis-core/src/helper/`, `crates/portalis-core/src/bin/portalis-helper.rs`: the root helper. Security sensitive: every input is untrusted.
+- `crates/portalis-core/src/`: core library `portalis-core` (engine, backends, config, options, platform layer, shared helper protocol and app-side helper integration).
+- `crates/portalis-helper/`: the root helper `portalis-helper`. Security sensitive: every input is untrusted.
 - `crates/portalis-gui/`: the GPUI desktop app `portalis`.
 - `packaging/`, `installers/gui/`: packages, installers and install tests.
 

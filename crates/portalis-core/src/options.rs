@@ -409,7 +409,7 @@ pub(crate) fn validate_extra_arg(arg: &str) -> Result<(), OptionError> {
 }
 
 /// True when a file's uid/mode make it safe to execute as root.
-pub(crate) fn root_protected(uid: u32, mode: u32) -> bool {
+pub fn root_protected(uid: u32, mode: u32) -> bool {
     uid == 0 && mode & 0o022 == 0
 }
 

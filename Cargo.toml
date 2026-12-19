@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-default-members = ["crates/portalis-core"]
+default-members = ["crates/portalis-core", "crates/portalis-helper"]
 resolver = "2"
 
 # Single user-facing version for every crate; the release tag is v<version>.

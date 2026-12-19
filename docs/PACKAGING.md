@@ -7,7 +7,7 @@ entry, icons and licenses. System package installs also install:
 
 - `/usr/libexec/portalis/portalis-helper` (mode 0755), the polkit-launched
   helper that runs the validated `gpclient` connect and disconnect commands. It
-  is built from the root crate as `-p portalis-core --bin portalis-helper`.
+  is built from `crates/portalis-helper` as `-p portalis-helper --bin portalis-helper`.
 - `/usr/libexec/portalis/portalis-privilege-setup` (mode 0755), the
   polkit-launched helper that removes a legacy `/etc/sudoers.d/portalis-<user>`
   rule left by previous versions. It cannot create rules.

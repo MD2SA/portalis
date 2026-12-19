@@ -30,8 +30,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The root suite covers config, client parsing, connection state, engine behaviour
-and the Linux platform layer. Platform tests use injected environment snapshots,
+The default suite covers the core library and the root helper: config, client
+parsing, connection state, engine behaviour, the Linux platform layer and helper
+request validation and supervision. Platform tests use injected environment snapshots,
 fake command runners, fake tool locators and fake service adapters; the
 `detect_linux` smoke test only reads host capabilities and starts no service.
 They are ordinary Rust unit tests and need no root privileges.
@@ -46,8 +47,9 @@ cargo test -p portalis
 cargo build -p portalis
 ```
 
-`cargo test` uses `default-members = ["crates/portalis-core"]`, so it does not build GPUI
-automatically. Run the `-p portalis` commands explicitly.
+`cargo test` uses `default-members = ["crates/portalis-core", "crates/portalis-helper"]`,
+so it does not build GPUI automatically. Run the `-p portalis` commands
+explicitly.
 
 The generic GUI installer syntax and privilege-helper checks are local:
 

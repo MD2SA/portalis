@@ -81,6 +81,6 @@ fn main() {
     }
 
     let stdin = BufReader::new(std::io::stdin());
-    let code = portalis_core::helper::run(&args, stdin, uid, &username);
+    let code = portalis_helper::run(&args, stdin, uid, &username);
     std::process::exit(code);
 }

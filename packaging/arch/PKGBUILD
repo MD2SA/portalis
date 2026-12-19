@@ -48,7 +48,7 @@ build() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release -p portalis
-  cargo build --frozen --release -p portalis-core --bin portalis-helper
+  cargo build --frozen --release -p portalis-helper --bin portalis-helper
 }
 
 check() {

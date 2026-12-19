@@ -14,8 +14,9 @@
 #   smoke      install the artifact plus sway + Mesa lavapipe in clean containers
 #              and start `portalis --settings` against a headless compositor
 #              (Wayland; an X11 attempt with Xvfb is informational)
-#   arch       build packaging/aur/portalis/PKGBUILD from a `git archive` of HEAD in an
-#              archlinux container, then namcap and pacman -U the result
+#   arch       build packaging/aur/portalis/PKGBUILD from a `git archive` of HEAD
+#              (or PORTALIS_ARCH_REF) in an archlinux container, then namcap and
+#              pacman -U the result and refresh SHA256SUMS
 #
 # Options:
 #   --no-test    same as giving only `build`
@@ -299,17 +300,18 @@ step_smoke() {
 }
 
 step_arch() {
-    local version work sum
+    local version work sum ref
     version="$(sed -n 's/^pkgver=//p' "$HERE/aur/portalis/PKGBUILD")"
+    ref="${PORTALIS_ARCH_REF:-HEAD}"
     work="$ROOT/target/packaging-arch"
     rm -rf "$work"
     mkdir -p "$work"
-    log "arch: PKGBUILD $version from git archive of HEAD (local stand-in for the v$version tag)"
+    log "arch: PKGBUILD $version from git archive of $ref (local stand-in for the tag archive)"
     cp "$HERE/aur/portalis/PKGBUILD" "$work/PKGBUILD"
     # Same layout and file name as the GitHub tag archive the PKGBUILD downloads;
     # makepkg uses an existing source file instead of fetching it.
     git -C "$ROOT" archive --format=tar.gz --prefix="portalis-$version/" \
-        -o "$work/portalis-$version.tar.gz" HEAD
+        -o "$work/portalis-$version.tar.gz" "$ref"
     sum="$(sha256sum "$work/portalis-$version.tar.gz" | awk '{print $1}')"
     sed -i "s/^sha256sums=.*/sha256sums=('$sum')/" "$work/PKGBUILD"
     # shellcheck disable=SC2016 # the script is expanded by the container shell
@@ -332,7 +334,12 @@ step_arch() {
             echo "PASS arch: makepkg, pacman -U, ldd clean"
         '
     mkdir -p "$OUT"
-    cp "$work"/portalis-*.pkg.tar.zst "$OUT/"
+    rm -f "$OUT"/portalis-*.pkg.tar.zst
+    cp "$work"/portalis-"$version"-*.pkg.tar.zst "$OUT/"
+    (
+        cd "$OUT"
+        sha256sum portalis[-_]* > SHA256SUMS
+    )
 }
 
 for step in "${STEPS[@]}"; do

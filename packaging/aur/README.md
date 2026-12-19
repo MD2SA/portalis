@@ -11,7 +11,9 @@ Both packages build the same desktop application and install the `portalis`
 binary, helper, polkit action, desktop entry, icons and licences.
 
 These packages are prepared locally but are **not published on the AUR yet**.
-Until the first push, Arch users can build `portalis/PKGBUILD` from a checkout:
+Until the first push, Arch users can install the release
+`.pkg.tar.zst` asset built in an Arch Linux container or build
+`portalis/PKGBUILD` from a checkout:
 
 ```bash
 git clone https://github.com/MD2SA/portalis.git

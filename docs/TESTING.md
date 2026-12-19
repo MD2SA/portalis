@@ -68,8 +68,9 @@ The shell scripts touched by packaging are checked with `shellcheck`
 ## Packaging install matrix
 
 `packaging/build.sh` builds the tarball, `.deb` and `.rpm` in the Rocky Linux 9
-builder image and then installs each artifact in a clean container per
-distribution. The same commands run locally with Podman or Docker and in CI.
+builder image and the Arch `.pkg.tar.zst` in an Arch Linux container, then
+installs each artifact in a clean container per distribution. The same commands
+run locally with Podman or Docker and in CI.
 
 ### Running locally
 
@@ -89,9 +90,9 @@ packaging/build.sh arch                   # build/test the Arch PKGBUILD
 
 Artifacts and results land under `target/`:
 
-- `target/packages/` — tarball, `.deb`, `.rpm`, `SHA256SUMS`,
-  `install-summary.txt`, `smoke-summary.txt` and smoke screenshots
-  (`smoke-<label>-wayland.png`).
+- `target/packages/` — tarball, `.deb`, `.rpm`, Arch `.pkg.tar.zst`,
+  `SHA256SUMS`, `install-summary.txt`, `smoke-summary.txt` and smoke
+  screenshots (`smoke-<label>-wayland.png`).
 - `target/test-logs/<format>-<name>.log` — full output for each install target.
 - `target/smoke-logs/<format>-<name>.log` — full output for each smoke target.
 
@@ -203,7 +204,7 @@ Daily work goes on `develop` and `main` holds released code.
 | Job | Runs on | What it does |
 |---|---|---|
 | `portalis` | pull requests to `develop` or `main`, manual runs | `cargo fmt`, Clippy and tests |
-| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix and the smoke test, and uploads logs and screenshots |
 
 Pushes run nothing. The release workflow only builds and publishes the
 packages, because the release pull request already ran the install matrix.

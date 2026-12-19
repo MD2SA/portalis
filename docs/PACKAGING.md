@@ -1,10 +1,11 @@
 # Packaging
 
 Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Rocky
-Linux 9 container, glibc 2.34, so the artifacts run on that or newer), and Arch
-PKGBUILDs in `packaging/aur/` (`portalis` and `portalis-git`). All install the
-GUI binary `portalis`, the desktop entry, icons and licenses. System package
-installs also install:
+Linux 9 container, glibc 2.34, so the artifacts run on that or newer), Arch
+`.pkg.tar.zst` (built in an Arch Linux container), and AUR PKGBUILDs in
+`packaging/aur/` (`portalis` and `portalis-git`). All install the GUI binary
+`portalis`, the desktop entry, icons and licenses. System package installs
+also install:
 
 - `/usr/libexec/portalis/portalis-helper` (mode 0755), the polkit-launched
   helper that runs the validated `gpclient` connect and disconnect commands. It
@@ -56,7 +57,13 @@ packaging/build.sh                 # build image + tarball, .deb, .rpm, SHA256SU
 packaging/build.sh build           # build only (add --no-image to reuse the builder image)
 packaging/build.sh test --only deb:debian,rpm:fedora   # limit install tests
 packaging/build.sh arch            # makepkg the Arch PKGBUILD in an archlinux container, namcap, pacman -U
+PORTALIS_ARCH_REF=vX.Y.Z packaging/build.sh arch  # build the Arch package from a release tag
 ```
+
+`packaging/build.sh arch` also adds the resulting `.pkg.tar.zst` to
+`target/packages/SHA256SUMS`. The release workflow runs it with
+`PORTALIS_ARCH_REF` set to the tag so the package is built from the tagged
+source.
 
 `packaging/build-artifacts.sh` does the actual work inside the builder image
 (`packaging/containers/Containerfile.builder`, Rocky Linux 9 with rustup,
@@ -69,8 +76,10 @@ regressing. The first build compiles GPUI and takes several minutes.
 
 ## Arch and AUR
 
-The AUR packages are prepared in `packaging/aur/` but are not published yet.
-Upload instructions are in [`packaging/aur/README.md`](../packaging/aur/README.md).
+The release also publishes `portalis-$version-1-x86_64.pkg.tar.zst`, built in an
+Arch Linux container from the tagged source. The AUR packages are prepared in
+`packaging/aur/` but are not published yet. Upload instructions are in
+[`packaging/aur/README.md`](../packaging/aur/README.md).
 
 - `packaging/aur/portalis/PKGBUILD`: AUR `portalis`, builds from the GitHub tag
   tarball `v$pkgver`. The checksum is pinned for 0.1.0; after a newer tag exists,
@@ -106,9 +115,10 @@ Upload instructions are in [`packaging/aur/README.md`](../packaging/aur/README.m
    ```
 
 5. `.github/workflows/release.yml` checks the tag against the workspace version,
-   builds the three artifacts in the builder image, verifies `SHA256SUMS`, and
-   publishes the GitHub release with the matching `CHANGELOG.md` section as
-   notes.
+   builds the Rocky Linux artifacts and the Arch `.pkg.tar.zst` (with
+   `PORTALIS_ARCH_REF` set to the tag), verifies `SHA256SUMS`, and publishes the
+   GitHub release with the matching `CHANGELOG.md` section as notes and the
+   universal `install.sh` asset.
 6. Update `packaging/aur/portalis`: run `updpkgsums`, regenerate `.SRCINFO`
    with `makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO`
    to the AUR `portalis` repository. See

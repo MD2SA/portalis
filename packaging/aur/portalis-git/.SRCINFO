@@ -10,8 +10,10 @@ pkgbase = portalis-git
 	makedepends = cargo
 	makedepends = git
 	makedepends = pkgconf
+	depends = bash
 	depends = gcc-libs
 	depends = glibc
+	depends = hicolor-icon-theme
 	depends = fontconfig
 	depends = freetype2
 	depends = libxcb
@@ -29,6 +31,7 @@ pkgbase = portalis-git
 	provides = portalis
 	conflicts = portalis
 	options = !lto
+	options = !debug
 	source = portalis::git+https://github.com/MD2SA/portalis.git#branch=develop
 	sha256sums = SKIP
 

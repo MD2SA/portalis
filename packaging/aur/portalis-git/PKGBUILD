@@ -16,8 +16,10 @@ url='https://github.com/MD2SA/portalis'
 license=('MIT' 'OFL-1.1' 'ISC')
 # Linked directly (glibc, gcc-libs) or loaded at runtime by GPUI (the rest).
 depends=(
+  'bash'
   'gcc-libs'
   'glibc'
+  'hicolor-icon-theme'
   'fontconfig'
   'freetype2'
   'libxcb'
@@ -38,7 +40,7 @@ optdepends=(
 )
 provides=("$_pkgname")
 conflicts=("$_pkgname")
-options=('!lto')
+options=('!lto' '!debug')
 source=("$_pkgname::git+$url.git#branch=develop")
 sha256sums=('SKIP')
 

@@ -31,6 +31,20 @@ recommend the optional tools. The tarball installs none of them.
 The backend is never installed for you. The sections below show how to get it
 on each distribution.
 
+## Quick install
+
+On x86_64 glibc Linux, the release installer selects the right package for
+your package manager, verifies the release checksum and installs it:
+
+```bash
+curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash
+```
+
+It uses `.deb` with `apt-get`, `.rpm` with `dnf` or `zypper`, `.pkg.tar.zst`
+with `pacman` on Arch, and the portable tarball on other glibc distributions.
+Download the script from the release page first if you want to inspect it
+before running it with root.
+
 ## Debian, Ubuntu and Mint
 
 Install Portalis from the release `.deb`:
@@ -144,9 +158,16 @@ Remove `globalprotect-openconnect` with
 
 ## Arch, Manjaro and EndeavourOS
 
+The GitHub release includes an Arch package built in an Arch Linux container.
+Install it with `pacman`:
+
+```bash
+sudo pacman -U portalis-*.pkg.tar.zst
+```
+
 The AUR packages `portalis` and `portalis-git` are prepared in
 [`packaging/aur/`](../packaging/aur/) but are not published on the AUR yet.
-Until they are uploaded, install from a checkout with the release PKGBUILD:
+To build the AUR `portalis` package locally from a checkout instead:
 
 ```bash
 git clone https://github.com/MD2SA/portalis.git
@@ -154,9 +175,8 @@ cd portalis/packaging/aur/portalis
 makepkg -si
 ```
 
-Alternatively install the portable tarball from GitHub Releases. After the
-AUR packages are uploaded, `yay -S portalis` and `yay -S portalis-git` become
-available; the upload steps are in
+After the AUR packages are uploaded, `yay -S portalis` and
+`yay -S portalis-git` become available; the upload steps are in
 [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 Install `gpclient` and `gpauth` with the package name

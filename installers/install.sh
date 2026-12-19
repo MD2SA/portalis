@@ -1,0 +1,278 @@
+#!/bin/sh
+# Install the latest Portalis release for the current glibc Linux system.
+#
+# Downloads the release SHA256SUMS first, selects the package for the package
+# manager on this system, verifies the download and installs it with sudo or
+# doas when not already root. Systems without a supported package manager use
+# the portable tarball installer.
+
+set -eu
+
+REPO_URL="${PORTALIS_REPO_URL:-https://github.com/MD2SA/portalis}"
+VERSION=""
+DRY_RUN=0
+METHOD=""
+ASSET=""
+ASSET_PATH=""
+TMP_DIR=""
+PRIV=""
+
+usage() {
+    cat <<EOF
+Install Portalis from a GitHub release.
+
+Usage:
+  $0 [--version X.Y.Z] [--dry-run]
+
+Options:
+  --version X.Y.Z   Install this release instead of the latest one
+  --dry-run         Download and verify the asset, then print the install command
+  -h, --help        Show this help
+
+Package selection:
+  Debian, Ubuntu, Mint   .deb through apt-get
+  openSUSE               .rpm through zypper
+  Fedora, RHEL, Rocky    .rpm through dnf
+  Arch                   .pkg.tar.zst through pacman
+  other glibc systems    portable tarball through its install.sh
+
+The installer verifies the selected file with the release SHA256SUMS before
+installing it. The GlobalProtect backend is not installed automatically.
+EOF
+}
+
+log() { printf '==> %s\n' "$*"; }
+die() {
+    printf 'error: %s\n' "$*" >&2
+    exit 1
+}
+
+cleanup() {
+    if [ -n "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
+    fi
+}
+trap cleanup EXIT HUP INT TERM
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+        --version)
+            [ "$#" -ge 2 ] || die "--version needs a release number"
+            VERSION="$2"
+            shift
+            ;;
+        --version=*) VERSION="${1#--version=}" ;;
+        --dry-run) DRY_RUN=1 ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        *) die "unknown option: $1 (try --help)" ;;
+        esac
+        shift
+    done
+    [ "$#" -eq 0 ] || die "unexpected argument: $1"
+    case "$VERSION" in
+    *[!0-9A-Za-z.+-]*) die "invalid release version: $VERSION" ;;
+    esac
+}
+
+check_platform() {
+    [ "$(uname -s)" = "Linux" ] || die "Portalis release packages are for Linux"
+    [ "$(uname -m)" = "x86_64" ] || die "Portalis release packages support x86_64 only"
+    if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
+        die "Portalis requires glibc, not musl"
+    fi
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)"
+    case "$glibc" in
+    '' | *[!0-9.]*) ;;
+    *)
+        major="${glibc%%.*}"
+        rest="${glibc#*.}"
+        minor="${rest%%.*}"
+        [ -n "$minor" ] || minor=0
+        if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 34 ]; }; then
+            die "glibc 2.34 or newer is required (found $glibc)"
+        fi
+        ;;
+    esac
+}
+
+detect_method() {
+    if command -v apt-get >/dev/null 2>&1; then
+        METHOD="deb"
+        log "detected apt-get"
+    elif command -v zypper >/dev/null 2>&1; then
+        METHOD="rpm-zypper"
+        log "detected zypper"
+    elif command -v dnf >/dev/null 2>&1; then
+        METHOD="rpm-dnf"
+        log "detected dnf"
+    elif command -v pacman >/dev/null 2>&1; then
+        METHOD="arch"
+        log "detected pacman"
+    else
+        METHOD="tarball"
+        log "no supported package manager found, using the portable tarball"
+    fi
+}
+
+release_url() {
+    if [ -n "$VERSION" ]; then
+        case "$VERSION" in
+        v*) tag="$VERSION" ;;
+        *) tag="v$VERSION" ;;
+        esac
+        printf '%s/releases/download/%s' "$REPO_URL" "$tag"
+    else
+        printf '%s/releases/latest/download' "$REPO_URL"
+    fi
+}
+
+fetch() {
+    url="$1"
+    dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --connect-timeout 15 -o "$dest" "$url" ||
+            die "failed to download $url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$dest" "$url" || die "failed to download $url"
+    else
+        die "curl or wget is required to download release files"
+    fi
+}
+
+download_release() {
+    base="$(release_url)"
+    TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/portalis-install.XXXXXX")" ||
+        die "failed to create a temporary directory"
+    fetch "$base/SHA256SUMS" "$TMP_DIR/SHA256SUMS"
+    case "$METHOD" in
+    deb) pattern='_amd64[.]deb$' ;;
+    rpm-*) pattern='x86_64[.]rpm$' ;;
+    arch) pattern='x86_64[.]pkg[.]tar[.]zst$' ;;
+    tarball) pattern='x86_64-linux-gnu[.]tar[.]gz$' ;;
+    esac
+    ASSET="$(awk -v re="$pattern" '$2 ~ re {print $2}' "$TMP_DIR/SHA256SUMS")"
+    count="$(printf '%s\n' "$ASSET" | awk 'NF {n++} END {print n + 0}')"
+    [ "$count" -eq 1 ] || die "expected one release asset matching $pattern, found $count"
+    case "$ASSET" in
+    */* | *..*) die "unexpected asset name in SHA256SUMS: $ASSET" ;;
+    esac
+    ASSET_PATH="$TMP_DIR/$ASSET"
+    fetch "$base/$ASSET" "$ASSET_PATH"
+    expected="$(awk -v name="$ASSET" '$2 == name {print $1}' "$TMP_DIR/SHA256SUMS")"
+    [ -n "$expected" ] || die "SHA256SUMS has no entry for $ASSET"
+    actual="$(sha256sum "$ASSET_PATH" | awk '{print $1}')"
+    [ "$expected" = "$actual" ] || die "checksum mismatch for $ASSET"
+    log "verified $ASSET"
+}
+
+resolve_priv() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$(id -u)" -eq 0 ]; then
+            PRIV=""
+        elif command -v sudo >/dev/null 2>&1; then
+            PRIV="sudo"
+        elif command -v doas >/dev/null 2>&1; then
+            PRIV="doas"
+        fi
+        return 0
+    fi
+    if [ "$(id -u)" -eq 0 ]; then
+        PRIV=""
+    elif command -v sudo >/dev/null 2>&1; then
+        PRIV="sudo"
+    elif command -v doas >/dev/null 2>&1; then
+        PRIV="doas"
+    else
+        die "root privileges are required to install packages. Use sudo or doas"
+    fi
+}
+
+show_command() {
+    if [ -n "$PRIV" ]; then
+        printf '%s ' "$PRIV"
+    fi
+    printf '%s\n' "$*"
+}
+
+run_priv() {
+    if [ -n "$PRIV" ]; then
+        "$PRIV" "$@"
+    else
+        "$@"
+    fi
+}
+
+install_package() {
+    case "$METHOD" in
+    deb)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command apt-get install -y "$ASSET_PATH")"
+        else
+            run_priv apt-get install -y "$ASSET_PATH"
+        fi
+        ;;
+    rpm-dnf)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command dnf install -y "$ASSET_PATH")"
+        else
+            run_priv dnf install -y "$ASSET_PATH"
+        fi
+        ;;
+    rpm-zypper)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command zypper --non-interactive install "$ASSET_PATH")"
+        else
+            run_priv zypper --non-interactive install "$ASSET_PATH"
+        fi
+        ;;
+    arch)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command pacman -U --noconfirm "$ASSET_PATH")"
+        else
+            run_priv pacman -U --noconfirm "$ASSET_PATH"
+        fi
+        ;;
+    tarball)
+        extract_dir="$TMP_DIR/extract"
+        mkdir -p "$extract_dir"
+        tar -xzf "$ASSET_PATH" -C "$extract_dir" ||
+            die "failed to extract $ASSET"
+        installer=""
+        for candidate in "$extract_dir"/*/install.sh; do
+            [ -f "$candidate" ] || continue
+            [ -z "$installer" ] || die "multiple install.sh scripts in $ASSET"
+            installer="$candidate"
+        done
+        [ -n "$installer" ] || die "no install.sh found in $ASSET"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command sh "$installer")"
+        else
+            run_priv sh "$installer"
+        fi
+        ;;
+    esac
+}
+
+main() {
+    parse_args "$@"
+    check_platform
+    detect_method
+    download_release
+    resolve_priv
+    install_package
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "dry run complete"
+    else
+        log "Portalis installed"
+    fi
+}
+
+main "$@"

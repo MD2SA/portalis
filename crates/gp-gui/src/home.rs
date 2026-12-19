@@ -123,6 +123,19 @@ pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
+/// Live session details are useful once a tunnel exists, is being established or has failed.
+pub fn details_button_visible(state: VpnState) -> bool {
+    matches!(
+        state,
+        VpnState::Connected | VpnState::Connecting | VpnState::Error
+    )
+}
+
+/// The logs shortcut only makes sense while Home is showing a connection failure.
+pub fn view_logs_action_visible(state: VpnState) -> bool {
+    state == VpnState::Error
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
     Sudo,
@@ -488,8 +501,6 @@ pub struct HomeView {
     root_focus: FocusHandle,
     sudo_focus: FocusHandle,
     address: AddressField,
-    menu_open: bool,
-    help_open: bool,
     details_open: bool,
     details_feedback: Option<String>,
     mode_modal_open: bool,
@@ -609,8 +620,6 @@ impl HomeView {
             root_focus,
             sudo_focus,
             address: AddressField::new(initial_address, address_focus),
-            menu_open: false,
-            help_open: false,
             details_open: false,
             details_feedback: None,
             mode_modal_open: false,
@@ -767,8 +776,6 @@ impl HomeView {
     }
 
     fn close_overlays(&mut self) {
-        self.menu_open = false;
-        self.help_open = false;
         self.details_open = false;
         self.details_feedback = None;
         self.mode_modal_open = false;
@@ -787,7 +794,7 @@ impl HomeView {
             self.close_mode_modal(cx);
         } else if self.profile_popover_open {
             self.close_profile_popover(cx);
-        } else if self.menu_open || self.help_open || self.details_open {
+        } else if self.details_open {
             self.close_overlays();
             cx.notify();
         }
@@ -806,13 +813,6 @@ impl HomeView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let has_notice = self.store.read(cx).notice().is_some();
-        let help_color = if has_notice || self.snapshot.error.is_some() {
-            theme::warning()
-        } else {
-            theme::muted()
-        };
-
         div()
             .flex()
             .items_center()
@@ -825,13 +825,12 @@ impl HomeView {
                     .flex()
                     .items_center()
                     .child(ui::icon_button(
-                        "home-overflow",
-                        "icons/ellipsis.svg",
-                        self.menu_open,
+                        "home-settings",
+                        "icons/settings.svg",
+                        false,
                         cx.listener(|this, _, _, cx| {
-                            let open = !this.menu_open;
                             this.close_overlays();
-                            this.menu_open = open;
+                            crate::open_settings(cx, this.store.clone());
                             cx.notify();
                         }),
                     )),
@@ -844,53 +843,21 @@ impl HomeView {
                     .child("portalis"),
             )
             .child(
-                div()
-                    .w(px(60.0))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .child(
-                        div()
-                            .id("home-star-github")
-                            .size(px(30.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.0))
-                            .cursor_pointer()
-                            .hover(|this| this.bg(theme::surface_raised()))
-                            .child(ui::icon("icons/star.svg", 15.0, theme::muted().alpha(0.6)))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.open_url(GITHUB_REPO_URL);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("home-help")
-                            .size(px(30.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.0))
-                            .cursor_pointer()
-                            .when(self.help_open, |this| this.bg(theme::surface_raised()))
-                            .hover(|this| this.bg(theme::surface_raised()))
-                            .child(ui::icon(
-                                "icons/circle-help.svg",
-                                16.0,
-                                if self.help_open {
-                                    theme::text()
-                                } else {
-                                    help_color
-                                },
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let open = !this.help_open;
-                                this.close_overlays();
-                                this.help_open = open;
-                                cx.notify();
-                            })),
-                    ),
+                div().w(px(60.0)).flex().items_center().justify_end().child(
+                    div()
+                        .id("home-star-github")
+                        .size(px(30.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.0))
+                        .cursor_pointer()
+                        .hover(|this| this.bg(theme::surface_raised()))
+                        .child(ui::icon("icons/star.svg", 15.0, theme::muted().alpha(0.6)))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.open_url(GITHUB_REPO_URL);
+                        })),
+                ),
             )
     }
 
@@ -1041,6 +1008,26 @@ impl HomeView {
                 self.snapshot.auth_cancelling,
                 vpn_password_prompt,
             ))
+    }
+
+    fn details_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("home-details")
+            .mt(px(4.0))
+            .h(px(22.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .text_size(px(10.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::muted())
+            .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+            .on_click(cx.listener(|this, _, _, cx| this.open_details(cx)))
+            .child(ui::icon("icons/activity.svg", 11.0, theme::muted()))
+            .child("Details")
     }
 
     fn server_block(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1257,6 +1244,9 @@ impl HomeView {
             .pt(px(14.0))
             .child(self.status_orb(cx))
             .child(self.state_title())
+            .when(details_button_visible(self.state()), |this| {
+                this.child(self.details_button(cx))
+            })
             .child(div().flex_1())
             .child(self.server_block(window, cx))
             .child(self.primary_button(cx))
@@ -1266,8 +1256,7 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let overlays_open =
-            self.menu_open || self.help_open || self.details_open || self.profile_popover_open;
+        let overlays_open = self.details_open || self.profile_popover_open;
         let sudo_open = self.events.prompt.is_some();
         let sudo_modal = self.sudo_modal(window, cx);
         let notification = self.notification(cx);
@@ -1296,8 +1285,6 @@ impl Render for HomeView {
             )
             .when_some(notification, |this, notification| this.child(notification))
             .when(overlays_open, |this| this.child(self.overlay(cx)))
-            .when(self.menu_open, |this| this.child(self.overflow_menu(cx)))
-            .when(self.help_open, |this| this.child(self.help_card(cx)))
             .when(self.profile_popover_open, |this| {
                 this.child(self.profile_popover(cx))
             })

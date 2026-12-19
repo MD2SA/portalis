@@ -631,5 +631,27 @@ impl HomeView {
                     ))
                     .child("Manage profiles…"),
             )
+            .child(
+                div()
+                    .id("home-servers-manage")
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .rounded(px(7.0))
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_overlays();
+                        crate::open_settings(cx, this.store.clone());
+                        cx.notify();
+                    }))
+                    .child(ui::icon("icons/server.svg", 12.0, theme::muted()))
+                    .child("Manage servers…"),
+            )
     }
 }

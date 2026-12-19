@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
 // A cancelled auth worker that never confirms exit would leave the UI stuck on "Cancelling...".
 const AUTH_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const RESUME_RECONNECT_WINDOW: Duration = Duration::from_secs(120);
 
 mod cancellation;
@@ -193,9 +194,23 @@ impl Engine {
         while let Ok(message) = self.worker_rx.try_recv() {
             self.handle_worker(message);
         }
+        self.check_disconnect_timeout();
         self.check_auth_timeout();
         self.check_reconnect(Instant::now());
         self.check_session_expiry(SystemTime::now());
+    }
+
+    fn check_disconnect_timeout(&mut self) {
+        if !self
+            .connection
+            .disconnect_elapsed()
+            .is_some_and(|elapsed| elapsed >= DISCONNECT_TIMEOUT)
+        {
+            return;
+        }
+        self.connection.force_disconnected();
+        self.push_log("disconnect timed out, treating the tunnel as down");
+        self.sync_state();
     }
 
     fn sync_state(&mut self) {

@@ -1249,3 +1249,28 @@ fn a_recycled_pid_in_the_tracked_set_is_never_signalled() {
     let _ = bystander.kill();
     let _ = bystander.wait();
 }
+
+#[test]
+fn force_disconnect_stops_the_tracked_child_without_blocking() {
+    let mut connection = Connection::new(VpnState::Disconnected);
+    let child = sleeper();
+    let pid = child.id();
+    connection.start_gpclient(ChildGuard::new(managed_std_child(child, false)));
+    connection.begin_disconnect();
+
+    let started = Instant::now();
+    connection.force_disconnected();
+
+    assert!(started.elapsed() < Duration::from_millis(200));
+    assert_eq!(connection.state(), VpnState::Disconnected);
+    assert!(!connection.has_child());
+    let mut gone = false;
+    for _ in 0..200 {
+        if exited(pid) {
+            gone = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(gone, "force-stopped child is still running");
+}

@@ -111,6 +111,17 @@ impl ChildGuard {
         self.child.take()
     }
 
+    // Close the child's control channel and finish stopping it off the worker thread.
+    pub(crate) fn force_stop(mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let _ = child.request_stop();
+        thread::spawn(move || {
+            let _ = child.terminate();
+        });
+    }
+
     pub(super) fn refresh_tracked(&mut self) {
         if !self.grouped {
             return;

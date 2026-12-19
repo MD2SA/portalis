@@ -293,9 +293,18 @@ impl ManagedChild for LinuxChild {
             return Ok(None);
         };
         let _ = child.kill();
-        let status = child.wait()?;
-        self.reaped = Some(status);
-        Ok(Some(status))
+        let deadline = Instant::now() + self.term_grace.max(Duration::from_millis(500));
+        loop {
+            if let Some(status) = child.try_wait()? {
+                self.reaped = Some(status);
+                return Ok(Some(status));
+            }
+            if Instant::now() >= deadline {
+                // Never block on a process this uid cannot signal or reap.
+                return Ok(None);
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
     }
 
     fn is_grouped(&self) -> bool {

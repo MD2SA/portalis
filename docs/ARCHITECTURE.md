@@ -32,7 +32,8 @@ process logic.
   `HelperChild` supervision and helper detection.
 - `platform/`: platform traits for commands, processes, network, privilege,
   services, tools, environment and system events, with the Linux
-  implementation under `platform/linux/`.
+  implementation under `platform/linux/` (including `distro.rs`, which maps
+  `/etc/os-release` to install guidance).
 - `session.rs`: session details, gateway parsing, expiry warnings, reconnect
   policy and credential cleanup targets.
 - `logtail.rs`: log tailing state and notices.
@@ -60,6 +61,8 @@ worker thread.
     export.
 - `components/`: shared widgets:
   - `components/assets.rs`: bundled fonts and icons.
+  - `components/backend_help.rs`: install guide card shown when no VPN client
+    is found.
   - `components/text_field.rs`: reusable text input with caret and scrolling.
   - `components/theme.rs`: theme mode resolution and color palette.
   - `components/ui.rs`: shared GPUI primitives for cards, rows, buttons,
@@ -73,6 +76,7 @@ worker thread.
   - `desktop/portal.rs`: desktop portal color-scheme watcher.
   - `desktop/prefs.rs`: desktop preference storage.
   - `desktop/tray.rs`: StatusNotifier tray icon and menu.
+  - `desktop/update_check.rs`: daily GitHub release check through `curl`.
 
 ## portalis-helper
 

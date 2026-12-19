@@ -46,7 +46,7 @@ if [ "$GUI_ONLY" != 1 ]; then
     # --- core library -----------------------------------------------------
     step core-test-distro-rust distro_cargo cargo test --locked
     step core-test-rustup-stable stable_cargo cargo test --locked
-    stable_cargo cargo build --locked --example capability_report >"$RESULTS/build-example.log" 2>&1
+    stable_cargo cargo build --locked -p portalis-core --example capability_report >"$RESULTS/build-example.log" 2>&1
 fi
 REPORT_BIN=/target/stable/debug/examples/capability_report
 

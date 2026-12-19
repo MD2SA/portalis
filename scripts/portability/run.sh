@@ -60,7 +60,7 @@ for distro in "${DISTROS[@]}"; do
     ubuntu-*) file="$HERE/Containerfile.ubuntu" ubuntu_tag="${distro#ubuntu-}" ;;
     esac
     [ -f "$file" ] || { echo "no Containerfile for $distro" >&2; exit 2; }
-    image="localhost/gp-portability-$distro"
+    image="localhost/portalis-portability-$distro"
     out="$RESULTS_ROOT/$distro"
     mkdir -p "$out"
     rm -f "$out"/*.log "$out"/*.txt "$out"/*.assert "$out"/steps.tsv
@@ -80,8 +80,8 @@ for distro in "${DISTROS[@]}"; do
         -v "$ROOT:/src:ro" \
         -v "$HERE/in-container.sh:/harness/in-container.sh:ro" \
         -v "$out:/results" \
-        -v gp-portability-cargo-home:/cargo-home \
-        -v "gp-portability-target-$distro:/target" \
+        -v portalis-portability-cargo-home:/cargo-home \
+        -v "portalis-portability-target-$distro:/target" \
         -e WITH_GUI="$WITH_GUI" -e GUI_ONLY="$GUI_ONLY" \
         "$image" bash /harness/in-container.sh
 done

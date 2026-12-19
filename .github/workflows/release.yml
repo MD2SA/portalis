@@ -19,9 +19,9 @@ jobs:
       - name: Build tarball, .deb, .rpm (Rocky Linux 9 builder image)
         run: |
           mkdir -p target/packages
-          docker build -t localhost/gp-packaging-builder -f packaging/containers/Containerfile.builder packaging/containers
+          docker build -t localhost/portalis-packaging-builder -f packaging/containers/Containerfile.builder packaging/containers
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/target/packages:/out" \
-            -e CARGO_TARGET_DIR=/tmp/target localhost/gp-packaging-builder \
+            -e CARGO_TARGET_DIR=/tmp/target localhost/portalis-packaging-builder \
             bash /src/packaging/build-artifacts.sh /out
       - name: Test installs
         run: |

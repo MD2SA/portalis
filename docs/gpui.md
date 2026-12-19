@@ -1,6 +1,6 @@
 # Portalis desktop app (GPUI)
 
-User guide for the native desktop app in `crates/gp-gui`. It uses the shared
+User guide for the native desktop app in `crates/portalis-gui`. It uses the shared
 core library for backends, configuration and platform integration and is not a
 separate VPN implementation. Portalis is an unofficial project, not affiliated
 with Palo Alto Networks.
@@ -49,7 +49,7 @@ no release link or runtime test (see [`PORTABILITY.md`](PORTABILITY.md)).
 Install the Vulkan driver for your GPU separately (Mesa
 `vulkan-radeon`/`vulkan-intel`, `mesa-vulkan-drivers`, or the NVIDIA driver).
 `vulkaninfo` from `vulkan-tools` helps confirm the runtime. GPUI is pinned to
-0.3.0 in `crates/gp-gui/Cargo.toml`, and newer GPUI versions are not supported
+0.3.0 in `crates/portalis-gui/Cargo.toml`, and newer GPUI versions are not supported
 by this code.
 
 From the repository root:
@@ -381,13 +381,13 @@ as unavailable, and a missing or ambiguous status is never reported as Active.
 
 ### Linux platform layer
 
-The shared core includes a Linux platform layer under `src/platform/**`. It
+The shared core includes a Linux platform layer under `crates/portalis-core/src/platform/**`. It
 keeps distribution details out of the client and engine and probes capabilities
 at runtime instead of detecting a distribution or package manager.
 
-- Backend operations route through `src/backend/**` (`official`, `gpclient`,
-  `fake`) and the `src/client.rs` compatibility facade, both backed by
-  `src/platform/**`.
+- Backend operations route through `crates/portalis-core/src/backend/**` (`official`, `gpclient`,
+  `fake`) and the `crates/portalis-core/src/backend_api.rs` compatibility facade, both backed by
+  `crates/portalis-core/src/platform/**`.
 - Connection lifecycle signalling and inspection use platform process control
   and inspection, with a small procfs stat helper retained for PID-reuse-safe
   descendant identity tracking.
@@ -402,33 +402,38 @@ at runtime instead of detecting a distribution or package manager.
 
 ## Architecture and development
 
-The root package is the shared core library (`portalis-vpn`) and the GPUI
-frontend lives in `crates/gp-gui`.
+The shared core library is `portalis-core`, the root helper is
+`portalis-helper` and the GPUI frontend lives in `crates/portalis-gui`.
 
 ```text
-Cargo.toml                 # workspace, default-members = ["."]
-src/lib.rs                 # shared modules
-src/config.rs              # profiles, manual connection and config file
-src/engine.rs              # frontend-neutral connection engine
-src/backend/               # official, gpclient and fake backends
-src/connection/            # auth cancellation and child lifecycle
-src/helper/                # root helper protocol and validation
-src/platform/              # Linux adapters for tools, privilege, processes and services
-crates/gp-gui/             # GPUI desktop binary
+Cargo.toml                 # workspace, default-members = ["crates/portalis-core", "crates/portalis-helper"]
+crates/portalis-core/      # shared core library
+  src/lib.rs               # shared modules
+  src/config.rs            # profiles, manual connection and config file
+  src/engine.rs            # frontend-neutral connection engine
+  src/backend/             # official, gpclient and fake backends
+  src/connection/          # auth cancellation and child lifecycle
+  src/helper/              # shared helper protocol, validation and app-side integration
+  src/platform/            # Linux adapters for tools, privilege, processes and services
+crates/portalis-helper/    # root helper binary
+  src/main.rs              # pkexec entry point
+  src/lib.rs               # gpclient supervision and request runtime
+crates/portalis-gui/       # GPUI desktop binary
   assets/fonts/            # Inter weights and SIL OFL licence
   assets/icons/            # Lucide SVGs and ISC licence
   src/main.rs              # window setup, assets, --settings
-  src/home*                # Home, modals, details and connection actions
-  src/settings*            # Settings shell and pages
-  src/servers*             # saved-server list, CRUD and editor
-  src/logs*                # shared log buffer, filters, export and Logs window
-  src/desktop/             # tray, notifications, theme, autostart and passwordless
+  src/windows/home*        # Home, modals, details and connection actions
+  src/windows/settings*    # Settings shell and pages
+  src/windows/servers*     # saved-server list, CRUD and editor
+  src/windows/logs*        # shared log buffer, filters, export and Logs window
+  src/components/          # shared visual primitives, theme, text field and assets
+  src/desktop/             # tray, notifications, autostart and passwordless
   src/worker.rs            # off-thread engine owner
 ```
 
-- `default-members = ["."]` keeps `cargo test` from building GPUI unless
-  requested. Check and test the GUI with `cargo check -p portalis` and
-  `cargo test -p portalis`.
+- `default-members = ["crates/portalis-core", "crates/portalis-helper"]` keeps
+  `cargo test` from building GPUI unless requested. Check and test the GUI with
+  `cargo check -p portalis` and `cargo test -p portalis`.
 - `ConfigStore` is one GPUI entity shared by Home and Settings. It owns the
   loaded config, a revision counter and the load notice. Saving goes through
   the shared `Config::save` with validation before the write.

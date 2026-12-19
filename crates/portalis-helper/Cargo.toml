@@ -1,0 +1,15 @@
+[package]
+name = "portalis-helper"
+version.workspace = true
+edition = "2021"
+description = "Root helper for Portalis (GlobalProtect on Linux)"
+license = "MIT"
+publish = false
+
+[dependencies]
+libc = "0.2"
+portalis-core = { path = "../portalis-core" }
+serde_json = "1"
+
+[lints]
+workspace = true

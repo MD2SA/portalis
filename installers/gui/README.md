@@ -1,6 +1,6 @@
 # Desktop installer
 
-Source-build installer for the GPUI desktop app in `crates/gp-gui`. It installs
+Source-build installer for the GPUI desktop app in `crates/portalis-gui`. It installs
 the binary, a desktop entry, an icon and, in system mode, the polkit helper and
 policy. It does not install the GlobalProtect backend, a Rust toolchain or GPU
 drivers.

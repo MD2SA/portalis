@@ -3827,14 +3827,14 @@ dependencies = [
  "gpui_platform",
  "ksni",
  "notify-rust",
- "portalis-vpn",
+ "portalis-core",
  "serde",
  "toml 0.8.23",
  "zbus 5.19.0",
 ]
 
 [[package]]
-name = "portalis-vpn"
+name = "portalis-core"
 version = "0.13.0"
 dependencies = [
  "anyhow",
@@ -3843,6 +3843,15 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "portalis-helper"
+version = "0.13.0"
+dependencies = [
+ "libc",
+ "portalis-core",
+ "serde_json",
 ]
 
 [[package]]

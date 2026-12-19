@@ -4,9 +4,9 @@ Rules for anyone (human or agent) changing this repository.
 
 ## Layout
 
-- `src/`: core library `portalis-vpn` (engine, backends, config, options, platform layer, root helper).
-- `src/helper/`, `src/bin/portalis-helper.rs`: the root helper. Security sensitive: every input is untrusted.
-- `crates/gp-gui/`: the GPUI desktop app `portalis`.
+- `crates/portalis-core/src/`: core library `portalis-core` (engine, backends, config, options, platform layer, shared helper protocol and app-side helper integration).
+- `crates/portalis-helper/`: the root helper `portalis-helper`. Security sensitive: every input is untrusted.
+- `crates/portalis-gui/`: the GPUI desktop app `portalis`.
 - `packaging/`, `installers/gui/`: packages, installers and install tests.
 
 ## Before you finish

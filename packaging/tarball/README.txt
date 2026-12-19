@@ -19,8 +19,8 @@ Install
   ./install.sh --uninstall [--user | --prefix DIR]
 
 Runtime requirements (not installed by this script)
-  - x86_64 Linux with glibc 2.39 or newer (Debian 13, Ubuntu 24.04, Fedora 40,
-    openSUSE Tumbleweed/Leap 16, Arch, or newer)
+  - x86_64 Linux with glibc 2.34 or newer (Debian 12, Ubuntu 22.04, RHEL/Rocky 9,
+    Fedora, openSUSE Tumbleweed/Leap 16, Arch, or newer)
   - libxcb, libxkbcommon, libxkbcommon-x11, libwayland-client, the Vulkan loader
     (libvulkan.so.1) and a Vulkan driver for your GPU
   - a Wayland or X11 session

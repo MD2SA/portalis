@@ -465,7 +465,7 @@ impl SettingsView {
                 "Used for sign-in and the VPN connection on this profile.",
             ),
             rows,
-            None,
+            Some(HELP_ENCRYPTED_KEYS),
             cx,
         )
         .when(
@@ -479,11 +479,6 @@ impl SettingsView {
                 ))
             },
         )
-        .child(self.note(
-            theme::accent(),
-            "Encrypted keys are not supported",
-            "gpclient only accepts a key passphrase on its command line, where other local users can read it. portalis never stores or passes one: use an unencrypted key or a PKCS#12 bundle without a password, readable only by you (chmod 600).".to_string(),
-        ))
     }
 
     pub(super) fn tls_page(&self, cx: &mut Context<Self>) -> Div {

@@ -183,6 +183,12 @@ const HELP_BACKEND_AUTO: HelpContent = HelpContent {
     body: "Auto prefers the official GlobalProtect CLI when it is installed. That backend does not support these options: they are ignored and Home logs a warning on connect.",
 };
 
+const HELP_ENCRYPTED_KEYS: HelpContent = HelpContent {
+    id: "help-encrypted-keys",
+    title: "Password-protected keys are not supported",
+    body: "gpclient can only take a key password on its command line, where other local users could read it, so portalis never passes one. Use a key or PKCS#12 bundle without a password, readable only by you (chmod 600).",
+};
+
 const HELP_CUSTOM_CA: HelpContent = HelpContent {
     id: "help-custom-ca",
     title: "Custom CA bundle",

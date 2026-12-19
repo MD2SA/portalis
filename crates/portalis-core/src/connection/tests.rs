@@ -63,8 +63,6 @@ fn discover_tree_walks_descendants_through_the_platform_inspector() {
 #[test]
 fn tracked_identity_with_recycled_pid_is_not_adopted() {
     let inspector = fake_tree();
-    // 6000 was tracked with a different start time (pid recycled): the
-    // stale identity must not pull in the bystander or count as alive.
     let stale = ProcessIdentity {
         pid: 6000,
         start_ticks: 199,
@@ -93,7 +91,6 @@ fn discover_tree_is_empty_when_the_inspector_cannot_list_processes() {
     );
     assert!(discover_tree(&inspector, 5000, true, &[]).is_empty());
     assert_eq!(process_identity(&inspector, 5000), None);
-    // An inspector that exposes no lineage at all behaves the same.
     assert_eq!(process_identity(&FakeInspector, 10), None);
     assert!(discover_tree(&FakeInspector, 10, true, &[]).is_empty());
 }
@@ -182,8 +179,6 @@ fn cancelling_auth_waits_for_the_worker_before_changing_state() {
         Some(AuthCancelReason::User)
     );
 
-    // Cancelling again keeps the request without changing the epoch or
-    // transition state.
     let epoch_after_cancel = connection.epoch();
     assert_eq!(connection.cancel_auth(), None);
     assert_eq!(connection.epoch(), epoch_after_cancel);
@@ -278,8 +273,6 @@ fn local_completions_advance_the_snapshot_generation_not_the_operation_epoch() {
     connection.connected();
 
     assert_ne!(connection.epoch(), generation);
-    // The completion remains the current operation; only snapshots from
-    // before it are invalidated.
     assert_eq!(connection.operation_epoch(), epoch);
     assert!(connection.is_current_operation(epoch));
 
@@ -424,7 +417,6 @@ fn cancelling_connecting_terminates_the_owned_child() {
     assert!(!connection.has_child());
     assert!(exited(pid));
     assert_ne!(connection.epoch(), epoch);
-    // A repeated cancel is a no-op and cannot resurrect the state.
     assert!(connection.cancel_connecting().is_none());
     assert_eq!(connection.state(), VpnState::Disconnected);
     assert_eq!(connection.reap_child(), None);
@@ -441,14 +433,11 @@ fn stale_connecting_or_connected_poll_after_cancel_is_suppressed() {
     assert!(connection.cancel_connecting().is_some());
     assert!(exited(pid));
 
-    // A poll captured before the child died cannot resurrect the tunnel.
     connection.reconcile(VpnState::Connecting, true);
     assert_eq!(connection.state(), VpnState::Disconnected);
     connection.reconcile(VpnState::Connected, true);
     assert_eq!(connection.state(), VpnState::Disconnected);
 
-    // A clean Disconnected poll ends the grace window and later real
-    // state is adopted normally.
     connection.reconcile(VpnState::Disconnected, false);
     connection.reconcile(VpnState::Connected, false);
     assert_eq!(connection.state(), VpnState::Connected);
@@ -686,7 +675,6 @@ fn stopped_tunnel_identity_is_suppressed_until_clean_or_new_process() {
     );
     assert_eq!(connection.state(), VpnState::Disconnected);
 
-    // A different verified process is a real external tunnel and is adopted.
     let other = ProcessIdentity {
         pid: identity.pid.wrapping_add(100_000),
         start_ticks: identity.start_ticks.wrapping_add(1),
@@ -713,7 +701,6 @@ fn persistent_stopped_tunnel_escalates_to_error_instead_of_bouncing() {
     );
     assert_eq!(connection.state(), VpnState::Error);
 
-    // The same stale process remains suppressed; it never bounces back.
     assert_eq!(
         connection.reconcile_snapshot(VpnState::Connecting, false, Some(identity)),
         ReconcileOutcome::Suppressed
@@ -745,8 +732,6 @@ fn local_disconnect_remembers_the_tunnel_process_identity() {
         ReconcileOutcome::Suppressed
     );
     assert_eq!(connection.state(), VpnState::Disconnected);
-    // A clean Disconnected poll ends suppression and later real state is
-    // adopted normally.
     assert_eq!(
         connection.reconcile_snapshot(VpnState::Disconnected, false, None),
         ReconcileOutcome::Normal
@@ -797,9 +782,6 @@ struct RecordingControl {
     pid_calls: std::sync::Mutex<Vec<(u32, Signal)>>,
     group_calls: std::sync::Mutex<Vec<(u32, Signal)>>,
     fail_esrch: bool,
-    /// When set, each recorded call is also forwarded to this control so a
-    /// real child is actually signalled and can be reaped. `None` keeps the
-    /// record-only behaviour used by the signal-wrapper unit test.
     inner: Option<Arc<dyn ProcessControl>>,
 }
 
@@ -979,16 +961,10 @@ fn process_inspector_maps_states_errors_and_protected_processes() {
 
 #[test]
 fn child_guard_uses_injected_process_control() {
-    // Forward recorded signals to the real control so the child is actually
-    // terminated and reaped; a record-only control never kills the child, so
-    // `report.status` would depend on the child exiting on its own.
     let control = Arc::new(RecordingControl {
         inner: Some(linux_platform().0),
         ..Default::default()
     });
-    // A long-lived child guarantees it is still alive when `terminate` sends
-    // the initial TERM; a short-lived child (e.g. `sleep 0.15`) can exit
-    // first, which legitimately skips the per-pid TERM and drops the record.
     let child = grouped_sleeper();
     let pid = child.id();
     let mut guard = ChildGuard::with_process_platform(
@@ -1010,8 +986,6 @@ fn child_guard_uses_injected_process_control() {
 
 #[test]
 fn connection_propagates_platform_adapters_to_owned_children() {
-    // Forward recorded signals to the real control so the child is actually
-    // terminated and reaped; a record-only control never kills the child.
     let control = Arc::new(RecordingControl {
         inner: Some(linux_platform().0),
         ..Default::default()
@@ -1021,9 +995,6 @@ fn connection_propagates_platform_adapters_to_owned_children() {
         control.clone(),
         linux_platform().1,
     );
-    // A long-lived child guarantees it is still alive when `terminate` sends
-    // the initial TERM; a short-lived child (e.g. `sleep 0.15`) can exit
-    // first, which legitimately skips the per-pid TERM and drops the record.
     let child = grouped_sleeper();
     let pid = child.id();
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
@@ -1036,8 +1007,7 @@ fn connection_propagates_platform_adapters_to_owned_children() {
     assert_eq!(pid_calls.first().copied(), Some((pid, Signal::Term)));
 }
 
-/// Spawns a grouped `sh` leader whose descendant moves to a new session
-/// and ignores TERM. Returns the leader and the descendant pid.
+// Spawns a grouped `sh` leader with a descendant in a new session that ignores TERM.
 fn spawn_stubborn_tree(tag: &str) -> (Child, u32) {
     use std::os::unix::process::CommandExt;
     let path = std::env::temp_dir().join(format!("portalis-char-{tag}-{}", std::process::id()));
@@ -1078,8 +1048,6 @@ fn cancel_while_connecting_leaves_no_orphans_and_stale_polls_cannot_resurrect() 
     assert_no_orphans(leader, descendant);
     assert_eq!(connection.state(), VpnState::Disconnected);
 
-    // The phantom auto-connect loop: a poll that still sees the dead
-    // tunnel (or a gpclient process) must never re-adopt Connecting.
     for _ in 0..3 {
         connection.reconcile(VpnState::Connecting, true);
         assert_eq!(connection.state(), VpnState::Disconnected);
@@ -1089,7 +1057,6 @@ fn cancel_while_connecting_leaves_no_orphans_and_stale_polls_cannot_resurrect() 
         );
         assert_eq!(connection.state(), VpnState::Disconnected);
     }
-    // A clean poll ends suppression; a genuinely new tunnel is adopted.
     connection.reconcile(VpnState::Disconnected, false);
     connection.reconcile(VpnState::Connected, false);
     assert_eq!(connection.state(), VpnState::Connected);
@@ -1114,13 +1081,11 @@ fn a_different_verified_tunnel_is_adopted_after_cancel() {
 
 #[test]
 fn every_teardown_path_leaves_no_orphan_descendants() {
-    // Drop.
     let (child, descendant) = spawn_stubborn_tree("drop");
     let leader = child.id();
     drop(ChildGuard::new_group(managed_std_child(child, true)));
     assert_no_orphans(leader, descendant);
 
-    // disconnected().
     let (child, descendant) = spawn_stubborn_tree("disc");
     let leader = child.id();
     let mut connection = Connection::new(VpnState::Disconnected);
@@ -1129,14 +1094,12 @@ fn every_teardown_path_leaves_no_orphan_descendants() {
     assert_no_orphans(leader, descendant);
     assert_eq!(connection.state(), VpnState::Disconnected);
 
-    // reset().
     let (child, descendant) = spawn_stubborn_tree("reset");
     let leader = child.id();
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
     connection.reset(VpnState::Disconnected);
     assert_no_orphans(leader, descendant);
 
-    // terminate_child().
     let (child, descendant) = spawn_stubborn_tree("tchild");
     let leader = child.id();
     connection.start_gpclient(ChildGuard::new_group(managed_std_child(child, true)));
@@ -1154,7 +1117,6 @@ fn auth_cancel_keeps_phase_until_worker_confirms_then_suppresses_polls() {
         connection.auth_cancel_reason(),
         Some(AuthCancelReason::Timeout)
     );
-    // Polls cannot complete or restart the authenticating phase.
     connection.reconcile(VpnState::Disconnected, true);
     assert_eq!(connection.state(), VpnState::WaitingBrowser);
     assert!(connection.is_authenticating(epoch));
@@ -1163,7 +1125,6 @@ fn auth_cancel_keeps_phase_until_worker_confirms_then_suppresses_polls() {
     assert_eq!(connection.state(), VpnState::Disconnected);
 }
 
-/// Forwards to the real controller while recording every signal target.
 struct SpyControl {
     inner: Arc<dyn ProcessControl>,
     pids: std::sync::Mutex<Vec<u32>>,
@@ -1181,7 +1142,6 @@ impl ProcessControl for SpyControl {
     }
 }
 
-/// Real inspector, but reports chosen pids under a different name/argv.
 struct RenamingInspector {
     inner: Arc<dyn ProcessInspector>,
     renamed: Vec<(u32, String, Vec<String>)>,
@@ -1252,7 +1212,6 @@ fn protected_processes_in_the_tree_are_never_signalled() {
             process_state(&*linux_platform().1, descendant).is_some_and(ProcessState::is_alive),
             "protected {name} was killed"
         );
-        // Test cleanup only.
         // SAFETY: plain kill(2) on a pid this test spawned.
         unsafe { libc::kill(descendant as libc::pid_t, libc::SIGKILL) };
         assert!(stopped(descendant));

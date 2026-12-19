@@ -1,6 +1,3 @@
-//! State and connection engine shared by the GPUI app and future frontends.
-//!
-
 use crate::backend::{
     self, AuthResult, Backend, BackendPreference, BackendSet, Details, GpclientStart, Snapshot,
 };
@@ -19,13 +16,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
-// If a cancelled auth worker never confirms exit, force Disconnected so the UI cannot stay stuck
-// on "Cancelling...".
+// A cancelled auth worker that never confirms exit would leave the UI stuck on "Cancelling...".
 const AUTH_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
-// A drop noticed this soon after resume counts as caused by the suspend.
 const RESUME_RECONNECT_WINDOW: Duration = Duration::from_secs(120);
 
-/// Everything a frontend needs to render the current state.
 #[derive(Debug, Clone)]
 pub struct EngineSnapshot {
     pub state: VpnState,
@@ -36,42 +30,31 @@ pub struct EngineSnapshot {
     pub portal: String,
     pub mode: ConnectMode,
     pub gateway: String,
-    /// Gateway chosen for portal mode; empty means auto select.
     pub selected_gateway: String,
     pub client_os: ClientOs,
     pub username: String,
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
-    // Offer Disconnect even when the visible state is Error while a child is still tracked.
+    // Offer Disconnect even in Error while a child is still tracked.
     pub has_child: bool,
-    /// True after cancellation of an in-flight authentication has been requested and until the worker confirms that the auth process exited or the engine resets/starts a new authentication.
     pub auth_cancelling: bool,
-    /// When the gateway ends the current session, if the backend reports it.
     pub session_expires_at: Option<SystemTime>,
-    /// Pending reconnect (user recovery action or auto-reconnect backoff).
     pub reconnect: Option<ReconnectStatus>,
-    /// Gateways seen for this portal.
     pub known_gateways: Vec<GatewayInfo>,
-    /// Whether the active backend can connect to a chosen gateway.
     pub can_switch_gateway: bool,
-    /// Whether the active backend owns sign-in caches portalis can clear.
     pub can_clear_credentials: bool,
 }
 
-/// A reconnect the engine will start on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReconnectStatus {
     pub reason: ReconnectReason,
-    /// 1-based auto-reconnect attempt; 0 for user-requested reconnects.
     pub attempt: u32,
     pub max_attempts: u32,
-    /// When the attempt starts; `None` while the old tunnel is still being torn down.
     pub at: Option<Instant>,
 }
 
 impl EngineSnapshot {
-    /// Snapshot for a freshly loaded config, before the first refresh.
     pub fn from_config(config: &Config, preference: BackendPreference, backend: Backend) -> Self {
         let state = if backend == Backend::None {
             VpnState::NoBackend
@@ -103,7 +86,6 @@ impl EngineSnapshot {
         }
     }
 
-    /// Pure mapping from a backend snapshot; used by [`Engine::refresh`] and directly by tests that cannot rely on a host backend.
     pub fn from_client_snapshot(
         config: &Config,
         preference: BackendPreference,
@@ -164,7 +146,6 @@ fn active_profile_name(config: &Config) -> String {
         .unwrap_or_default()
 }
 
-/// Why the free backend needs a sudo password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SudoPurpose {
     Connect,
@@ -184,14 +165,12 @@ impl From<SudoAction> for SudoPurpose {
     fn from(action: SudoAction) -> Self {
         match action {
             SudoAction::Connect => Self::Connect,
-            // The GPUI app has no quit-time prompt; a pending quit is handled
-            // as a disconnect.
+            // No quit-time prompt exists, so a pending quit is handled as a disconnect.
             SudoAction::Disconnect | SudoAction::Quit => Self::Disconnect,
         }
     }
 }
 
-/// One queued change for the frontend. Drained with [`Engine::take_events`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineEvent {
     AuthStarted,
@@ -202,11 +181,9 @@ pub enum EngineEvent {
     Connected,
     Disconnected,
     Error(String),
-    /// The password prompt rejected the credentials (or could not validate them). It belongs to the
-    /// open sudo prompt, so frontends must not surface it as a connection error.
+    // Belongs to the open sudo prompt, not a connection error.
     SudoAuthFailed(String),
-    /// The user asked for a teardown (disconnect, cancel, retry, gateway switch, clear
-    /// credentials), so the tunnel going down is expected and must not be reported as a loss.
+    // Expected teardown requested by the user, not a tunnel loss.
     UserStop,
     Log(String),
     StateChanged(VpnState),
@@ -263,7 +240,6 @@ enum WorkerMessage {
     OfficialDisconnect(u64, Result<Vec<String>, String>),
 }
 
-/// Owner of the config, the latest backend snapshot and the connection actions.
 pub struct Engine {
     config: Config,
     preference: BackendPreference,
@@ -296,8 +272,7 @@ impl fmt::Debug for Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        // Do not leave a gpauth/globalprotect worker running with no frontend
-        // to report to. The child tunnel is terminated by ChildGuard on drop.
+        // Do not leave a worker running with no frontend to report to.
         let _ = self.connection.cancel_auth();
         let _ = self.connection.cancel_sudo();
     }
@@ -331,8 +306,7 @@ impl Engine {
         }
     }
 
-    // The poll is reconciled with local actions so a stale poll cannot regress
-    // WaitingBrowser/WaitingSudo/Connecting/Disconnecting.
+    // Reconcile polls with local actions so a stale poll cannot regress an active phase.
     pub fn refresh(&mut self) {
         self.pump();
         let snapshot = self.backends.snapshot(self.preference);
@@ -340,7 +314,6 @@ impl Engine {
         self.refresh_session_details();
     }
 
-    /// Latest snapshot; cheap to clone for UI state.
     pub fn snapshot(&self) -> &EngineSnapshot {
         &self.snapshot
     }
@@ -366,8 +339,6 @@ impl Engine {
             self.push_log("already connected or busy");
             return;
         }
-        // A fresh user connect starts a new session: forget any pending
-        // reconnect, backoff counter and switched gateway.
         self.lifecycle.after_teardown = None;
         self.lifecycle.scheduled = None;
         self.lifecycle.attempt = 0;
@@ -394,8 +365,7 @@ impl Engine {
             self.push_log("already connecting or disconnecting");
             return;
         }
-        // UserStop only marks a teardown that actually starts, and must precede
-        // its Disconnecting transition.
+        // UserStop must precede the Disconnecting transition.
         match self.backend {
             Backend::Gpclient => {
                 self.events.push_back(EngineEvent::UserStop);
@@ -411,10 +381,8 @@ impl Engine {
         }
     }
 
-    /// Cancel an in-flight browser/SAML authentication, a pending sudo prompt or an in-progress tunnel startup.
     pub fn cancel_auth(&mut self) {
-        // A user cancel always wins over any pending or future reconnect; the
-        // cancellation paths below are unchanged.
+        // A user cancel always wins over a pending or future reconnect.
         self.disarm_reconnect();
         if self.connection.sudo_action().is_some() {
             self.connection.cancel_sudo();
@@ -426,7 +394,7 @@ impl Engine {
             return;
         }
         if self.password_pending.take().is_some() {
-            // No worker owns this auth phase yet, so finish cancellation immediately.
+            // No worker owns this phase yet, so finish cancellation immediately.
             let _ = self.connection.cancel_auth();
             let _ = self.connection.auth_cancelled();
             self.pending_connect_target = None;
@@ -437,8 +405,7 @@ impl Engine {
             return;
         }
         if self.connection.auth_cancel_reason().is_some() {
-            // Cancellation is already in flight. Keep the snapshot flag
-            // coherent without logging or transitioning a second time.
+            // Already cancelling: only resync the snapshot flag.
             if self.snapshot.auth_cancelling != self.connection.is_auth_cancelling() {
                 self.sync_state();
             }
@@ -477,9 +444,7 @@ impl Engine {
                 self.password_pending = None;
                 match self.backend {
                     Backend::Gpclient => {
-                        // Remember the verified tunnel process before asking
-                        // the backend to disconnect so stale polls for it
-                        // cannot bounce the UI back to Connecting.
+                        // Remember the tunnel process so stale polls cannot bounce back to Connecting.
                         self.connection.suppress_stale_polls();
                         self.push_log("Cancelling connection...");
                         self.start_gpclient_disconnect();
@@ -517,7 +482,6 @@ impl Engine {
         self.sync_state();
     }
 
-    // The password is zeroed after `sudo -S -v` finishes; the engine never stores it.
     pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.connection.sudo_action().is_none() {
@@ -550,8 +514,7 @@ impl Engine {
         Ok(())
     }
 
-    // `--passwd-on-stdin` reuses the cookie handoff through AuthResult; the
-    // password is zeroed as soon as the engine finishes with it.
+    // Reuses the cookie handoff through AuthResult so the password is zeroed with it.
     pub fn submit_vpn_password(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.password_pending.is_none() {
@@ -596,14 +559,12 @@ impl Engine {
         Ok(())
     }
 
-    /// Process worker results and return every queued event.
     pub fn take_events(&mut self) -> Vec<EngineEvent> {
         self.pump();
         self.events.drain(..).collect()
     }
 
-    // An active connection keeps its state and tracked child so editing settings cannot silently
-    // kill a tunnel.
+    // Keep the active connection's state and child so editing settings cannot kill a tunnel.
     pub fn replace_config(&mut self, config: Config) {
         let previous_state = self.snapshot.state;
         let active = self.connection.is_active() || self.connection.has_child();
@@ -825,8 +786,7 @@ impl Engine {
                     self.push_log(format!("gpclient: {line}"));
                 }
                 if exit.needs_sudo {
-                    // The cookie was consumed by the failed start, but this
-                    // function still owns it. Keep it for the sudo retry.
+                    // This function still owns the cookie after the failed start. Keep it for the sudo retry.
                     self.push_log("gpclient exited immediately. sudo needs the password again");
                     self.sudo_inflight = None;
                     self.begin_sudo_connect(cookie);
@@ -930,9 +890,7 @@ impl Engine {
                 }
             }
             WorkerMessage::SudoAuth(epoch, result) => {
-                // Only the attempt that is still inflight may clear the
-                // spinner; a late reply from a cancelled attempt must not
-                // unlock a newer submission.
+                // A late reply from a cancelled attempt must not unlock a newer submission.
                 if self.sudo_inflight == Some(epoch) {
                     self.sudo_inflight = None;
                 }
@@ -1046,9 +1004,7 @@ impl Engine {
 
         let mut mapped =
             EngineSnapshot::from_client_snapshot(&self.config, self.preference, &snapshot);
-        // Reconcile polling errors separately from local operation errors. A
-        // successful poll clears only the error it published itself; a
-        // connect/disconnect failure stays until the user retries.
+        // A successful poll clears only the error it published itself, never a local failure.
         let poll_error_shown = previous_poll_error.is_some()
             && previous_error.as_deref() == previous_poll_error.as_deref();
         match snapshot.error {
@@ -1172,8 +1128,7 @@ impl Engine {
         }
 
         if succeeded && self.backend == Backend::Official {
-            // The connect command completed just as cancellation was
-            // requested. Tear the tunnel down before leaving it behind.
+            // Connect completed as cancellation arrived. Tear the tunnel down.
             self.start_official_disconnect();
         }
     }
@@ -1208,7 +1163,6 @@ impl Engine {
         self.request_reconnect(ReconnectReason::Retry, gateway);
     }
 
-    /// Reconnect directly to `gateway` (gpclient `--as-gateway`).
     pub fn switch_gateway(&mut self, gateway: &str) {
         if self.backend != Backend::Gpclient {
             let message = "switching gateways needs the gpclient backend".to_string();
@@ -1224,14 +1178,12 @@ impl Engine {
         self.request_reconnect(ReconnectReason::SwitchGateway, Some(host));
     }
 
-    // No backend can extend in place, so this re-authenticates (brief downtime).
+    // No backend can extend in place, so extend re-authenticates.
     pub fn extend_session(&mut self) {
         let gateway = self.lifecycle.gateway_override.clone();
         self.request_reconnect(ReconnectReason::ExtendSession, gateway);
     }
 
-    // Frontends must confirm with the user first.
-    /// Remove the active backend's cached sign-in data and any cookie this engine still holds for a pending sudo step.
     pub fn clear_credentials(&mut self) -> Result<CredentialClearReport, String> {
         if self.connection.sudo_action() == Some(SudoAction::Connect) {
             self.connection.cancel_sudo();
@@ -1276,7 +1228,6 @@ impl Engine {
         }
     }
 
-    /// [`Engine::clear_credentials`], then [`Engine::retry`] when clearing succeeded.
     pub fn clear_credentials_and_retry(&mut self) {
         if self.clear_credentials().is_ok() {
             let gateway = self.lifecycle.gateway_override.clone();
@@ -1284,7 +1235,6 @@ impl Engine {
         }
     }
 
-    /// Drop any pending reconnect and stop auto-reconnecting this session.
     pub fn cancel_reconnect(&mut self) {
         self.disarm_reconnect();
     }
@@ -1430,7 +1380,6 @@ impl Engine {
 
     fn lifecycle_transition(&mut self, previous: VpnState, state: VpnState) {
         if previous == VpnState::Connected || state == VpnState::Connected {
-            // A new or ended tunnel: forget the old lifetime and warnings.
             self.lifecycle.session = None;
             self.lifecycle.warned = None;
         }
@@ -1530,8 +1479,7 @@ impl Engine {
         });
     }
 
-    // The lifetime is only trusted for a tunnel this engine owns, so a stale log from another run
-    // cannot invent an expiry.
+    // Only trust the lifetime for a tunnel this engine owns, so another run's log cannot invent an expiry.
     fn refresh_session_details(&mut self) {
         let state = self.connection.state();
         let backend = match self.backend {

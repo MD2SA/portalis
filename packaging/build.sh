@@ -2,22 +2,27 @@
 #
 # build.sh - build and test the distribution packages in containers.
 #
-# Usage: packaging/build.sh [--no-test] [--no-image] [STEP...]
+# Usage: packaging/build.sh [--no-test] [--no-image] [--only LIST] [--list] [STEP...]
 #
 # Steps (default: build test):
 #   build      build the builder image (Debian stable + rustup) and produce the
 #              tarball, .deb, .rpm and SHA256SUMS in target/packages/
-#   test       install each artifact in clean containers:
-#                .deb     debian:stable-slim, ubuntu:24.04, ubuntu:26.04
-#                .rpm     fedora:latest, opensuse/tumbleweed, opensuse/leap:16.0
-#                tarball  debian:stable-slim, fedora:latest
+#   test       install each artifact in clean containers across the distribution
+#              matrix (deb on Debian/Ubuntu/Linux Mint, rpm on Fedora/openSUSE/
+#              Rocky, tarball on Debian/Fedora/Arch/Void/Alpine). Targets marked
+#              expected-unsupported are reported as XFAIL instead of FAIL.
+#   smoke      install the artifact plus sway + Mesa lavapipe in clean containers
+#              and start `portalis --settings` against a headless compositor
+#              (Wayland; an X11 attempt with Xvfb is informational)
 #   arch       build packaging/arch/PKGBUILD from a `git archive` of HEAD in an
 #              archlinux container, then namcap and pacman -U the result
 #
 # Options:
 #   --no-test    same as giving only `build`
 #   --no-image   reuse the existing builder image
-#   --only LIST  limit `test` to comma-separated targets, e.g. deb:debian,rpm:fedora
+#   --only LIST  limit `test`/`smoke` to comma-separated targets, e.g.
+#                deb:debian,rpm:fedora,tarball:arch
+#   --list       print the install-test and smoke matrices and exit
 #
 # Environment: CONTAINER_RUNTIME (podman|docker; auto-detected).
 # Cargo downloads and build output are cached in the gp-packaging-cargo-home
@@ -33,19 +38,21 @@ BUILDER=localhost/gp-packaging-builder
 STEPS=()
 BUILD_IMAGE=1
 ONLY=""
+LIST=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
     --no-test) STEPS=(build) ;;
     --no-image) BUILD_IMAGE=0 ;;
+    --list) LIST=1 ;;
     --only)
         ONLY="${2:?--only needs a list}"
         shift
         ;;
     -h | --help)
-        sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
         exit 0
         ;;
-    build | test | arch) STEPS+=("$1") ;;
+    build | test | smoke | arch) STEPS+=("$1") ;;
     *)
         echo "unknown argument: $1 (try --help)" >&2
         exit 2
@@ -53,6 +60,82 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+# format:name:image (optionally :expected-unsupported)
+TEST_TARGETS=(
+    deb:debian:docker.io/library/debian:stable-slim
+    deb:debian-oldstable:docker.io/library/debian:oldstable-slim
+    deb:debian-testing:docker.io/library/debian:testing-slim
+    deb:ubuntu-22.04:docker.io/library/ubuntu:22.04
+    deb:ubuntu-24.04:docker.io/library/ubuntu:24.04
+    deb:ubuntu-26.04:docker.io/library/ubuntu:26.04
+    deb:linuxmint-22:docker.io/linuxmintd/mint22-amd64:latest
+    rpm:fedora:registry.fedoraproject.org/fedora:latest
+    rpm:fedora-44:registry.fedoraproject.org/fedora:44
+    rpm:tumbleweed:registry.opensuse.org/opensuse/tumbleweed:latest
+    rpm:leap-16:registry.opensuse.org/opensuse/leap:16.0
+    rpm:rocky-9:docker.io/library/rockylinux:9
+    rpm:rocky-10:docker.io/library/rockylinux:10
+    tarball:debian:docker.io/library/debian:stable-slim
+    tarball:fedora:registry.fedoraproject.org/fedora:latest
+    tarball:arch:docker.io/library/archlinux:latest
+    tarball:void-glibc:ghcr.io/void-linux/void-glibc-full:latest
+    tarball:alpine:docker.io/library/alpine:latest:expected-unsupported
+)
+
+SMOKE_TARGETS=(
+    deb:debian:docker.io/library/debian:stable-slim
+    rpm:fedora:registry.fedoraproject.org/fedora:latest
+    tarball:debian:docker.io/library/debian:stable-slim
+)
+
+expected_reason() {
+    case "$1" in
+    tarball:alpine) printf '%s' 'musl libc: prebuilt binary links against glibc' ;;
+    *) printf '%s' 'expected unsupported' ;;
+    esac
+}
+
+parse_target() {
+    local rest="${1#*:}" image_part
+    T_FORMAT="${1%%:*}"
+    T_NAME="${rest%%:*}"
+    image_part="${rest#*:}"
+    T_EXPECTED=0
+    case "$image_part" in
+    *:expected-unsupported)
+        T_EXPECTED=1
+        T_IMAGE="${image_part%:expected-unsupported}"
+        ;;
+    *) T_IMAGE="$image_part" ;;
+    esac
+    T_ID="$T_FORMAT:$T_NAME"
+}
+
+print_matrix() {
+    local entry
+    printf 'Install test targets (format:name:image):\n'
+    for entry in "${TEST_TARGETS[@]}"; do
+        parse_target "$entry"
+        if [ "$T_EXPECTED" -eq 1 ]; then
+            printf '  %-8s %-18s %-58s [expected-unsupported: %s]\n' \
+                "$T_FORMAT" "$T_NAME" "$T_IMAGE" "$(expected_reason "$T_ID")"
+        else
+            printf '  %-8s %-18s %s\n' "$T_FORMAT" "$T_NAME" "$T_IMAGE"
+        fi
+    done
+    printf '\nSmoke test targets (format:name:image):\n'
+    for entry in "${SMOKE_TARGETS[@]}"; do
+        parse_target "$entry"
+        printf '  %-8s %-18s %s\n' "$T_FORMAT" "$T_NAME" "$T_IMAGE"
+    done
+}
+
+if [ "$LIST" -eq 1 ]; then
+    print_matrix
+    exit 0
+fi
+
 [ "${#STEPS[@]}" -gt 0 ] || STEPS=(build test)
 
 RT="${CONTAINER_RUNTIME:-}"
@@ -87,46 +170,131 @@ step_build() {
         "$BUILDER" bash /src/packaging/build-artifacts.sh /out
 }
 
-# format:name:image
-TEST_TARGETS=(
-    deb:debian:docker.io/library/debian:stable-slim
-    deb:ubuntu-24.04:docker.io/library/ubuntu:24.04
-    deb:ubuntu-26.04:docker.io/library/ubuntu:26.04
-    rpm:fedora:registry.fedoraproject.org/fedora:latest
-    rpm:tumbleweed:registry.opensuse.org/opensuse/tumbleweed:latest
-    rpm:leap-16:registry.opensuse.org/opensuse/leap:16.0
-    tarball:debian:docker.io/library/debian:stable-slim
-    tarball:fedora:registry.fedoraproject.org/fedora:latest
-)
-
 step_test() {
-    local results=() entry format name image status
+    local results=() entry format name image status ok id log_file detail
+    local fail_line glibc_line summary
     [ -d "$OUT" ] || {
         echo "no $OUT; run the build step first" >&2
         exit 1
     }
+    mkdir -p "$ROOT/target/test-logs"
     for entry in "${TEST_TARGETS[@]}"; do
-        format="${entry%%:*}"
-        name="${entry#*:}"
-        image="${name#*:}"
-        name="${name%%:*}"
-        if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$format:$name,"* ]]; then
+        parse_target "$entry"
+        format="$T_FORMAT"
+        name="$T_NAME"
+        image="$T_IMAGE"
+        id="$T_ID"
+        if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$id,"* ]]; then
             continue
         fi
         log "test $format on $name ($image)"
+        log_file="$ROOT/target/test-logs/$format-$name.log"
         if "$RT" run --rm \
             -v "$OUT:/artifacts:ro" \
             -v "$HERE/test-install.sh:/test-install.sh:ro" \
-            "$image" bash /test-install.sh "$format" /artifacts; then
+            "$image" sh -c '
+                if ! command -v bash >/dev/null 2>&1; then
+                    if command -v apk >/dev/null 2>&1; then
+                        apk add --no-cache bash >/dev/null
+                    elif command -v xbps-install >/dev/null 2>&1; then
+                        xbps-install -Sy -y bash >/dev/null
+                    fi
+                fi
+                exec bash /test-install.sh "$@"
+            ' _ "$format" /artifacts 2>&1 | tee "$log_file"; then
+            ok=1
+        else
+            ok=0
+        fi
+        detail=""
+        if [ "$ok" -eq 1 ]; then
+            if [ "$T_EXPECTED" -eq 1 ]; then
+                status=XPASS
+                detail="unexpectedly passed; remove expected-unsupported marker"
+            else
+                status=PASS
+            fi
+        else
+            if [ "$T_EXPECTED" -eq 1 ]; then
+                status=XFAIL
+                detail="$(expected_reason "$id")"
+            else
+                status=FAIL
+                fail_line="$(grep -m1 '^FAIL ' "$log_file" 2>/dev/null | sed 's/^FAIL //' || true)"
+                glibc_line="$(grep -m1 '^glibc: ' "$log_file" 2>/dev/null | sed 's/^glibc: //' || true)"
+                detail="glibc=${glibc_line:-unknown}: ${fail_line:-container exited non-zero}"
+            fi
+        fi
+        results+=("$(printf '%-8s %-18s %-5s %s' "$format" "$name" "$status" "$detail")")
+    done
+    summary="$OUT/install-summary.txt"
+    {
+        log "install test summary"
+        if [ "${#results[@]}" -eq 0 ]; then
+            echo "no test targets matched --only $ONLY"
+        else
+            printf '%s\n' "${results[@]}"
+        fi
+    } | tee "$summary"
+    case "${results[*]:-}" in *FAIL* | *XPASS*) return 1 ;; esac
+    return 0
+}
+
+step_smoke() {
+    local results=() entry format name image status ok id log_file detail fail_line summary
+    [ -d "$OUT" ] || {
+        echo "no $OUT; run the build step first" >&2
+        exit 1
+    }
+    mkdir -p "$ROOT/target/smoke-logs"
+    for entry in "${SMOKE_TARGETS[@]}"; do
+        parse_target "$entry"
+        format="$T_FORMAT"
+        name="$T_NAME"
+        image="$T_IMAGE"
+        id="$T_ID"
+        if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$id,"* ]]; then
+            continue
+        fi
+        log "smoke $format on $name ($image)"
+        log_file="$ROOT/target/smoke-logs/$format-$name.log"
+        if "$RT" run --rm \
+            -v "$OUT:/artifacts:rw" \
+            -v "$HERE/tests/gui-smoke.sh:/gui-smoke.sh:ro" \
+            "$image" sh -c '
+                if ! command -v bash >/dev/null 2>&1; then
+                    if command -v apk >/dev/null 2>&1; then
+                        apk add --no-cache bash >/dev/null
+                    elif command -v xbps-install >/dev/null 2>&1; then
+                        xbps-install -Sy -y bash >/dev/null
+                    fi
+                fi
+                exec bash /gui-smoke.sh "$@"
+            ' _ "$format" /artifacts "$format-$name" 2>&1 | tee "$log_file"; then
+            ok=1
+        else
+            ok=0
+        fi
+        detail=""
+        if [ "$ok" -eq 1 ]; then
             status=PASS
         else
             status=FAIL
+            fail_line="$(grep -m1 '^FAIL ' "$log_file" 2>/dev/null | sed 's/^FAIL //' || true)"
+            detail="${fail_line:-container exited non-zero}"
         fi
-        results+=("$(printf '%-8s %-14s %s' "$format" "$name" "$status")")
+        results+=("$(printf '%-8s %-18s %-5s %s' "$format" "$name" "$status" "$detail")")
     done
-    log "install test summary"
-    printf '%s\n' "${results[@]}"
-    case "${results[*]}" in *FAIL*) return 1 ;; esac
+    summary="$OUT/smoke-summary.txt"
+    {
+        log "smoke test summary"
+        if [ "${#results[@]}" -eq 0 ]; then
+            echo "no smoke targets matched --only $ONLY"
+        else
+            printf '%s\n' "${results[@]}"
+        fi
+    } | tee "$summary"
+    case "${results[*]:-}" in *FAIL*) return 1 ;; esac
     return 0
 }
 

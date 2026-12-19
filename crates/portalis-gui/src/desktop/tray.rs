@@ -214,7 +214,6 @@ impl ksni::Tray for GpTray {
             .into(),
             StandardItem {
                 label: "Quit".to_string(),
-                icon_name: "application-exit".to_string(),
                 activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::Quit)),
                 ..Default::default()
             }
@@ -532,6 +531,47 @@ mod tests {
                 TrayCommand::ShowWindow,
             ]
         );
+    }
+
+    fn assert_no_menu_icons<T>(items: &[MenuItem<T>]) {
+        for item in items {
+            match item {
+                MenuItem::Standard(item) => {
+                    assert!(item.icon_name.is_empty(), "{}", item.label);
+                    assert!(item.icon_data.is_empty(), "{}", item.label);
+                }
+                MenuItem::Separator => {}
+                MenuItem::Checkmark(item) => {
+                    assert!(item.icon_name.is_empty(), "{}", item.label);
+                    assert!(item.icon_data.is_empty(), "{}", item.label);
+                }
+                MenuItem::SubMenu(item) => {
+                    assert!(item.icon_name.is_empty(), "{}", item.label);
+                    assert!(item.icon_data.is_empty(), "{}", item.label);
+                    assert_no_menu_icons(&item.submenu);
+                }
+                MenuItem::RadioGroup(group) => {
+                    for option in &group.options {
+                        assert!(option.icon_name.is_empty(), "{}", option.label);
+                        assert!(option.icon_data.is_empty(), "{}", option.label);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn menu_items_never_carry_icons() {
+        let (tray, _rx) = tray(TrayModel {
+            state: VpnState::Disconnected,
+            primary_label: "Connect",
+            primary_enabled: true,
+            profiles: vec!["work".to_string(), "lab".to_string()],
+            active_profile: Some("lab".to_string()),
+            profiles_enabled: true,
+            target: "vpn.example.com".to_string(),
+        });
+        assert_no_menu_icons(&tray.menu());
     }
 
     #[test]

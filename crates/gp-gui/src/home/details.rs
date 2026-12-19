@@ -358,24 +358,118 @@ impl HomeView {
     }
 
     pub(super) fn details_sheet(&self, cx: &mut Context<Self>) -> Div {
-        let error = self.snapshot.error.clone();
+        let error = self.snapshot.error.as_deref();
         let has_error = error.is_some();
         let (logs, has_logs) = {
             let store = self.logs.read(cx);
             (store.text(), !store.is_empty())
         };
         let feedback = self.details_feedback.clone();
-        let state = self.state();
-        let tone = if state == VpnState::Error {
+        let tone = if self.state() == VpnState::Error {
             theme::error()
         } else {
             theme::warning()
         };
 
-        let tunnel = div()
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::bg().alpha(0.66))
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .child(
+                div()
+                    .w(px(332.0))
+                    .h(px(462.0))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .shadow(ui::modal_shadow())
+                    .child(self.details_header(has_error, cx))
+                    .when_some(feedback, |this, feedback| {
+                        this.child(
+                            div()
+                                .px(px(14.0))
+                                .py(px(7.0))
+                                .border_b_1()
+                                .border_color(theme::divider())
+                                .bg(theme::success_soft())
+                                .text_size(px(9.5))
+                                .text_color(theme::success())
+                                .child(feedback),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("details-scroll")
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .overflow_y_scroll()
+                            .scrollbar_width(px(6.0))
+                            .p(px(12.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(11.0))
+                            .child(details_section(
+                                "Error",
+                                error_detail_body(error, has_error, tone),
+                            ))
+                            .child(details_section("Recovery", self.recovery_actions(cx)))
+                            .child(details_section("Tunnel", self.details_tunnel()))
+                            .child(details_section(
+                                "Engine log",
+                                Self::details_log_body(logs, has_logs, cx),
+                            )),
+                    )
+                    .child(details_footer()),
+            )
+    }
+
+    fn details_header(&self, has_error: bool, cx: &mut Context<Self>) -> Div {
+        div()
+            .h(px(44.0))
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .border_b_1()
+            .border_color(theme::divider())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(12.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Connection details"),
+            )
+            .child(Self::copy_button(
+                "details-copy-error",
+                "Copy error",
+                24.0,
+                has_error,
+                HomeView::copy_error,
+                cx,
+            ))
+            .child(ui::close_button("details-close", cx, |this, _, cx| {
+                this.details_open = false;
+                this.details_feedback = None;
+                cx.notify();
+            }))
+    }
+
+    fn details_tunnel(&self) -> Div {
+        div()
             .flex()
             .flex_col()
-            .child(details_row("State", state.label().to_string()))
+            .child(details_row("State", self.state().label().to_string()))
             .child(details_row("Backend", self.backend_summary()))
             .child(details_row("Profile", self.profile_display()))
             .child(details_row(
@@ -412,151 +506,66 @@ impl HomeView {
                 } else {
                     "No".to_string()
                 },
-            ));
+            ))
+    }
 
+    fn details_log_body(logs: String, has_logs: bool, cx: &mut Context<Self>) -> Div {
         div()
-            .absolute()
-            .inset_0()
-            .occlude()
             .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme::bg().alpha(0.66))
-            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .flex_col()
+            .gap(px(7.0))
             .child(
                 div()
-                    .w(px(332.0))
-                    .h(px(462.0))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::surface())
-                    .shadow(ui::modal_shadow())
-                    .child(
-                        div()
-                            .h(px(44.0))
-                            .px(px(14.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .border_b_1()
-                            .border_color(theme::divider())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Connection details"),
-                            )
-                            .child(Self::copy_button(
-                                "details-copy-error",
-                                "Copy error",
-                                24.0,
-                                has_error,
-                                HomeView::copy_error,
-                                cx,
-                            ))
-                            .child(ui::close_button("details-close", cx, |this, _, cx| {
-                                this.details_open = false;
-                                this.details_feedback = None;
-                                cx.notify();
-                            })),
-                    )
-                    .when_some(feedback, |this, feedback| {
-                        this.child(
-                            div()
-                                .px(px(14.0))
-                                .py(px(7.0))
-                                .border_b_1()
-                                .border_color(theme::divider())
-                                .bg(theme::success_soft())
-                                .text_size(px(9.5))
-                                .text_color(theme::success())
-                                .child(feedback),
-                        )
+                    .text_size(px(9.0))
+                    .line_height(px(13.0))
+                    .text_color(if has_logs {
+                        theme::text()
+                    } else {
+                        theme::muted()
                     })
-                    .child(
-                        div()
-                            .id("details-scroll")
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .min_w(px(0.0))
-                            .overflow_y_scroll()
-                            .scrollbar_width(px(6.0))
-                            .p(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(11.0))
-                            .child(details_section(
-                                "Error",
-                                div()
-                                    .text_size(px(10.0))
-                                    .line_height(px(15.0))
-                                    .text_color(if has_error { tone } else { theme::muted() })
-                                    .child(
-                                        error
-                                            .clone()
-                                            .unwrap_or_else(|| "No error recorded".to_string()),
-                                    ),
-                            ))
-                            .child(details_section("Recovery", self.recovery_actions(cx)))
-                            .child(details_section("Tunnel", tunnel))
-                            .child(details_section(
-                                "Engine log",
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(7.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(9.0))
-                                            .line_height(px(13.0))
-                                            .text_color(if has_logs {
-                                                theme::text()
-                                            } else {
-                                                theme::muted()
-                                            })
-                                            .child(if has_logs {
-                                                logs
-                                            } else {
-                                                "No engine events buffered yet".to_string()
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .child(Self::copy_button(
-                                                "details-copy-logs",
-                                                "Copy logs",
-                                                26.0,
-                                                has_logs,
-                                                HomeView::copy_logs,
-                                                cx,
-                                            ))
-                                            .child(Self::view_logs_button("details-view-logs", cx)),
-                                    ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .h(px(30.0))
-                            .px(px(14.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_t_1()
-                            .border_color(theme::divider())
-                            .text_size(px(9.0))
-                            .text_color(theme::muted())
-                            .child("Scroll for the full log")
-                            .child("Esc closes"),
-                    ),
+                    .child(if has_logs {
+                        logs
+                    } else {
+                        "No engine events buffered yet".to_string()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::copy_button(
+                        "details-copy-logs",
+                        "Copy logs",
+                        26.0,
+                        has_logs,
+                        HomeView::copy_logs,
+                        cx,
+                    ))
+                    .child(Self::view_logs_button("details-view-logs", cx)),
             )
     }
+}
+
+fn error_detail_body(error: Option<&str>, has_error: bool, tone: Hsla) -> Div {
+    div()
+        .text_size(px(10.0))
+        .line_height(px(15.0))
+        .text_color(if has_error { tone } else { theme::muted() })
+        .child(error.unwrap_or("No error recorded").to_string())
+}
+
+fn details_footer() -> Div {
+    div()
+        .h(px(30.0))
+        .px(px(14.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t_1()
+        .border_color(theme::divider())
+        .text_size(px(9.0))
+        .text_color(theme::muted())
+        .child("Scroll for the full log")
+        .child("Esc closes")
 }

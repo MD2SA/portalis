@@ -22,7 +22,7 @@ const WORKER_PUMP_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What the primary button should send to the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PrimaryCommand {
+enum PrimaryCommand {
     Connect,
     Disconnect,
     CancelAuth,
@@ -30,16 +30,16 @@ pub enum PrimaryCommand {
 
 /// Presentation and command mapping for the current connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PrimaryAction {
-    pub command: Option<PrimaryCommand>,
-    pub label: &'static str,
-    pub enabled: bool,
+struct PrimaryAction {
+    command: Option<PrimaryCommand>,
+    label: &'static str,
+    enabled: bool,
 }
 
 // A tracked child outlives a visible Error or stale Disconnected, so Disconnect must still be
 // offered instead of a second Connect.
 /// Pure state -> primary action mapping, kept separate for tests and so the click handler can never act on a stale label.
-pub fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -> PrimaryAction {
+fn primary_action(state: VpnState, has_child: bool, auth_cancelling: bool) -> PrimaryAction {
     match state {
         VpnState::Connected => PrimaryAction {
             command: Some(PrimaryCommand::Disconnect),
@@ -119,12 +119,12 @@ fn state_title_label_for(
 }
 
 /// Whether closing the Home window may leave a tunnel (or a connection operation that owns a child process) behind.
-pub fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
+fn quit_needs_confirmation(state: VpnState, has_child: bool) -> bool {
     has_child || state.is_active()
 }
 
 /// Live session details are useful once a tunnel exists, is being established or has failed.
-pub fn details_button_visible(state: VpnState) -> bool {
+fn details_button_visible(state: VpnState) -> bool {
     matches!(
         state,
         VpnState::Connected | VpnState::Connecting | VpnState::Error
@@ -132,12 +132,12 @@ pub fn details_button_visible(state: VpnState) -> bool {
 }
 
 /// The logs shortcut only makes sense while Home is showing a connection failure.
-pub fn view_logs_action_visible(state: VpnState) -> bool {
+fn view_logs_action_visible(state: VpnState) -> bool {
     state == VpnState::Error
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromptKind {
+enum PromptKind {
     Sudo,
     VpnPassword,
 }
@@ -145,12 +145,12 @@ pub enum PromptKind {
 // Deliberately not `Debug`: a derived formatter would print the password.
 /// The open sudo or VPN password prompt.
 #[derive(PartialEq, Eq)]
-pub struct SudoPrompt {
-    pub kind: PromptKind,
-    pub purpose: SudoPurpose,
-    pub password: String,
-    pub busy: bool,
-    pub error: Option<String>,
+struct SudoPrompt {
+    kind: PromptKind,
+    purpose: SudoPurpose,
+    password: String,
+    busy: bool,
+    error: Option<String>,
 }
 
 impl SudoPrompt {
@@ -186,7 +186,7 @@ impl Drop for SudoPrompt {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromptChange {
+enum PromptChange {
     None,
     Opened,
     Closed,
@@ -194,7 +194,7 @@ pub enum PromptChange {
 
 /// Visual severity for the floating Home failure notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotificationTone {
+enum NotificationTone {
     Error,
     Warning,
 }
@@ -210,10 +210,10 @@ impl NotificationTone {
 
 /// Compact, dismissible failure notice shown over Home content instead of taking permanent layout height inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HomeNotification {
-    pub tone: NotificationTone,
-    pub title: &'static str,
-    pub message: String,
+struct HomeNotification {
+    tone: NotificationTone,
+    title: &'static str,
+    message: String,
 }
 
 impl HomeNotification {
@@ -241,13 +241,13 @@ impl HomeNotification {
 
 /// Reducer for engine events that do not belong in the immutable snapshot:
 #[derive(Default)]
-pub struct HomeEvents {
-    pub prompt: Option<SudoPrompt>,
+struct HomeEvents {
+    prompt: Option<SudoPrompt>,
 }
 
 impl HomeEvents {
     /// Apply a worker update and report whether the sudo prompt appeared or disappeared because of it.
-    pub fn apply_update(
+    fn apply_update(
         &mut self,
         state: VpnState,
         sudo_purpose: Option<SudoPurpose>,
@@ -487,7 +487,7 @@ use menu::*;
 use notification_view::*;
 use quit::*;
 
-pub struct HomeView {
+pub(crate) struct HomeView {
     notices: crate::desktop::notify::NoticeTracker,
     store: Entity<ConfigStore>,
     logs: Entity<LogStore>,
@@ -521,7 +521,11 @@ pub struct HomeView {
 }
 
 impl HomeView {
-    pub fn new(store: Entity<ConfigStore>, logs: Entity<LogStore>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        store: Entity<ConfigStore>,
+        logs: Entity<LogStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (config, config_revision, initial_address) = {
             let store = store.read(cx);
             (

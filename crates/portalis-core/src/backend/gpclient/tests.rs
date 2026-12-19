@@ -521,6 +521,25 @@ fn parses_tun_addresses_fallback_helper() {
 }
 
 #[test]
+fn stale_lock_with_dead_pid_probes_disconnected() {
+    let dir = TempDir::new("gpclient-stale-lock");
+    let lock = lock_file(&dir, "gpclient.lock", 4242);
+    let network = FakeNetworkProbe::with_ipv4(Ipv4Addr::new(10, 8, 0, 2));
+    let backend = GpclientBackend::new(snapshot_platform(
+        &dir,
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(network),
+        EnvSnapshot::new(),
+    ))
+    .with_lock_candidates(vec![lock]);
+    let snapshot = backend.snapshot();
+    assert_eq!(snapshot.status, "Disconnected");
+    assert!(snapshot.details.ip.is_empty());
+    assert!(snapshot.error.is_none());
+    assert!(snapshot.tunnel_process.is_none());
+}
+
+#[test]
 fn snapshot_requires_verified_process_before_using_tun_ip() {
     let dir = TempDir::new("gpclient-snapshot-verified");
     let lock = lock_file(&dir, "gpclient.lock", 4242);

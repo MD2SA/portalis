@@ -70,7 +70,7 @@ pub(crate) fn helper_available_at(
         && find_pkexec(env, tools).is_some()
 }
 
-// Keeps stdin open as a control channel: `request_stop` sends "stop", and EOF means stop.
+// Stdin is the control channel: `request_stop` sends "stop" and closes it so the helper escalates.
 pub(crate) struct HelperChild {
     // Declared before `inner` so drop closes stdin (EOF) before reaping the child.
     stdin: Option<Box<dyn Write + Send>>,
@@ -113,7 +113,7 @@ impl ManagedChild for HelperChild {
     }
 
     fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        self.inner.take_stdin()
+        self.stdin.take()
     }
 
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
@@ -159,7 +159,10 @@ impl ManagedChild for HelperChild {
     }
 
     fn request_stop(&mut self) -> bool {
-        if self.send_control(b"stop\n") {
+        let sent = self.send_control(b"stop\n");
+        // EOF makes the helper escalate from SIGTERM to SIGKILL after its grace period.
+        self.stdin = None;
+        if sent {
             self.stop_deadline
                 .get_or_insert_with(|| Instant::now() + HELPER_STOP_GRACE);
             true

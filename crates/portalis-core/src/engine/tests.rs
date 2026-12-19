@@ -1995,3 +1995,31 @@ fn disconnect_without_a_backend_is_not_a_user_stop() {
     assert!(!events.contains(&EngineEvent::UserStop));
     assert!(!events.contains(&EngineEvent::StateChanged(VpnState::Disconnecting)));
 }
+
+#[test]
+fn disconnect_without_confirmation_reaches_disconnected_after_deadline() {
+    let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    gpclient.set_snapshot(client_snapshot("Connected", None));
+    engine.refresh();
+    assert_eq!(engine.snapshot().state, VpnState::Connected);
+    engine.take_events();
+
+    gpclient.set_gpclient_disconnect_result(Ok(()));
+    engine.disconnect();
+    assert_eq!(engine.snapshot().state, VpnState::Disconnecting);
+    let epoch = engine.connection.operation_epoch();
+
+    engine
+        .connection
+        .backdate_disconnect(DISCONNECT_TIMEOUT + Duration::from_millis(1));
+    engine.check_disconnect_timeout();
+
+    assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+    assert!(!engine.snapshot().has_child);
+    assert_ne!(engine.connection.operation_epoch(), epoch);
+    let events = engine.take_events();
+    assert!(events.contains(&EngineEvent::Disconnected));
+
+    engine.handle_worker(WorkerMessage::GpclientDisconnected(epoch, Ok(())));
+    assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+}

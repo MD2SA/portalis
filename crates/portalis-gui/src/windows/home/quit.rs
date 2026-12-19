@@ -1,7 +1,7 @@
 use super::*;
 
-// Waits so a tunnel is never dropped; on timeout it returns to the confirmation.
-const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+// Longer than the engine disconnect deadline, so a timed-out tunnel still finishes quitting.
+pub(super) const QUIT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct QuitPending {
@@ -10,14 +10,52 @@ pub(super) struct QuitPending {
     disconnect_sent: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QuitStep {
+    Wait,
+    CancelAuth,
+    Disconnect,
+    Finished,
+    TimedOut,
+}
+
 impl QuitPending {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             started: Instant::now(),
             cancel_sent: false,
             disconnect_sent: false,
         }
     }
+
+    fn timed_out(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.started) >= QUIT_DISCONNECT_TIMEOUT
+    }
+}
+
+pub(super) fn quit_step(
+    state: VpnState,
+    has_child: bool,
+    pending: &QuitPending,
+    now: Instant,
+) -> QuitStep {
+    if !state.is_active() && !has_child {
+        return QuitStep::Finished;
+    }
+    if pending.timed_out(now) {
+        return QuitStep::TimedOut;
+    }
+    if matches!(
+        state,
+        VpnState::WaitingBrowser | VpnState::WaitingSudo | VpnState::Connecting
+    ) {
+        if !pending.cancel_sent {
+            return QuitStep::CancelAuth;
+        }
+    } else if (state == VpnState::Connected || has_child) && !pending.disconnect_sent {
+        return QuitStep::Disconnect;
+    }
+    QuitStep::Wait
 }
 
 impl HomeView {
@@ -110,50 +148,46 @@ impl HomeView {
             }
         }
 
-        let state = self.snapshot.state;
-        let has_child = self.snapshot.has_child;
-        if !state.is_active() && !has_child {
-            self.quit_pending = None;
-            self.allow_quit = true;
-            return true;
-        }
-
-        let Some(pending) = self.quit_pending.as_ref() else {
+        let Some(pending) = self.quit_pending else {
             return false;
         };
-        if pending.started.elapsed() >= QUIT_DISCONNECT_TIMEOUT {
-            self.quit_pending = None;
-            self.quit_error = Some(
-                "The tunnel did not report Disconnected in time. Stay to keep trying, or quit anyway."
-                    .to_string(),
-            );
-            cx.notify();
-            return false;
-        }
-
-        let mut cancel = false;
-        let mut disconnect = false;
-        if let Some(pending) = self.quit_pending.as_mut() {
-            if matches!(
-                state,
-                VpnState::WaitingBrowser | VpnState::WaitingSudo | VpnState::Connecting
-            ) {
-                if !pending.cancel_sent {
+        let step = quit_step(
+            self.snapshot.state,
+            self.snapshot.has_child,
+            &pending,
+            Instant::now(),
+        );
+        match step {
+            QuitStep::Wait => false,
+            QuitStep::Finished => {
+                self.quit_pending = None;
+                self.allow_quit = true;
+                true
+            }
+            QuitStep::TimedOut => {
+                self.quit_pending = None;
+                self.quit_error = Some(
+                    "The tunnel did not report Disconnected in time. Stay to keep trying, or quit anyway."
+                        .to_string(),
+                );
+                cx.notify();
+                false
+            }
+            QuitStep::CancelAuth => {
+                if let Some(pending) = self.quit_pending.as_mut() {
                     pending.cancel_sent = true;
-                    cancel = true;
                 }
-            } else if (state == VpnState::Connected || has_child) && !pending.disconnect_sent {
-                pending.disconnect_sent = true;
-                disconnect = true;
+                self.worker.cancel_auth();
+                false
+            }
+            QuitStep::Disconnect => {
+                if let Some(pending) = self.quit_pending.as_mut() {
+                    pending.disconnect_sent = true;
+                }
+                self.worker.disconnect();
+                false
             }
         }
-        if cancel {
-            self.worker.cancel_auth();
-        }
-        if disconnect {
-            self.worker.disconnect();
-        }
-        false
     }
 
     // Sibling overlay so it wins over the sudo prompt.

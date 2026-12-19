@@ -93,6 +93,7 @@ pub struct Connection {
     auth_cancel_started: Option<Instant>,
     last_tunnel: Option<ProcessIdentity>,
     stop_suppression: Option<StopSuppression>,
+    disconnect_started: Option<Instant>,
     process_control: Arc<dyn ProcessControl>,
     process_inspector: Arc<dyn ProcessInspector>,
 }
@@ -119,6 +120,7 @@ impl Connection {
             auth_cancel_started: None,
             last_tunnel: None,
             stop_suppression: None,
+            disconnect_started: None,
             process_control,
             process_inspector,
         }
@@ -132,6 +134,7 @@ impl Connection {
         self.stop_suppression = None;
         self.last_tunnel = None;
         self.poll_error = None;
+        self.disconnect_started = None;
         self.terminate_child();
         self.phase = phase_for(initial);
     }
@@ -223,6 +226,7 @@ impl Connection {
         self.auth_cancel_started = None;
         self.stop_suppression = None;
         self.last_tunnel = None;
+        self.disconnect_started = None;
         let control = Arc::new(AuthControl::new());
         control.mark_worker();
         self.phase = Phase::Authenticating {
@@ -303,6 +307,7 @@ impl Connection {
         self.auth_cancel_started = None;
         self.stop_suppression = None;
         self.last_tunnel = None;
+        self.disconnect_started = None;
         let control = Arc::new(AuthControl::new());
         control.mark_worker();
         self.phase = Phase::OfficialConnecting {
@@ -315,11 +320,27 @@ impl Connection {
     pub(crate) fn begin_disconnect(&mut self) -> u64 {
         self.next_epoch();
         self.phase = Phase::Disconnecting;
+        self.disconnect_started = Some(Instant::now());
         self.operation_epoch
+    }
+
+    pub(crate) fn disconnect_elapsed(&self) -> Option<Duration> {
+        if !matches!(self.phase, Phase::Disconnecting) {
+            return None;
+        }
+        self.disconnect_started.map(|started| started.elapsed())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backdate_disconnect(&mut self, by: Duration) {
+        if let Some(started) = self.disconnect_started {
+            self.disconnect_started = Some(started.checked_sub(by).unwrap_or(started));
+        }
     }
 
     pub(crate) fn begin_waiting_sudo(&mut self, action: SudoAction, cookie: Option<String>) {
         self.next_epoch();
+        self.disconnect_started = None;
         self.phase = Phase::WaitingSudo { action, cookie };
     }
 
@@ -378,6 +399,7 @@ impl Connection {
         self.phase = Phase::Connecting;
         self.stop_suppression = None;
         self.last_tunnel = None;
+        self.disconnect_started = None;
         self.next_generation();
     }
 
@@ -399,12 +421,14 @@ impl Connection {
         } else {
             Phase::Failed
         };
+        self.disconnect_started = None;
         self.next_epoch();
         Some(CancelReport { survivors })
     }
 
     pub(crate) fn connected(&mut self) {
         self.phase = Phase::Connected;
+        self.disconnect_started = None;
         self.next_generation();
     }
 
@@ -413,13 +437,31 @@ impl Connection {
         let tracked = report.map(|report| report.tracked).unwrap_or_default();
         self.phase = Phase::Disconnected;
         self.auth_cancel_started = None;
+        self.disconnect_started = None;
         self.suppress_tunnels(tracked);
         self.next_generation();
+    }
+
+    pub(crate) fn force_disconnected(&mut self) {
+        let mut tracked = Vec::new();
+        if let Some(child) = self.child.as_mut() {
+            child.refresh_tracked();
+            tracked.extend(child.tracked.iter().copied());
+        }
+        if let Some(child) = self.child.take() {
+            child.force_stop();
+        }
+        self.phase = Phase::Disconnected;
+        self.auth_cancel_started = None;
+        self.disconnect_started = None;
+        self.suppress_tunnels(tracked);
+        self.next_epoch();
     }
 
     pub(crate) fn failed(&mut self) {
         // Keep the child tracked: the tunnel may still be alive after a failed disconnect.
         self.phase = Phase::Failed;
+        self.disconnect_started = None;
         self.next_generation();
     }
 

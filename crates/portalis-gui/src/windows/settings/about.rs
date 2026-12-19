@@ -58,10 +58,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(ui::PAGE_GAP))
             .child(identity_section(cx))
-            .child(license_section())
-            .child(legal_note())
             .child(built_with_section())
-            .child(website_link(cx))
     }
 }
 
@@ -189,56 +186,6 @@ fn identity_section(cx: &mut Context<SettingsView>) -> Div {
     )
 }
 
-fn license_section() -> Div {
-    ui::section(
-        "License",
-        "License and affiliation.",
-        vec![
-            ui::setting_row(
-                "MIT licence",
-                "portalis source is available under the MIT license.",
-                ui::read_only_value("MIT", 120.0),
-                false,
-            )
-            .into_any_element(),
-            ui::setting_row(
-                "Third-party notices",
-                "GPUI (Apache-2.0), Inter (SIL OFL) and Lucide (ISC).",
-                ui::read_only_value("Included", 120.0),
-                false,
-            )
-            .into_any_element(),
-            ui::setting_row(
-                "Affiliation",
-                "Unofficial community project. No activation needed.",
-                ui::read_only_value("Community project", 140.0),
-                true,
-            )
-            .into_any_element(),
-        ],
-    )
-}
-
-fn legal_note() -> Div {
-    div()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::border())
-        .bg(theme::surface())
-        .p(px(14.0))
-        .flex()
-        .items_start()
-        .gap(px(10.0))
-        .child(ui::icon("icons/scale.svg", 16.0, theme::muted()))
-        .child(
-            div()
-                .text_size(px(11.0))
-                .line_height(px(16.0))
-                .text_color(theme::muted())
-                .child("No licence key, trial or activation."),
-        )
-}
-
 fn built_with_section() -> Div {
     ui::section(
         "Built with",
@@ -267,21 +214,4 @@ fn built_with_section() -> Div {
             .into_any_element(),
         ],
     )
-}
-
-fn website_link(cx: &mut Context<SettingsView>) -> Stateful<Div> {
-    div()
-        .id("about-website")
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .cursor_pointer()
-        .text_size(px(11.0))
-        .text_color(theme::accent())
-        .hover(|this| this.text_color(theme::text()))
-        .on_click(cx.listener(|_, _, _, cx| {
-            cx.open_url("https://github.com/MD2SA/portalis");
-        }))
-        .child("github.com/MD2SA/portalis")
-        .child(ui::icon("icons/arrow-up-right.svg", 12.0, theme::accent()))
 }

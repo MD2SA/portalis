@@ -1,7 +1,5 @@
 //! Local wall-clock timestamps for log lines.
-//!
 
-// Stamped on receipt: old gpclient.log lines have no reliable time of their own.
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn local_now() -> Option<libc::tm> {
@@ -17,6 +15,7 @@ fn local_now() -> Option<libc::tm> {
     (!converted.is_null()).then_some(local)
 }
 
+// Stamped on receipt: old gpclient.log lines have no reliable time of their own.
 /// `HH:MM:SS` in the machine's local timezone.
 pub fn timestamp() -> String {
     match local_now() {

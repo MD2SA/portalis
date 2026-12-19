@@ -2,7 +2,6 @@
 //! Copy all).
 
 // Deliberately conservative: when in doubt, over-redact rather than leak.
-/// Replacement for every redacted value.
 pub const REDACTED: &str = "[REDACTED]";
 
 const SENSITIVE_KEY_PARTS: &[&str] = &[
@@ -59,7 +58,7 @@ fn is_line_value_key(key: &str) -> bool {
     LINE_VALUE_KEYS.contains(&lower.as_str())
 }
 
-/// Redact one line. Recognised shapes, for any sensitive key `k`:
+/// Redact recognized secret shapes on one line while preserving the rest of its text.
 pub fn redact_line(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());

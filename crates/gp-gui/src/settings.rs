@@ -37,7 +37,7 @@ pub enum SettingsSection {
 type Section = SettingsSection;
 
 impl SettingsSection {
-    #[allow(dead_code)]
+    #[cfg(test)]
     const ALL: [Section; 4] = [
         Section::General,
         Section::Servers,

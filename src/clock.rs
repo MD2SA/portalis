@@ -9,6 +9,7 @@ fn local_now() -> Option<libc::tm> {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as libc::time_t)
         .unwrap_or(0);
+    // SAFETY: `libc::tm` is plain old data and all-zero is a valid value.
     let mut local: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: `localtime_r` only writes through the pointer for the duration
     // of the call and keeps no reference to it.

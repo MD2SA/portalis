@@ -223,7 +223,10 @@ impl Platform {
     }
 
     /// Build a platform facade from explicitly injected adapters (tests and embedding).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per injectable adapter"
+    )]
     pub fn from_parts(
         env: EnvSnapshot,
         tools: Arc<dyn ToolLocator>,

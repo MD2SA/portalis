@@ -265,7 +265,7 @@ impl ConfigView {
         self.notice.as_deref()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn profile_display(&self) -> &str {
         self.profile.as_deref().unwrap_or("No profile")
     }
@@ -377,7 +377,7 @@ impl ConfigStore {
         self.view.notice()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn profile_display(&self) -> &str {
         self.view.profile_display()
     }
@@ -410,7 +410,7 @@ impl ConfigStore {
     // Snapshot and revision change only after a successful save, so a failure leaves form and file
     // untouched.
     /// Apply `draft` to a copy of the active profile and write it to disk.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         let mut next = self.view.config().clone();
         apply_connection(&mut next, draft)?;
@@ -564,7 +564,7 @@ impl ConfigStore {
 }
 
 // An empty portal is rejected because `Config::connect_target` cannot use it.
-#[allow(dead_code)]
+#[cfg(test)]
 fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
     draft.validate().map_err(|error| error.message)?;
     write_connection(config, draft);

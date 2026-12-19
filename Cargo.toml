@@ -7,6 +7,16 @@ resolver = "2"
 [workspace.package]
 version = "0.13.0"
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+allow_attributes_without_reason = "warn"
+
 [package]
 name = "portalis-vpn"
 version.workspace = true
@@ -21,3 +31,6 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+
+[lints]
+workspace = true

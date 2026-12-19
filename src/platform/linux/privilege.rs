@@ -884,10 +884,8 @@ mod tests {
         let pid = child.pid();
         assert!(child.is_grouped());
         // SAFETY: getpgid takes a pid and has no side effects.
-        assert_eq!(
-            unsafe { libc::getpgid(pid as libc::pid_t) },
-            pid as libc::pid_t
-        );
+        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+        assert_eq!(group, pid as libc::pid_t);
         child.write_stdin(b"cookie\n").expect("write cookie");
         assert!(child.wait().expect("wait child").success());
         let text = fs::read_to_string(&log_path).unwrap();

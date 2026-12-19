@@ -564,7 +564,10 @@ pub fn locator_for(dir: &Path) -> LinuxToolLocator {
         .with_globalprotect_extra_dirs(Vec::<PathBuf>::new())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument per injectable adapter"
+)]
 pub fn platform_with(
     env: EnvSnapshot,
     tools: Arc<dyn ToolLocator>,

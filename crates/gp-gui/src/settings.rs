@@ -165,9 +165,9 @@ fn navigation_guard(detail_open: bool, dirty: bool) -> NavigationGuard {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct HelpContent {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub body: &'static str,
+    id: &'static str,
+    title: &'static str,
+    body: &'static str,
 }
 
 const HELP_BACKEND_AUTO: HelpContent = HelpContent {

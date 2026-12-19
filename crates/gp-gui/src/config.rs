@@ -177,7 +177,7 @@ pub(crate) struct ConnectionValidationError {
 }
 
 impl ConnectionDraft {
-    /// Validate the same rules [`ConfigStore::save_connection`] applies, before touching the file or the in-memory snapshot.
+    /// Validate the same rules saving applies, before touching the file or the in-memory snapshot.
     pub(crate) fn validate(&self) -> Result<(), ConnectionValidationError> {
         let portal = normalize_server(&self.portal);
         let gateway = normalize_server(&self.gateway);

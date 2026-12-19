@@ -44,7 +44,6 @@ impl PortalScheme {
     }
 }
 
-/// Pick the painted scheme.
 pub(crate) fn resolve(mode: ThemeMode, portal: Option<PortalScheme>) -> Scheme {
     match mode {
         ThemeMode::Dark => Scheme::Dark,
@@ -114,7 +113,6 @@ pub(crate) fn scheme() -> Scheme {
     }
 }
 
-/// Switch the painted scheme.
 pub(crate) fn set_scheme(scheme: Scheme) -> bool {
     let value = match scheme {
         Scheme::Dark => SCHEME_DARK,

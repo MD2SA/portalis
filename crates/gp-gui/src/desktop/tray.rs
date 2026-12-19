@@ -20,7 +20,6 @@ pub(crate) enum TrayCommand {
     Quit,
 }
 
-/// The four icon states the tray distinguishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayIconKind {
     Disconnected,

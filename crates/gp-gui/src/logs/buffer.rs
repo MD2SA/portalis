@@ -184,7 +184,6 @@ impl LogBuffer {
         self.push_lines(&at, LogSource::Engine, None, text.lines());
     }
 
-    /// Append lines tailed from a backend log file.
     pub(crate) fn push_backend_lines<I, S>(&mut self, at: &str, label: &Arc<str>, lines: I)
     where
         I: IntoIterator<Item = S>,

@@ -143,7 +143,6 @@ enum PromptKind {
 }
 
 // Deliberately not `Debug`: a derived formatter would print the password.
-/// The open sudo or VPN password prompt.
 #[derive(PartialEq, Eq)]
 struct SudoPrompt {
     kind: PromptKind,
@@ -239,7 +238,7 @@ impl HomeNotification {
     }
 }
 
-/// Reducer for engine events that do not belong in the immutable snapshot:
+/// Reducer for engine events that do not belong in the immutable snapshot.
 #[derive(Default)]
 struct HomeEvents {
     prompt: Option<SudoPrompt>,

@@ -21,7 +21,6 @@ const BUSY_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 // UI.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
-/// Full backend poll cadence for the current state.
 fn poll_interval(state: VpnState) -> Duration {
     if state.is_active() {
         ACTIVE_POLL_INTERVAL

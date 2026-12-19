@@ -65,11 +65,6 @@ impl PrivilegeError {
             | Self::Io { message } => message,
         }
     }
-
-    /// True when the helper specifically requires credentials.
-    pub fn requires_credentials(&self) -> bool {
-        matches!(self, Self::CredentialsRequired { .. })
-    }
 }
 
 impl fmt::Display for PrivilegeError {
@@ -82,7 +77,6 @@ impl std::error::Error for PrivilegeError {}
 
 // Programs must be resolved absolute paths so narrow sudoers rules match; only `authenticate`
 // sends a password (on stdin, never logged).
-/// Elevation adapter used by the free backend.
 pub trait PrivilegeBroker: Send + Sync {
     fn kind(&self) -> PrivilegeKind;
 

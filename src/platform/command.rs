@@ -5,8 +5,6 @@ use super::*;
 pub enum StdioConfig {
     #[default]
     Null,
-    // `run` sets LC_ALL=C unless overridden and uses its own process group so a timeout also stops
-    // descendants.
     Piped,
     Inherit,
 }
@@ -68,13 +66,11 @@ impl CommandSpec {
         self
     }
 
-    /// Append one argument.
     pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
         self.args.push(arg.into());
         self
     }
 
-    /// Append multiple arguments.
     pub fn args<I, S>(mut self, args: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -84,13 +80,11 @@ impl CommandSpec {
         self
     }
 
-    /// Add or override one environment variable.
     pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.insert(key.into(), value.into());
         self
     }
 
-    /// Set the working directory.
     pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd = Some(cwd.into());
         self
@@ -195,13 +189,11 @@ impl SpawnOptions {
         self
     }
 
-    /// Set the working directory.
     pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd = Some(cwd.into());
         self
     }
 
-    /// Add or override one environment variable.
     pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.insert(key.into(), value.into());
         self
@@ -239,13 +231,11 @@ impl SpawnSpec {
         }
     }
 
-    /// Append one argument.
     pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
         self.args.push(arg.into());
         self
     }
 
-    /// Append multiple arguments.
     pub fn args<I, S>(mut self, args: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -279,13 +269,11 @@ impl SpawnSpec {
         self
     }
 
-    /// Set the working directory.
     pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.options.cwd = Some(cwd.into());
         self
     }
 
-    /// Add or override one environment variable.
     pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.options.env.insert(key.into(), value.into());
         self
@@ -301,7 +289,6 @@ pub struct CommandOutput {
 }
 
 impl CommandOutput {
-    /// True when the process exited with status 0.
     pub fn success(&self) -> bool {
         self.status.success()
     }
@@ -311,17 +298,14 @@ impl CommandOutput {
         self.status.code()
     }
 
-    /// Lossy UTF-8 stdout.
     pub fn stdout_lossy(&self) -> String {
         String::from_utf8_lossy(&self.stdout).into_owned()
     }
 
-    /// Lossy UTF-8 stderr.
     pub fn stderr_lossy(&self) -> String {
         String::from_utf8_lossy(&self.stderr).into_owned()
     }
 
-    /// Stdout followed by stderr, lossily decoded.
     pub fn combined_lossy(&self) -> String {
         let mut text = self.stdout_lossy();
         text.push_str(&self.stderr_lossy());
@@ -359,17 +343,14 @@ pub enum CommandError {
 }
 
 impl CommandError {
-    /// True for a deadline expiry.
     pub fn is_timeout(&self) -> bool {
         matches!(self, Self::Timeout { .. })
     }
 
-    /// True when the executable could not be found.
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::NotFound { .. })
     }
 
-    /// Program path associated with the failure.
     pub fn program(&self) -> &Path {
         match self {
             Self::Timeout { program, .. }
@@ -386,14 +367,6 @@ impl CommandError {
             Self::Timeout { stderr, .. } => String::from_utf8_lossy(stderr).into_owned(),
             _ => String::new(),
         }
-    }
-}
-
-fn format_duration_short(duration: Duration) -> String {
-    if duration.subsec_nanos() == 0 {
-        format!("{}s", duration.as_secs())
-    } else {
-        format!("{:.3}s", duration.as_secs_f64())
     }
 }
 
@@ -434,7 +407,6 @@ impl fmt::Display for CommandError {
 impl std::error::Error for CommandError {}
 
 // Dropping terminates and reaps so a tunnel cannot be orphaned.
-/// A spawned child with explicit lifecycle control.
 pub trait ManagedChild: Send {
     fn pid(&self) -> u32;
 

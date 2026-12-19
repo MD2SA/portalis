@@ -12,7 +12,6 @@ pub enum ProcessState {
 }
 
 impl ProcessState {
-    /// Map a procfs `stat` state character to [`ProcessState`].
     pub fn from_stat_char(value: char) -> Self {
         match value {
             'R' => Self::Running,
@@ -42,7 +41,6 @@ pub struct ProcessInfo {
 
 // `start_ticks` with `pid` identifies one instance, so a recycled PID never matches an older
 // process.
-/// Process-tree relationships plus a stable start-time identity for one process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessLineage {
     pub pid: u32,

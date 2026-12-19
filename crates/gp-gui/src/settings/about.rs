@@ -5,7 +5,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .child(
                 div()
                     .flex()
@@ -78,88 +78,44 @@ impl SettingsView {
                             ui::setting_row(
                                 "License",
                                 "Source code under the MIT license.",
-                                div()
-                                    .id("about-license")
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .rounded(px(6.0))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::bg())
-                                    .text_size(px(11.5))
-                                    .text_color(theme::text())
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(theme::surface_raised()))
-                                    .on_click(cx.listener(|_, _, _, cx| {
+                                ui::link_button(
+                                    "about-license",
+                                    "icons/external-link.svg",
+                                    "MIT License",
+                                    cx.listener(|_, _, _, cx| {
                                         cx.open_url(
                                             "https://github.com/MD2SA/portalis/blob/main/LICENSE",
                                         );
-                                    }))
-                                    .child(ui::icon(
-                                        "icons/external-link.svg",
-                                        12.0,
-                                        theme::muted(),
-                                    ))
-                                    .child("MIT License"),
+                                    }),
+                                ),
                                 false,
                             )
                             .into_any_element(),
                             ui::setting_row(
                                 "Repository",
                                 "Source, releases and the issue tracker.",
-                                div()
-                                    .id("about-repository")
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .rounded(px(6.0))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::bg())
-                                    .text_size(px(11.5))
-                                    .text_color(theme::text())
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(theme::surface_raised()))
-                                    .on_click(cx.listener(|_, _, _, cx| {
+                                ui::link_button(
+                                    "about-repository",
+                                    "icons/external-link.svg",
+                                    "Open GitHub",
+                                    cx.listener(|_, _, _, cx| {
                                         cx.open_url("https://github.com/MD2SA/portalis");
-                                    }))
-                                    .child(ui::icon(
-                                        "icons/external-link.svg",
-                                        12.0,
-                                        theme::muted(),
-                                    ))
-                                    .child("Open GitHub"),
+                                    }),
+                                ),
                                 false,
                             )
                             .into_any_element(),
                             ui::setting_row(
                                 "Star on GitHub",
                                 "Like portalis? Star it on GitHub.",
-                                div()
-                                    .id("about-star-github")
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .rounded(px(6.0))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::bg())
-                                    .text_size(px(11.5))
-                                    .text_color(theme::text())
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(theme::surface_raised()))
-                                    .on_click(cx.listener(|_, _, _, cx| {
+                                ui::link_button(
+                                    "about-star-github",
+                                    "icons/star.svg",
+                                    "Star on GitHub",
+                                    cx.listener(|_, _, _, cx| {
                                         cx.open_url("https://github.com/MD2SA/portalis");
-                                    }))
-                                    .child(ui::icon("icons/star.svg", 12.0, theme::muted()))
-                                    .child("Star on GitHub"),
+                                    }),
+                                ),
                                 false,
                             )
                             .into_any_element(),

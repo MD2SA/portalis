@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
-    Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, TextRun, Window,
+    Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
 };
 use portalis_vpn::config::{normalize_server, ConnectMode, KnownGateway};
 use portalis_vpn::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
@@ -441,7 +441,7 @@ pub(crate) fn format_report_context(snapshot: &EngineSnapshot) -> String {
     let mut report = String::new();
     report.push_str(&format!("State: {}\n", snapshot.state.label()));
     report.push_str(&format!("Profile: {profile}\n"));
-    report.push_str(&format!("Mode: {}\n", mode_label(snapshot.mode)));
+    report.push_str(&format!("Mode: {}\n", ui::mode_label(snapshot.mode)));
     report.push_str(&format!("Portal: {portal}\n"));
     report.push_str(&format!("Gateway: {gateway}\n"));
     report.push_str(&format!("Backend: {backend}\n"));
@@ -484,7 +484,6 @@ mod sudo;
 
 use address::*;
 use menu::*;
-use mode_profile::*;
 use notification_view::*;
 use quit::*;
 

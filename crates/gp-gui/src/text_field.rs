@@ -1,7 +1,11 @@
-use gpui::{App, FocusHandle, Window};
+use gpui::{px, App, FocusHandle, TextRun, Window};
+
+use crate::theme;
 
 pub(crate) const CARET_WIDTH: f32 = 1.5;
 pub(crate) const SCROLL_PAD: f32 = 2.0;
+pub(crate) const FIELD_TEXT_SIZE: f32 = 11.5;
+pub(crate) const FIELD_PAD_X: f32 = 10.0;
 
 pub(crate) fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_width: f32) -> f32 {
     let viewport = viewport_width.max(1.0);
@@ -12,6 +16,32 @@ pub(crate) fn scroll_offset_for_caret(caret_x: f32, text_width: f32, viewport_wi
     let max_offset = (text_width + CARET_WIDTH + SCROLL_PAD - viewport).max(0.0);
     let centred = caret_x + CARET_WIDTH * 0.5 - viewport * 0.5;
     centred.clamp(0.0, max_offset)
+}
+
+pub(crate) fn caret_scroll(
+    window: &Window,
+    value: &str,
+    cursor: usize,
+    text_size: f32,
+    viewport_width: f32,
+) -> f32 {
+    if value.is_empty() {
+        return 0.0;
+    }
+    let run = TextRun {
+        len: value.len(),
+        font: gpui::font(theme::FONT_UI),
+        color: theme::text(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line =
+        window
+            .text_system()
+            .shape_line(value.to_string().into(), px(text_size), &[run], None);
+    let caret_x: f32 = line.x_for_index(cursor).into();
+    scroll_offset_for_caret(caret_x, line.width().into(), viewport_width)
 }
 
 pub(crate) struct TextField {

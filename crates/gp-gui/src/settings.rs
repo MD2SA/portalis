@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, Subscription, TextRun, Window,
+    MouseButton, Render, Stateful, Subscription, Window,
 };
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{
@@ -22,9 +22,7 @@ mod controls;
 mod form;
 mod pages;
 mod session_card;
-mod text_field;
 use form::*;
-use text_field::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsSection {
@@ -700,7 +698,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .child(tabs)
             .when_some(notice, |this, notice| this.child(notice))
             .child(content)

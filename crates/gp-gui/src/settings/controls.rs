@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_field::caret_scroll;
 
 impl SettingsView {
     pub(super) fn notice_banner(&self, notice: String) -> Div {
@@ -56,23 +57,14 @@ impl SettingsView {
         // same text style the row paints, then shift the line left by the
         // amount that keeps the caret visible. Unfocused fields show their start.
         let viewport_width = (width - FIELD_PAD_X * 2.0).max(1.0);
-        let scroll = if focused && !empty {
-            let run = TextRun {
-                len: input.value.len(),
-                font: gpui::font(theme::FONT_UI),
-                color: theme::text(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(
-                input.value.clone().into(),
-                px(FIELD_TEXT_SIZE),
-                &[run],
-                None,
-            );
-            let caret_x: f32 = line.x_for_index(cursor).into();
-            scroll_offset_for_caret(caret_x, line.width().into(), viewport_width)
+        let scroll = if focused {
+            caret_scroll(
+                window,
+                &input.value,
+                cursor,
+                FIELD_TEXT_SIZE,
+                viewport_width,
+            )
         } else {
             0.0
         };

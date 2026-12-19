@@ -149,7 +149,7 @@ impl ServersView {
                                 theme::muted().alpha(0.65)
                             })
                             .child(ui::icon(
-                                mode_icon(entry.mode),
+                                ui::mode_icon(entry.mode),
                                 11.0,
                                 theme::muted().alpha(0.8),
                             ))
@@ -311,8 +311,8 @@ fn mode_pill(mode: ConnectMode) -> Div {
         .text_size(px(9.5))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme::text())
-        .child(ui::icon(mode_icon(mode), 10.0, theme::muted()))
-        .child(mode_label(mode))
+        .child(ui::icon(ui::mode_icon(mode), 10.0, theme::muted()))
+        .child(ui::mode_label(mode))
 }
 
 fn backend_pill(backend: &str) -> Div {

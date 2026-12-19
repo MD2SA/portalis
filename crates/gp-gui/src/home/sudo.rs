@@ -155,11 +155,7 @@ impl HomeView {
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface())
-                    .shadow(vec![
-                        BoxShadow::new(px(0.0), px(18.0), theme::shadow_soft())
-                            .blur_radius(px(36.0)),
-                        BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
-                    ])
+                    .shadow(ui::modal_shadow())
                     .child(
                         div()
                             .flex()
@@ -212,21 +208,9 @@ impl HomeView {
                                         )
                                     }),
                             )
-                            .child(
-                                div()
-                                    .id("sudo-close")
-                                    .size(px(24.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(theme::surface_raised()))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.cancel_sudo(window, cx);
-                                    }))
-                                    .child(ui::icon("icons/x.svg", 13.0, theme::muted())),
-                            ),
+                            .child(ui::close_button("sudo-close", cx, |this, window, cx| {
+                                this.cancel_sudo(window, cx);
+                            })),
                     )
                     .child(
                         div()

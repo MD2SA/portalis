@@ -45,20 +45,6 @@ impl ServerEntry {
     }
 }
 
-pub(super) fn mode_label(mode: ConnectMode) -> &'static str {
-    match mode {
-        ConnectMode::Portal => "Portal",
-        ConnectMode::Gateway => "Gateway",
-    }
-}
-
-pub(super) fn mode_icon(mode: ConnectMode) -> &'static str {
-    match mode {
-        ConnectMode::Portal => "icons/globe.svg",
-        ConnectMode::Gateway => "icons/server.svg",
-    }
-}
-
 pub(super) fn delete_notice(name: &str, active: &str, no_profile: bool) -> String {
     if no_profile {
         format!("Deleted '{name}'. No profile remains active.")

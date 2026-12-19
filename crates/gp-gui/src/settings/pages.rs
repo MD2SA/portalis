@@ -146,7 +146,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .child(crate::desktop::settings_ui::card(cx))
             .child(self.session_card(cx))
     }
@@ -159,7 +159,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .child(
                 div()
                     .flex()
@@ -231,7 +231,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .when_some(notice, |this, notice| {
                 this.child(self.notice_banner(notice))
             })
@@ -350,7 +350,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.0))
+            .gap(px(ui::PAGE_GAP))
             .when_some(self.backend_scope_note(), |this, note| this.child(note))
             .child(div().flex().flex_col().child(heading).child(ui::card(rows)))
     }

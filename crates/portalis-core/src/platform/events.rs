@@ -5,6 +5,7 @@ pub enum SystemEvent {
     Suspending,
     Resumed,
     NetworkUp,
+    NetworkDown,
 }
 
 pub type SystemEventSink = Arc<dyn Fn(SystemEvent) + Send + Sync>;

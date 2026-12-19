@@ -1279,6 +1279,47 @@ fn drop_tunnel(engine: &mut Engine) -> Vec<EngineEvent> {
     engine.take_events()
 }
 
+fn connected_gpclient_engine() -> (Engine, Arc<FakeBackend>) {
+    let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    gpclient.set_gpclient_auth_result(Ok(AuthResult {
+        cookie: "cookie".to_string(),
+        logs: Vec::new(),
+        sudo_ready: true,
+    }));
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(sleeper())));
+    gpclient.set_gpclient_disconnect_result(Ok(()));
+    gpclient.set_snapshot(client_snapshot("Connected", None));
+    engine.config.session.reconnect_on_network_change = true;
+    engine.connect();
+    wait_for_events(&mut engine, |events| {
+        events.contains(&EngineEvent::StateChanged(VpnState::Connecting))
+    });
+    engine.refresh();
+    assert_eq!(engine.snapshot().state, VpnState::Connected);
+    assert!(engine.snapshot().has_child);
+    assert!(engine.lifecycle.established);
+    engine.take_events();
+    gpclient.clear_calls();
+    (engine, gpclient)
+}
+
+fn gpclient_call_counts(gpclient: &FakeBackend) -> (usize, usize, usize) {
+    let calls = gpclient.calls();
+    let disconnects = calls
+        .iter()
+        .filter(|call| **call == FakeCall::GpclientDisconnect)
+        .count();
+    let auths = calls
+        .iter()
+        .filter(|call| matches!(call, FakeCall::GpclientAuth { .. }))
+        .count();
+    let starts = calls
+        .iter()
+        .filter(|call| matches!(call, FakeCall::GpclientStart { .. }))
+        .count();
+    (disconnects, auths, starts)
+}
+
 #[test]
 fn session_expiry_emits_ten_and_two_minute_warnings_once() {
     let mut engine = test_engine(Backend::Gpclient);
@@ -1808,6 +1849,141 @@ fn a_drop_right_after_resume_reconnects_immediately() {
         reason: ReconnectReason::Resumed,
         attempt: 0,
     }));
+}
+
+#[test]
+fn network_down_then_up_restarts_a_connected_tunnel_once() {
+    let (mut engine, gpclient) = connected_gpclient_engine();
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(sleeper())));
+
+    engine.handle_system_event(SystemEvent::NetworkDown);
+    let down = engine.take_events();
+    assert!(down.contains(&EngineEvent::Log("network lost".to_string())));
+
+    engine.handle_system_event(SystemEvent::NetworkUp);
+    let events = wait_for_events(&mut engine, |events| {
+        events.contains(&EngineEvent::StateChanged(VpnState::Connecting))
+    });
+
+    assert_eq!(gpclient_call_counts(&gpclient), (1, 1, 1));
+    assert!(events.contains(&EngineEvent::Reconnecting {
+        reason: ReconnectReason::NetworkChanged,
+        attempt: 0,
+    }));
+}
+
+#[test]
+fn network_up_without_a_prior_down_while_connected_does_nothing() {
+    let (mut engine, gpclient) = connected_gpclient_engine();
+
+    engine.handle_system_event(SystemEvent::NetworkUp);
+    let events = engine.take_events();
+
+    assert!(gpclient.calls().is_empty());
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Reconnecting { .. } | EngineEvent::UserStop
+    )));
+    assert!(events.contains(&EngineEvent::Log(
+        "network changed: tunnel still up".to_string()
+    )));
+    assert_eq!(engine.snapshot().state, VpnState::Connected);
+}
+
+#[test]
+fn network_change_does_nothing_when_the_setting_is_off() {
+    let (mut engine, gpclient) = connected_gpclient_engine();
+    engine.config.session.reconnect_on_network_change = false;
+
+    engine.handle_system_event(SystemEvent::NetworkDown);
+    engine.handle_system_event(SystemEvent::NetworkUp);
+    let events = engine.take_events();
+
+    assert!(gpclient.calls().is_empty());
+    assert!(events.is_empty());
+    assert_eq!(engine.snapshot().state, VpnState::Connected);
+}
+
+#[test]
+fn network_up_during_a_pending_reconnect_is_ignored() {
+    let (mut engine, gpclient) = connected_gpclient_engine();
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(sleeper())));
+
+    engine.handle_system_event(SystemEvent::NetworkDown);
+    engine.handle_system_event(SystemEvent::NetworkUp);
+    engine.handle_system_event(SystemEvent::NetworkDown);
+    engine.handle_system_event(SystemEvent::NetworkUp);
+    let events = wait_for_events(&mut engine, |events| {
+        events.contains(&EngineEvent::StateChanged(VpnState::Connecting))
+    });
+
+    assert_eq!(gpclient_call_counts(&gpclient), (1, 1, 1));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| **event == EngineEvent::UserStop)
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                EngineEvent::Reconnecting {
+                    reason: ReconnectReason::NetworkChanged,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn resumed_with_a_live_child_restarts_the_tunnel() {
+    let (mut engine, gpclient) = connected_gpclient_engine();
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(sleeper())));
+
+    engine.handle_system_event(SystemEvent::Suspending);
+    engine.take_events();
+    engine.handle_system_event(SystemEvent::Resumed);
+    let events = wait_for_events(&mut engine, |events| {
+        events.contains(&EngineEvent::StateChanged(VpnState::Connecting))
+    });
+
+    assert_eq!(gpclient_call_counts(&gpclient), (1, 1, 1));
+    assert!(events.contains(&EngineEvent::Reconnecting {
+        reason: ReconnectReason::Resumed,
+        attempt: 0,
+    }));
+    assert!(engine.lifecycle.resumed_at.is_some());
+}
+
+#[test]
+fn expected_restart_teardown_is_not_reported_as_a_loss_or_error() {
+    let (mut engine, gpclient) = connected_gpclient_engine();
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(sleeper())));
+
+    engine.handle_system_event(SystemEvent::NetworkDown);
+    engine.handle_system_event(SystemEvent::NetworkUp);
+    let events = wait_for_events(&mut engine, |events| {
+        events.contains(&EngineEvent::StateChanged(VpnState::Connecting))
+    });
+
+    let stop = events
+        .iter()
+        .position(|event| *event == EngineEvent::UserStop)
+        .expect("expected teardown is marked");
+    let teardown = events
+        .iter()
+        .position(|event| *event == EngineEvent::StateChanged(VpnState::Disconnecting))
+        .expect("teardown starts");
+    assert!(stop < teardown);
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, EngineEvent::Error(_))));
+    assert_eq!(engine.snapshot().error, None);
 }
 
 #[test]

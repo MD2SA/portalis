@@ -11,6 +11,8 @@ impl Engine {
         self.lifecycle.attempt = 0;
         self.lifecycle.established = false;
         self.lifecycle.gateway_override = None;
+        self.lifecycle.resumed_at = None;
+        self.lifecycle.network_lost_at = None;
         self.lifecycle.armed = true;
         self.begin_connect();
         self.sync_lifecycle_fields();

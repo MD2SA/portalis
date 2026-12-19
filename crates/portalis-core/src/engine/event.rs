@@ -37,7 +37,7 @@ pub enum EngineEvent {
     Error(String),
     // Belongs to the open sudo prompt, not a connection error.
     SudoAuthFailed(String),
-    // Expected teardown requested by the user, not a tunnel loss.
+    // Expected teardown, not a tunnel loss.
     UserStop,
     Log(String),
     StateChanged(VpnState),

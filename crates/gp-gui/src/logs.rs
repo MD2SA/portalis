@@ -1,7 +1,7 @@
 //! Shared bounded log history and the standalone Logs window.
 //!
+//! Copy all and Export pass through `redact` so secrets never leave the app.
 
-// Copy all/Export always pass through `redact` so secrets never leave the app.
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -27,9 +27,9 @@ mod filter;
 mod search;
 mod tail;
 mod toolbar;
-pub use buffer::*;
-pub use filter::*;
-pub use tail::*;
+pub(crate) use buffer::*;
+pub(crate) use filter::*;
+pub(crate) use tail::*;
 
 const TAIL_PUMP_INTERVAL: Duration = Duration::from_millis(250);
 const TIMESTAMP_WIDTH: f32 = 58.0;
@@ -88,7 +88,7 @@ struct FilteredView {
     entries: Rc<Vec<LogEntry>>,
 }
 
-pub struct LogsView {
+pub(crate) struct LogsView {
     store: Entity<LogStore>,
     scroll: UniformListScrollHandle,
     root_focus: FocusHandle,
@@ -103,7 +103,7 @@ pub struct LogsView {
 }
 
 impl LogsView {
-    pub fn new(store: Entity<LogStore>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(store: Entity<LogStore>, cx: &mut Context<Self>) -> Self {
         let store_subscription = cx.observe(&store, |_, _, cx| cx.notify());
         store.update(cx, |store, cx| store.start_tailing(cx));
 

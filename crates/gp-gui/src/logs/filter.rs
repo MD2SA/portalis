@@ -2,7 +2,7 @@ use super::*;
 
 /// Which sources the Logs window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SourceFilter {
+pub(crate) enum SourceFilter {
     #[default]
     All,
     Engine,
@@ -27,24 +27,23 @@ impl SourceFilter {
     }
 }
 
-/// Search text plus source and minimum-level filters for the Logs window.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct LogFilter {
-    pub query: String,
-    pub source: SourceFilter,
+pub(crate) struct LogFilter {
+    pub(crate) query: String,
+    pub(crate) source: SourceFilter,
     /// Show this level or worse; `None` shows everything.
-    pub min_level: Option<LogLevel>,
+    pub(crate) min_level: Option<LogLevel>,
 }
 
 impl LogFilter {
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         !self.query.trim().is_empty()
             || self.source != SourceFilter::All
             || self.min_level.is_some()
     }
 
     /// Case-insensitive search over the text and the source label.
-    pub fn matches(&self, entry: &LogEntry) -> bool {
+    pub(crate) fn matches(&self, entry: &LogEntry) -> bool {
         let source_ok = match self.source {
             SourceFilter::All => true,
             SourceFilter::Engine => entry.source == LogSource::Engine,
@@ -66,7 +65,7 @@ impl LogFilter {
     }
 
     /// Human summary for export headers and the subtitle.
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let mut parts = vec![self.source.label().to_string()];
         parts.push(level_filter_label(self.min_level).to_string());
         if !self.query.trim().is_empty() {
@@ -96,7 +95,7 @@ pub(super) fn level_filter_label(level: Option<LogLevel>) -> &'static str {
 }
 
 /// Build the redacted export/copy document.
-pub fn format_export<'a>(
+pub(crate) fn format_export<'a>(
     context: Option<&str>,
     filter: &LogFilter,
     exported_at: &str,

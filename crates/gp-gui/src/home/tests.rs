@@ -555,7 +555,7 @@ fn error_and_logs_are_available_untruncated_for_details() {
         &mut logs,
     );
 
-    assert_eq!(logs.len(), 3);
+    assert_eq!(logs.merged().len(), 3);
     let text = logs.text();
     assert!(text.contains(&error));
     assert!(text.contains("gpclient exited with status 1"));
@@ -721,7 +721,7 @@ fn leaving_waiting_sudo_closes_the_prompt() {
     assert_eq!(change, PromptChange::Closed);
     assert!(events.prompt.is_none());
     assert_eq!(
-        logs.entries().back().map(|entry| entry.text.as_str()),
+        logs.merged().last().map(|entry| entry.text.as_str()),
         Some("Tunnel connected")
     );
 }
@@ -741,7 +741,7 @@ fn home_events_append_engine_logs_and_local_notices() {
     );
 
     let texts: Vec<&str> = logs
-        .entries()
+        .merged()
         .iter()
         .map(|entry| entry.text.as_str())
         .collect();
@@ -749,7 +749,7 @@ fn home_events_append_engine_logs_and_local_notices() {
         texts,
         vec!["Browser sign-in started", "gpclient: waiting for callback"]
     );
-    assert!(logs.entries().iter().all(|entry| entry.at.len() == 8));
+    assert!(logs.merged().iter().all(|entry| entry.at.len() == 8));
 }
 
 #[test]
@@ -763,7 +763,7 @@ fn semantic_events_append_to_logs() {
         &mut logs,
     );
     assert_eq!(
-        logs.entries().back().map(|entry| entry.text.as_str()),
+        logs.merged().last().map(|entry| entry.text.as_str()),
         Some("Browser sign-in started")
     );
 
@@ -774,7 +774,7 @@ fn semantic_events_append_to_logs() {
         &mut logs,
     );
     assert_eq!(
-        logs.entries().back().map(|entry| entry.text.as_str()),
+        logs.merged().last().map(|entry| entry.text.as_str()),
         Some("Disconnected")
     );
 }

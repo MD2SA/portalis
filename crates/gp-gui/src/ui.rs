@@ -138,6 +138,28 @@ pub fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
     cx: &mut Context<V>,
     apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
 ) -> Div {
+    segmented_inner(id, options, selected, false, cx, apply)
+}
+
+/// [`segmented`] stretched to the full width, with equal-width segments (tab bars).
+pub fn segmented_full<T: Copy + PartialEq + 'static, V: 'static>(
+    id: &'static str,
+    options: &[(T, &'static str)],
+    selected: T,
+    cx: &mut Context<V>,
+    apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
+) -> Div {
+    segmented_inner(id, options, selected, true, cx, apply)
+}
+
+fn segmented_inner<T: Copy + PartialEq + 'static, V: 'static>(
+    id: &'static str,
+    options: &[(T, &'static str)],
+    selected: T,
+    fill: bool,
+    cx: &mut Context<V>,
+    apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
+) -> Div {
     let apply = Rc::new(apply);
     let mut children = Vec::with_capacity(options.len());
     for (index, (value, label)) in options.iter().enumerate() {
@@ -153,8 +175,9 @@ pub fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
         children.push(
             div()
                 .id(ElementId::named_usize(id, index))
-                .h(px(24.0))
+                .h(px(if fill { 28.0 } else { 24.0 }))
                 .px(px(10.0))
+                .when(fill, |this| this.flex_1().min_w(px(0.0)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -178,6 +201,7 @@ pub fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
     div()
         .flex()
         .items_center()
+        .when(fill, |this| this.w_full())
         .gap(px(2.0))
         .p(px(3.0))
         .rounded(px(8.0))

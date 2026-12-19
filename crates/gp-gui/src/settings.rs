@@ -643,7 +643,7 @@ impl SettingsView {
 
     fn detail_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let options = ServerTab::ALL.map(|tab| (tab, tab.label()));
-        let tabs = ui::segmented("server-tab", &options, self.tab, cx, |this, tab, cx| {
+        let tabs = ui::segmented_full("server-tab", &options, self.tab, cx, |this, tab, cx| {
             this.select_tab(tab, cx);
         });
         let notice = self.servers.read(cx).current_notice_banner();

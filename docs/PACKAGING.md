@@ -2,8 +2,9 @@
 
 Formats: portable tarball, `.deb`, `.rpm` (x86_64, built once in a Rocky
 Linux 9 container, glibc 2.34, so the artifacts run on that or newer), and Arch
-`PKGBUILD` / `PKGBUILD-git`. All install the GUI binary `portalis`, the desktop
-entry, icons and licenses. System package installs also install:
+PKGBUILDs in `packaging/aur/` (`portalis` and `portalis-git`). All install the
+GUI binary `portalis`, the desktop entry, icons and licenses. System package
+installs also install:
 
 - `/usr/libexec/portalis/portalis-helper` (mode 0755), the polkit-launched
   helper that runs the validated `gpclient` connect and disconnect commands. It
@@ -41,10 +42,10 @@ optional rather than required.
   the Vulkan and Wayland client sonames, recommends `polkit`, `sudo`, `doas`,
   `fontconfig`, `curl` and the file `/usr/bin/gdbus`, which resolves to the
   right glib package on Fedora, RHEL and openSUSE.
-- Arch (`packaging/arch/PKGBUILD` and `PKGBUILD-git`): depends on `polkit` in
-  addition to the GPUI libraries. `optdepends` list the AUR
-  `globalprotect-openconnect` backend, a Vulkan driver, `sudo`, `doas`, `curl`
-  and `glib2`.
+- Arch (`packaging/aur/portalis/PKGBUILD` and
+  `packaging/aur/portalis-git/PKGBUILD`): depends on `polkit` in addition to the
+  GPUI libraries. `optdepends` list the AUR `globalprotect-openconnect` backend,
+  a Vulkan driver, `sudo`, `doas`, `curl` and `glib2`.
 - Tarball (`packaging/tarball/install.sh`): never installs packages. It warns
   when `pkexec`, a GlobalProtect backend or a shared library is missing.
 
@@ -54,7 +55,7 @@ optional rather than required.
 packaging/build.sh                 # build image + tarball, .deb, .rpm, SHA256SUMS in target/packages/, then test
 packaging/build.sh build           # build only (add --no-image to reuse the builder image)
 packaging/build.sh test --only deb:debian,rpm:fedora   # limit install tests
-packaging/build.sh arch            # makepkg PKGBUILD in an archlinux container, namcap, pacman -U
+packaging/build.sh arch            # makepkg the Arch PKGBUILD in an archlinux container, namcap, pacman -U
 ```
 
 `packaging/build-artifacts.sh` does the actual work inside the builder image
@@ -66,20 +67,26 @@ rustup, cargo-deb and cargo-generate-rpm. Package metadata is in
 GLIBC symbol above `MAX_GLIBC` (default 2.34), keeping the glibc baseline from
 regressing. The first build compiles GPUI and takes several minutes.
 
-## Arch
+## Arch and AUR
 
-- `packaging/arch/PKGBUILD`: builds from the GitHub tag tarball `v$pkgver`.
-  After tagging, run `updpkgsums` because the checksum is `SKIP` until then.
-- `packaging/arch/PKGBUILD-git`: AUR `portalis-git`, builds from `main`. Copy it
-  as `PKGBUILD` into the AUR repo and run
+The AUR packages are prepared in `packaging/aur/` but are not published yet.
+Upload instructions are in [`packaging/aur/README.md`](../packaging/aur/README.md).
+
+- `packaging/aur/portalis/PKGBUILD`: AUR `portalis`, builds from the GitHub tag
+  tarball `v$pkgver`. The checksum is pinned for 0.1.0; after a newer tag exists,
+  update `pkgver`/`pkgrel`, run `updpkgsums` and regenerate `.SRCINFO` with
   `makepkg --printsrcinfo > .SRCINFO`.
+- `packaging/aur/portalis-git/PKGBUILD`: AUR `portalis-git`, builds from the
+  latest commit on `develop` through `#branch=develop`. Regenerate `.SRCINFO`
+  only when the PKGBUILD metadata changes.
+- `packaging/aur/README.md`: first-upload steps, validation and release updates.
 
 ## Release
 
 1. On `develop`, bump `version` in `[workspace.package]` of the root
    `Cargo.toml` (every crate inherits it) and `pkgver` in
-   `packaging/arch/PKGBUILD`. Move the `Unreleased` section of `CHANGELOG.md`
-   under the new version and date it. Push `develop`.
+   `packaging/aur/portalis/PKGBUILD`. Move the `Unreleased` section of
+   `CHANGELOG.md` under the new version and date it. Push `develop`.
 2. Open a pull request from `develop` to `main`:
 
    ```bash
@@ -102,7 +109,10 @@ regressing. The first build compiles GPUI and takes several minutes.
    builds the three artifacts in the builder image, verifies `SHA256SUMS`, and
    publishes the GitHub release with the matching `CHANGELOG.md` section as
    notes.
-6. Run `updpkgsums` on the PKGBUILD and push it to the AUR.
+6. Update `packaging/aur/portalis`: run `updpkgsums`, regenerate `.SRCINFO`
+   with `makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO`
+   to the AUR `portalis` repository. See
+   [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 Install results for every target are kept in
 [TESTING.md](TESTING.md#current-matrix-status).

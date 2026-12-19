@@ -1,13 +1,13 @@
 # Maintainer: MD2SA <https://github.com/MD2SA>
 #
-# VCS PKGBUILD (AUR: portalis-git): builds the portalis GPUI desktop app (binary
-# `portalis`) from the latest commit on main. For the AUR, copy this file to a
-# repository named portalis-git as `PKGBUILD` and regenerate .SRCINFO with
-# `makepkg --printsrcinfo > .SRCINFO`. See docs/PACKAGING.md.
+# VCS PKGBUILD for the AUR package `portalis-git`: builds the portalis GPUI
+# desktop app (binary `portalis`) from the latest commit on develop. Regenerate
+# .SRCINFO with `makepkg --printsrcinfo > .SRCINFO` after editing. See
+# docs/PACKAGING.md.
 
 pkgname=portalis-git
 _pkgname=portalis
-pkgver=0.1.0.r0.g0000000
+pkgver=0.1.0.r10.gcf3e53d
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect, git version)'
 arch=('x86_64')
@@ -39,7 +39,7 @@ optdepends=(
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 options=('!lto')
-source=("$_pkgname::git+$url.git")
+source=("$_pkgname::git+$url.git#branch=develop")
 sha256sums=('SKIP')
 
 pkgver() {

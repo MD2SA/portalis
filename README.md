@@ -63,8 +63,12 @@ for passwordless connect.
 | Debian, Ubuntu, Mint | `sudo apt install ./portalis_*_amd64.deb` |
 | Fedora, RHEL, Rocky | `sudo dnf install ./portalis-*.x86_64.rpm` |
 | openSUSE | `sudo zypper install ./portalis-*.x86_64.rpm` |
-| Arch, Manjaro, EndeavourOS | `yay -S portalis` |
+| Arch, Manjaro, EndeavourOS | from a checkout: `cd packaging/aur/portalis && makepkg -si` |
 | Any other glibc distribution | extract the tarball and run `sudo ./install.sh` |
+
+AUR PKGBUILDs are prepared in [`packaging/aur/`](packaging/aur/), but the AUR
+packages are not published yet. Use the local PKGBUILD or the tarball until
+then.
 
 **2. Install a backend.** Most people use the free one:
 

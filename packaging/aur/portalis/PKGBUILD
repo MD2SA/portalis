@@ -1,8 +1,9 @@
 # Maintainer: MD2SA <https://github.com/MD2SA>
 #
-# Release PKGBUILD: builds the portalis GPUI desktop app (binary `portalis`) from a
-# tagged source tarball. See docs/PACKAGING.md. Before publishing a new
-# release, bump pkgver, reset pkgrel=1 and run `updpkgsums`.
+# Release PKGBUILD for the AUR package `portalis`: builds the portalis GPUI
+# desktop app (binary `portalis`) from a tagged source tarball. Before
+# publishing, bump pkgver, reset pkgrel=1, run `updpkgsums` and regenerate
+# .SRCINFO with `makepkg --printsrcinfo > .SRCINFO`. See docs/PACKAGING.md.
 
 pkgname=portalis
 pkgver=0.1.0
@@ -36,8 +37,7 @@ optdepends=(
 )
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-# Placeholder until the v$pkgver tag exists on GitHub: run `updpkgsums`.
-sha256sums=('SKIP')
+sha256sums=('0bdd076adfe7c65a081b469d72620f48334801abc533b74ce86c72d2048feb03')
 
 prepare() {
   cd "portalis-$pkgver"

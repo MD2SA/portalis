@@ -14,7 +14,7 @@
 #   smoke      install the artifact plus sway + Mesa lavapipe in clean containers
 #              and start `portalis --settings` against a headless compositor
 #              (Wayland; an X11 attempt with Xvfb is informational)
-#   arch       build packaging/arch/PKGBUILD from a `git archive` of HEAD in an
+#   arch       build packaging/aur/portalis/PKGBUILD from a `git archive` of HEAD in an
 #              archlinux container, then namcap and pacman -U the result
 #
 # Options:
@@ -299,17 +299,19 @@ step_smoke() {
 }
 
 step_arch() {
-    local version work
-    version="$(sed -n 's/^pkgver=//p' "$HERE/arch/PKGBUILD")"
+    local version work sum
+    version="$(sed -n 's/^pkgver=//p' "$HERE/aur/portalis/PKGBUILD")"
     work="$ROOT/target/packaging-arch"
     rm -rf "$work"
     mkdir -p "$work"
     log "arch: PKGBUILD $version from git archive of HEAD (local stand-in for the v$version tag)"
-    cp "$HERE/arch/PKGBUILD" "$work/PKGBUILD"
+    cp "$HERE/aur/portalis/PKGBUILD" "$work/PKGBUILD"
     # Same layout and file name as the GitHub tag archive the PKGBUILD downloads;
     # makepkg uses an existing source file instead of fetching it.
     git -C "$ROOT" archive --format=tar.gz --prefix="portalis-$version/" \
         -o "$work/portalis-$version.tar.gz" HEAD
+    sum="$(sha256sum "$work/portalis-$version.tar.gz" | awk '{print $1}')"
+    sed -i "s/^sha256sums=.*/sha256sums=('$sum')/" "$work/PKGBUILD"
     # shellcheck disable=SC2016 # the script is expanded by the container shell
     "$RT" run --rm \
         -v "$work:/build" \

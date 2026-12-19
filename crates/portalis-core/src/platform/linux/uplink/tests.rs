@@ -196,6 +196,14 @@ fn changing_an_address_on_the_same_interface_emits_down_then_up() {
 }
 
 #[test]
+fn rotating_ipv6_privacy_addresses_emit_nothing() {
+    let previous = snapshot(&[("wlan0", &["192.168.1.20", "2001:db8::1"])]);
+    let current = snapshot(&[("wlan0", &["192.168.1.20", "2001:db8::2"])]);
+
+    assert!(classify(&previous, &current).is_empty());
+}
+
+#[test]
 fn flap_shorter_than_the_debounce_emits_nothing() {
     let online = snapshot(&[("wlan0", &["192.168.1.20"])]);
     let offline = UplinkSnapshot::default();

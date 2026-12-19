@@ -36,6 +36,22 @@ impl UplinkSnapshot {
         interfaces.sort();
         Self { interfaces }
     }
+
+    // IPv6 privacy addresses rotate every few hours on a stable network, so only
+    // interface names and IPv4 addresses decide whether the network changed.
+    fn identity(&self) -> Vec<(&str, Vec<&IpAddr>)> {
+        self.interfaces
+            .iter()
+            .map(|interface| {
+                let ipv4 = interface
+                    .addresses
+                    .iter()
+                    .filter(|address| address.is_ipv4())
+                    .collect();
+                (interface.name.as_str(), ipv4)
+            })
+            .collect()
+    }
 }
 
 pub(super) fn classify(previous: &UplinkSnapshot, current: &UplinkSnapshot) -> Vec<SystemEvent> {
@@ -45,7 +61,7 @@ pub(super) fn classify(previous: &UplinkSnapshot, current: &UplinkSnapshot) -> V
         (false, false) => Vec::new(),
         (false, true) => vec![SystemEvent::NetworkUp],
         (true, false) => vec![SystemEvent::NetworkDown],
-        (true, true) if previous == current => Vec::new(),
+        (true, true) if previous.identity() == current.identity() => Vec::new(),
         (true, true) => vec![SystemEvent::NetworkDown, SystemEvent::NetworkUp],
     }
 }

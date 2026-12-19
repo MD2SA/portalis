@@ -82,12 +82,11 @@ impl Drop for Phase {
 pub struct Connection {
     phase: Phase,
     child: Option<ChildGuard>,
-    /// Matches deliberate-operation completions; replies from a superseded operation are ignored.
+    // Replies from a superseded operation are ignored.
     operation_epoch: u64,
-    /// Also advances on local completions, so a snapshot captured earlier can never regress them.
-    /// Distinct from `operation_epoch`, which completions cannot share.
+    // Advances on local completions too, so earlier snapshots cannot regress them.
     epoch: u64,
-    /// Poll error currently shown, so a good poll clears only its own error, never a local one.
+    // A good poll clears only its own error, never a local one.
     poll_error: Option<String>,
     sudo_epoch: u64,
     auth_cancel: Option<AuthCancelReason>,
@@ -137,9 +136,7 @@ impl Connection {
         self.phase = phase_for(initial);
     }
 
-    /// Records a local stop: polls that still report the stopped tunnel (the
-    /// given identities plus `last_tunnel`) must not resurrect Connecting or
-    /// Connected. A poll reporting a different process is a real external tunnel.
+    // Suppress polls for these processes and `last_tunnel`; a different process is a new tunnel.
     pub(crate) fn suppress_tunnels(
         &mut self,
         identities: impl IntoIterator<Item = ProcessIdentity>,
@@ -239,9 +236,8 @@ impl Connection {
         self.request_auth_cancel(false)
     }
 
-    /// Requests cancellation of the current authentication. The phase is kept
-    /// until the worker confirms that the child has exited, so the UI never
-    /// reports a cancellation while the process is still running.
+    // Keep the phase until the worker confirms exit, so the UI never reports
+    // cancellation while the process still runs.
     pub(crate) fn request_auth_cancel(&mut self, timeout: bool) -> Option<u32> {
         let control = match &self.phase {
             Phase::OfficialConnecting { control, .. } | Phase::Authenticating { control, .. } => {
@@ -250,8 +246,7 @@ impl Connection {
             _ => return None,
         };
         if !control.has_worker() {
-            // A snapshot-derived "waiting for browser" phase has no process to
-            // cancel; moving back to disconnected is safe immediately.
+            // A snapshot-derived phase has no process to cancel.
             self.next_epoch();
             self.phase = Phase::Disconnected;
             self.suppress_stale_polls();
@@ -365,8 +360,7 @@ impl Connection {
                 Phase::Disconnected
             }
             SudoAction::Disconnect | SudoAction::Quit => {
-                // A restored tunnel is live; do not keep suppressing its
-                // polls after the disconnect prompt was abandoned.
+                // The tunnel is live again, so stop suppressing its polls.
                 self.stop_suppression = None;
                 Phase::Connected
             }
@@ -387,9 +381,6 @@ impl Connection {
         self.next_generation();
     }
 
-    /// Cancels an owned tunnel startup and drains its whole process tree.
-    /// `None` when not in [`Phase::Connecting`] or when no child is owned
-    /// (a poll-derived Connecting state belongs to an external backend).
     pub(crate) fn cancel_connecting(&mut self) -> Option<CancelReport> {
         if !matches!(self.phase, Phase::Connecting) || self.child.is_none() {
             return None;
@@ -427,8 +418,7 @@ impl Connection {
     }
 
     pub(crate) fn failed(&mut self) {
-        // Keep the child tracked. A failed disconnect must not silently discard
-        // a tunnel that may still be alive; the user can retry or quit.
+        // Keep the child tracked: the tunnel may still be alive after a failed disconnect.
         self.phase = Phase::Failed;
         self.next_generation();
     }
@@ -466,10 +456,8 @@ impl Connection {
         let _ = self.reconcile_snapshot(snapshot, gpclient_running, None);
     }
 
-    /// Reconciles a poll snapshot. `tunnel` is the verified tunnel process
-    /// identity from the snapshot (when available). Remembering that identity
-    /// lets a local stop suppress only the process that was asked to stop,
-    /// while still adopting a genuinely new external tunnel.
+    // `tunnel` is the verified tunnel process identity. Remembering it lets a local
+    // stop suppress only that process while adopting a genuinely new tunnel.
     pub(crate) fn reconcile_snapshot(
         &mut self,
         snapshot: VpnState,
@@ -485,9 +473,7 @@ impl Connection {
                     .stop_suppression
                     .as_ref()
                     .is_some_and(|suppression| suppression.tunnels.contains(&identity)),
-                // Without process identity (tests or a backend that does not
-                // expose it) treat Connecting/Connected as stale while a local
-                // stop is awaiting a clean snapshot.
+                // Without an identity, treat Connecting/Connected as stale after a local stop.
                 None => true,
             };
             if !matches_stopped {
@@ -498,8 +484,7 @@ impl Connection {
                     .as_ref()
                     .is_some_and(|suppression| suppression.started.elapsed() >= FALLBACK_STOP_GRACE)
             {
-                // Do not permanently ignore an external tunnel on backends
-                // that cannot provide a process identity.
+                // Do not ignore an external tunnel forever when the backend exposes no identity.
                 self.stop_suppression = None;
             } else if matches!(self.state(), VpnState::Disconnected | VpnState::Error)
                 && matches!(next, VpnState::Connecting | VpnState::Connected)
@@ -569,8 +554,7 @@ impl Connection {
         } else if matches!(self.phase, Phase::Connecting) {
             self.phase = Phase::Disconnected;
         }
-        // The tunnel process is gone for good. Snapshots captured while it was
-        // alive must not restore a stale Connected/Connecting view.
+        // The process is gone. Snapshots from while it was alive must not restore it.
         self.next_generation();
         Some(status)
     }

@@ -1,9 +1,3 @@
-//! App-side helper integration and the shared root helper protocol.
-//!
-//! The unprivileged app launches `/usr/libexec/portalis/portalis-helper`
-//! through `pkexec` and supervises it with [`HelperChild`]. The helper crate
-//! reuses this module's request type, validation and gpclient argv builder.
-
 use crate::backend::gpclient::gpclient_connect_args_for;
 use crate::config::ConnectTarget;
 use crate::options::{
@@ -24,9 +18,7 @@ use std::time::{Duration, Instant};
 pub(crate) const HELPER_PATH: &str = "/usr/libexec/portalis/portalis-helper";
 pub(crate) const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy";
 
-// Payload plus the optional newline must always fit in a fresh 64 KiB pipe
-// buffer, so writing the credential to gpclient's stdin cannot block before the
-// control thread starts and the helper keeps handling the control channel.
+// Must fit a 64 KiB pipe with the newline, so writing the credential cannot block.
 pub(crate) const MAX_PAYLOAD_BYTES: usize = 16 * 1024;
 const HELPER_STOP_GRACE: Duration = Duration::from_secs(6);
 
@@ -36,7 +28,6 @@ fn privilege_override(env: &EnvSnapshot) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Resolve `pkexec` via the platform tool locator, falling back to `PATH`.
 pub(crate) fn find_pkexec(env: &EnvSnapshot, tools: &dyn ToolLocator) -> Option<PathBuf> {
     if let Some(tool) = tools.locate(ToolId::Pkexec) {
         if tool.path.is_absolute() {
@@ -52,7 +43,6 @@ pub(crate) fn find_pkexec(env: &EnvSnapshot, tools: &dyn ToolLocator) -> Option<
     })
 }
 
-/// True when the installed root helper and its polkit action can be used.
 pub fn helper_available() -> bool {
     let env = EnvSnapshot::from_process();
     let path_dirs = env.path_dirs();
@@ -60,7 +50,6 @@ pub fn helper_available() -> bool {
     helper_available_for(&env, &tools)
 }
 
-/// [`helper_available`] against an injected environment and tool locator.
 pub(crate) fn helper_available_for(env: &EnvSnapshot, tools: &dyn ToolLocator) -> bool {
     helper_available_at(env, tools, Path::new(HELPER_PATH), Path::new(POLICY_PATH))
 }
@@ -81,14 +70,9 @@ pub(crate) fn helper_available_at(
         && find_pkexec(env, tools).is_some()
 }
 
-/// Managed child for a spawned `pkexec portalis-helper connect` process.
-///
-/// Unlike a plain child its stdin pipe is kept open as a control channel:
-/// `request_stop` sends `"stop\n"`, and dropping the struct closes stdin so
-/// the helper treats EOF as a stop request.
+// Keeps stdin open as a control channel: `request_stop` sends "stop", and EOF means stop.
 pub(crate) struct HelperChild {
-    // Declared before `inner` so dropping this struct closes stdin (EOF) before
-    // the inner child is dropped and reaped.
+    // Declared before `inner` so drop closes stdin (EOF) before reaping the child.
     stdin: Option<Box<dyn Write + Send>>,
     inner: Box<dyn ManagedChild>,
     stop_deadline: Option<Instant>,
@@ -104,7 +88,6 @@ impl HelperChild {
         }
     }
 
-    /// Write the one connect request line while keeping the control pipe open.
     pub(crate) fn write_initial(&mut self, data: &[u8]) -> io::Result<()> {
         let stdin = self.stdin.as_mut().ok_or_else(|| {
             io::Error::new(
@@ -166,8 +149,7 @@ impl ManagedChild for HelperChild {
             }
             thread::sleep(Duration::from_millis(20));
         }
-        // Closing stdin sends EOF, which makes the helper escalate to SIGKILL,
-        // then fall back to the inner termination path.
+        // Closing stdin (EOF) makes the helper escalate to SIGKILL.
         self.stdin = None;
         self.inner.terminate()
     }
@@ -187,7 +169,6 @@ impl ManagedChild for HelperChild {
     }
 }
 
-/// One connect request sent by the unprivileged app over the helper's stdin.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectRequest {
@@ -365,7 +346,6 @@ fn validate_owned_file(
     Ok(canonical)
 }
 
-/// Canonical absolute paths resolved by [`validate_request`].
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CanonicalPaths {
     pub(crate) vpnc_script: Option<PathBuf>,
@@ -374,11 +354,9 @@ pub struct CanonicalPaths {
     pub(crate) hip_script: Option<PathBuf>,
 }
 
-/// Validate every field of a connect request against the invoking uid.
 pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<CanonicalPaths, String> {
     let options = &req.target.options;
-    // The app expands `~/` as the invoking user before sending the request. The
-    // helper runs as root and must never resolve a non-absolute path.
+    // The app expands `~/` as the invoking user; the root helper must never resolve ~.
     for (field, value) in [
         ("certificate", &options.certificate),
         ("ssl_key", &options.ssl_key),
@@ -444,8 +422,7 @@ pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<Canon
     Ok(paths)
 }
 
-/// Rewrite the request's configured file options to the canonical paths that
-/// validation approved, so argv cannot point at a swapped symlink.
+// Rewrite paths to the canonical ones validation approved, so argv cannot follow a swapped symlink.
 pub fn apply_canonical_paths(req: &mut ConnectRequest, paths: &CanonicalPaths) {
     let options = &mut req.target.options;
     if let Some(path) = &paths.vpnc_script {
@@ -462,7 +439,6 @@ pub fn apply_canonical_paths(req: &mut ConnectRequest, paths: &CanonicalPaths) {
     }
 }
 
-/// Build the exact gpclient argv from the existing shared builder.
 pub fn build_argv(req: &ConnectRequest, invoking_user: &str) -> Vec<String> {
     gpclient_connect_args_for(&req.target, Some(invoking_user.to_string()))
 }

@@ -29,8 +29,6 @@ fn write_fixture(root: &TempDir, pid: u32, comm: &str, uid: u32, state: char, ar
 #[test]
 fn parses_stat_state_and_cmdline_pure_helpers() {
     assert_eq!(parse_stat_state_char("123 (gpclient) S 1 2 3"), Some('S'));
-    // The comm field itself may contain spaces and parentheses; the state
-    // follows the last ')'.
     assert_eq!(
         parse_stat_state_char("123 (weird) name) Z 1 2 3"),
         Some('Z')
@@ -218,8 +216,7 @@ fn inspect_reports_not_found_and_unreadable_errors() {
     write_fixture(&root, 77, "gpclient", 0, 'S', &["gpclient"]);
     let comm = root.join("proc/77/comm");
     fs::set_permissions(&comm, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-    // Root bypasses mode bits; only assert the permission mapping for an
-    // unprivileged test user.
+    // Root bypasses mode bits; only unprivileged runs see PermissionDenied.
     if inspector.current_uid() != 0 {
         assert!(matches!(
             inspector.inspect(77),
@@ -269,7 +266,6 @@ fn signal_pid_terminates_a_child_and_esrch_is_benign() {
     assert!(!status.success());
     assert!(exited(pid));
 
-    // A PID that has exited / is out of range yields ESRCH, treated as OK.
     assert_eq!(control.signal_pid(999_999_999, Signal::Term), Ok(()));
 
     for target in [0, 1, u32::MAX] {

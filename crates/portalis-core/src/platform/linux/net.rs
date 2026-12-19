@@ -1,13 +1,9 @@
-//! Native Linux network probing via `libc::getifaddrs`.
-//!
-
 use std::ffi::CStr;
 use std::net::Ipv4Addr;
 use std::ptr;
 
 use crate::platform::{NetworkError, NetworkProbe, TunnelAddress};
 
-/// True for interface names matching `tun` followed by one or more ASCII digits (`tun0`, `tun12`; not `tunnel0` or `tun`).
 pub fn is_tun_interface(name: &str) -> bool {
     let Some(suffix) = name.strip_prefix("tun") else {
         return false;
@@ -15,12 +11,10 @@ pub fn is_tun_interface(name: &str) -> bool {
     !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Linux [`NetworkProbe`] backed by `getifaddrs(3)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LinuxNetworkProbe;
 
 impl LinuxNetworkProbe {
-    /// Create a native `getifaddrs` probe.
     pub fn new() -> Self {
         Self
     }
@@ -31,8 +25,7 @@ struct IfAddrsGuard(*mut libc::ifaddrs);
 impl Drop for IfAddrsGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: self.0 came from a successful getifaddrs call and is
-            // freed exactly once here.
+            // SAFETY: self.0 came from a successful getifaddrs call and is freed once here.
             unsafe { libc::freeifaddrs(self.0) };
         }
     }
@@ -41,8 +34,7 @@ impl Drop for IfAddrsGuard {
 impl NetworkProbe for LinuxNetworkProbe {
     fn list_tunnel_addresses(&self) -> Result<Vec<TunnelAddress>, NetworkError> {
         let mut head: *mut libc::ifaddrs = ptr::null_mut();
-        // SAFETY: getifaddrs writes a linked list into head and returns 0 on
-        // success; on failure head is not dereferenced.
+        // SAFETY: getifaddrs writes a linked list into head on success; head is unused on failure.
         let result = unsafe { libc::getifaddrs(&mut head) };
         if result != 0 {
             let error = std::io::Error::last_os_error();
@@ -57,21 +49,18 @@ impl NetworkProbe for LinuxNetworkProbe {
         let mut addresses = Vec::new();
         let mut current = head;
         while !current.is_null() {
-            // SAFETY: current points to an entry in the list returned by
-            // getifaddrs and remains valid until the guard is dropped.
+            // SAFETY: current is an entry valid until the guard drops.
             let entry = unsafe { &*current };
             current = entry.ifa_next;
             if entry.ifa_addr.is_null() || entry.ifa_name.is_null() {
                 continue;
             }
-            // SAFETY: ifa_addr is non-null and points to a sockaddr whose
-            // family field is valid.
+            // SAFETY: ifa_addr is non-null and points to a valid sockaddr.
             let family = unsafe { (*entry.ifa_addr).sa_family };
             if family as u16 != libc::AF_INET as u16 {
                 continue;
             }
-            // SAFETY: ifa_name is a non-null NUL-terminated C string valid for
-            // the lifetime of the ifaddrs list.
+            // SAFETY: ifa_name is a valid NUL-terminated string for the list lifetime.
             let name = match unsafe { CStr::from_ptr(entry.ifa_name) }.to_str() {
                 Ok(name) => name,
                 Err(_) => continue,
@@ -91,7 +80,6 @@ impl NetworkProbe for LinuxNetworkProbe {
     }
 }
 
-/// Fallback parser for `ip -brief addr` output.
 pub fn parse_tun_ip(text: &str) -> Option<String> {
     for line in text.lines() {
         let mut parts = line.split_whitespace();

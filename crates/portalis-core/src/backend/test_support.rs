@@ -1,5 +1,3 @@
-//! Test doubles for backend adapter tests.
-
 use crate::platform::linux::test_support::{fake_output, FakeRunner};
 use crate::platform::linux::tools::LinuxToolLocator;
 use crate::platform::{
@@ -53,7 +51,6 @@ impl FakeProcessInspector {
         self
     }
 
-    /// Set parent/group/session ids of an already-added process.
     pub fn with_lineage(mut self, pid: u32, ppid: u32, pgrp: u32, session: u32) -> Self {
         let process = self
             .processes

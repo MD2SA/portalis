@@ -1,5 +1,3 @@
-//! Linux tool resolution: explicit overrides, `PATH`, then common fallbacks.
-
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
@@ -10,7 +8,6 @@ use crate::platform::{
     EnvSnapshot, ResolvedTool, ToolId, ToolLocator, ToolSource, Unavailable, UnavailableReason,
 };
 
-/// Fallback directories searched after `PATH`, in order.
 pub const COMMON_TOOL_DIRS: &[&str] = &[
     "/usr/local/bin",
     "/usr/bin",
@@ -20,10 +17,8 @@ pub const COMMON_TOOL_DIRS: &[&str] = &[
     "/sbin",
 ];
 
-/// Tool-specific directories for the vendor GlobalProtect CLI.
 pub const GLOBALPROTECT_TOOL_DIRS: &[&str] = &["/opt/paloaltonetworks/globalprotect"];
 
-/// Linux [`ToolLocator`] with injectable environment, `PATH` directories and cached resolutions.
 pub struct LinuxToolLocator {
     env: EnvSnapshot,
     path_dirs: Vec<PathBuf>,
@@ -33,7 +28,6 @@ pub struct LinuxToolLocator {
 }
 
 impl LinuxToolLocator {
-    /// Create a locator from an injected environment snapshot and `PATH`-ordered directories.
     pub fn new(env: EnvSnapshot, path_dirs: Vec<PathBuf>) -> Self {
         Self {
             env,
@@ -44,14 +38,12 @@ impl LinuxToolLocator {
         }
     }
 
-    /// Create a locator from the current process environment.
     pub fn from_env() -> Self {
         let env = EnvSnapshot::from_process();
         let path_dirs = env.path_dirs();
         Self::new(env, path_dirs)
     }
 
-    /// Replace the common fallback directories (useful for tests or unusual layouts).
     pub fn with_common_dirs<I, P>(mut self, dirs: I) -> Self
     where
         I: IntoIterator<Item = P>,
@@ -65,7 +57,6 @@ impl LinuxToolLocator {
         self
     }
 
-    /// Replace the tool-specific GlobalProtect extra directories.
     pub fn with_globalprotect_extra_dirs<I, P>(mut self, dirs: I) -> Self
     where
         I: IntoIterator<Item = P>,
@@ -262,7 +253,6 @@ fn push_unique(
     out.push((path, source));
 }
 
-/// True when `path` is a regular file with at least one execute bit.
 pub fn is_executable_file(path: &Path) -> bool {
     matches!(check_executable(path), Candidate::Executable)
 }

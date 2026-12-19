@@ -1,5 +1,3 @@
-//! Profiles and the on-disk config file.
-
 use crate::session::SessionSettings;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -74,7 +72,6 @@ pub enum ClientOs {
 }
 
 impl ClientOs {
-    /// Value expected by `gpauth --os` and `gpclient connect --os`.
     pub fn as_arg(self) -> &'static str {
         match self {
             Self::Linux => "Linux",
@@ -92,15 +89,13 @@ impl ClientOs {
     }
 }
 
-// Kept separate from `Profile` so a CLI override cannot be mistaken for a saved config change.
-/// The resolved target for one free-backend connection.
+// Kept separate from `Profile` so a CLI override is never mistaken for a saved config change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectTarget {
     pub mode: ConnectMode,
     pub host: String,
     pub username: String,
     pub client_os: ClientOs,
-    /// Per-profile gpclient/gpauth options.
     pub options: ConnectionOptions,
 }
 
@@ -139,7 +134,6 @@ impl Profile {
     }
 }
 
-/// Ad-hoc connection settings used when no saved profile is active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManualConnection {
@@ -188,7 +182,6 @@ impl From<&Profile> for ManualConnection {
 }
 
 impl ManualConnection {
-    /// Copy these connection settings onto `profile`, keeping its name.
     pub fn apply_to(&self, profile: &mut Profile) {
         profile.portal = self.portal.clone();
         profile.gateway = self.gateway.clone();
@@ -215,7 +208,6 @@ pub struct Config {
     pub no_profile: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual: Option<ManualConnection>,
-    /// Global session recovery preferences (`[session]` table).
     #[serde(default, skip_serializing_if = "SessionSettings::is_default")]
     pub session: SessionSettings,
     #[serde(default, rename = "portal", skip_serializing_if = "String::is_empty")]
@@ -562,8 +554,7 @@ impl Config {
                             backup.display()
                         ),
                     },
-                    // Never replace the user's config when we could not first
-                    // preserve its original contents.
+                    // Never replace the config unless the original contents were backed up.
                     Err(error) => {
                         format!("could not back up the file: {error}. Normalized config not saved")
                     }
@@ -601,8 +592,7 @@ impl Config {
         }
     }
 
-    // Follow symlinks so saving updates the link target (stow/dotfiles setups); a missing target
-    // is still returned so the first save creates it.
+    // Follow symlinks so saving updates the link target (stow/dotfiles); a missing target is kept.
     fn resolve_destination(path: &Path) -> PathBuf {
         let mut current = path.to_path_buf();
         for _ in 0..MAX_SYMLINK_DEPTH {
@@ -652,8 +642,7 @@ impl Config {
         Self::write_atomic(&destination, contents.as_bytes())
     }
 
-    // Atomic replace: the temp file is created `create_new` in the same directory, starts owner-
-    // only and is removed on any failure.
+    // Atomic replace: temp file is created `create_new` beside the target with owner-only mode.
     fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
         let directory = path
             .parent()
@@ -685,9 +674,7 @@ impl Config {
             return Err(error).with_context(|| format!("writing {}", path.display()));
         }
 
-        // Apply the preserved mode through the open handle only after the
-        // complete contents are in place, so the temporary file itself is
-        // never world-readable.
+        // Apply the preserved mode only after contents are complete, so the temp file is never world-readable.
         file.set_permissions(Permissions::from_mode(mode))
             .with_context(|| format!("setting permissions on {}", path.display()))?;
         Ok(())
@@ -847,7 +834,6 @@ impl Config {
         report
     }
 
-    /// The active saved profile, if profiles are in use and it exists.
     pub fn active_profile(&self) -> Option<&Profile> {
         if self.no_profile {
             return None;
@@ -857,7 +843,6 @@ impl Config {
             .find(|profile| profile.name == self.active)
     }
 
-    /// True when connection settings come from the ad-hoc manual connection rather than a saved profile.
     pub fn is_no_profile(&self) -> bool {
         self.no_profile || self.active_profile().is_none()
     }
@@ -951,7 +936,6 @@ impl Config {
         }
     }
 
-    /// Per-profile options of the active profile or the ad-hoc connection.
     pub fn options(&self) -> ConnectionOptions {
         if let Some(profile) = self.active_profile() {
             profile.options.clone()
@@ -971,7 +955,6 @@ impl Config {
         }
     }
 
-    /// Remember gateways reported by the backend on the current connection.
     pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> bool {
         let mut options = self.options();
         if !options.remember_gateways(gateways) {
@@ -981,7 +964,6 @@ impl Config {
         true
     }
 
-    /// Turn the ad-hoc "No profile" connection into a new saved profile and activate it.
     pub fn save_manual_as_profile(&mut self, name: &str) -> Result<(), String> {
         let manual = self.manual.clone().unwrap_or_default();
         self.add_profile(name.to_string(), String::new())?;
@@ -990,7 +972,6 @@ impl Config {
         Ok(())
     }
 
-    /// A free profile name for "Save as profile".
     pub fn suggested_profile_name(&self) -> String {
         let host = self
             .manual
@@ -1032,7 +1013,6 @@ impl Config {
         normalize_server(self.portal())
     }
 
-    /// Resolve everything the free backend needs for one connect attempt.
     pub fn connect_target(
         &self,
         mode: ConnectMode,

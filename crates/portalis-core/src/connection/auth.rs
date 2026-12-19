@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-/// Why an in-flight authentication was asked to stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthCancelReason {
     User,

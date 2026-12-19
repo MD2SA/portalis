@@ -1,7 +1,4 @@
-//! Root helper runtime: request validation entry point and gpclient supervision.
-//!
-//! The helper is launched by `pkexec` and only ever executes a fixed gpclient
-//! path with an argv it builds itself from a validated request.
+//! Launched by `pkexec`; only executes a fixed gpclient path with argv built from a validated request.
 
 use portalis_core::config::AuthMethod;
 use portalis_core::helper::{
@@ -29,7 +26,6 @@ const MAX_CONTROL_LINE_BYTES: usize = 1024;
 const CONTROL_KILL_DELAY: Duration = Duration::from_secs(5);
 const USAGE: &str = "usage: portalis-helper <check|disconnect|connect>";
 
-/// Resolve the first installed gpclient candidate that is safe to execute as root.
 fn resolve_gpclient() -> Result<PathBuf, String> {
     resolve_gpclient_from(GPCLIENT_CANDIDATES)
 }
@@ -66,8 +62,7 @@ fn resolve_gpclient_from(candidates: &[&str]) -> Result<PathBuf, String> {
 
 fn status_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
-        // 126/127 are reserved for pkexec itself (authorization dismissed or
-        // helper denied); a gpclient exit with those codes must not look like one.
+        // 126/127 are reserved for pkexec itself; do not let gpclient look like it failed there.
         if code == 126 || code == 127 {
             1
         } else {
@@ -95,7 +90,6 @@ fn reset_sighup_before_exec(command: &mut Command) {
     }
 }
 
-/// Run one helper action and return the process exit code.
 pub fn run(
     args: &[String],
     stdin: impl BufRead + Send + 'static,
@@ -385,8 +379,6 @@ fn run_connect<R: BufRead + Send + 'static>(
     };
     let argv = build_argv(&req, invoking_user);
     let password_auth = req.target.options.auth_method == AuthMethod::Password;
-    // Move the reader into the control thread; it continues reading stop
-    // commands after the request line has been consumed.
     spawn_connect(
         &program,
         &argv,
@@ -444,7 +436,7 @@ fn spawn_connect<R: BufRead + Send + 'static>(
     };
 
     if password_auth {
-        // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
+        // gpclient reads --passwd-on-stdin as a line.
         payload.push(b'\n');
     }
     let write_result = match child.stdin.take() {

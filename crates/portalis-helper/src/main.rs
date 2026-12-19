@@ -1,5 +1,3 @@
-//! Thin root entry point for `portalis-helper`.
-
 use std::ffi::CStr;
 use std::io::BufReader;
 
@@ -38,14 +36,12 @@ fn username_for_uid(uid: u32) -> Option<String> {
 }
 
 fn main() {
-    // pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM before execing the
-    // helper. Clear it so the root gpclient is not orphaned when the app exits;
-    // lifecycle is governed by stdin EOF and the control loop instead.
+    // pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpclient
+    // is not orphaned when the app exits. Stdin EOF and the control loop govern lifecycle.
     // SAFETY: PR_SET_PDEATHSIG with signal 0 only clears the inherited signal.
     unsafe {
         libc::prctl(libc::PR_SET_PDEATHSIG, 0);
-        // A terminal hangup must not kill the helper while it supervises
-        // gpclient; child processes reset this back to SIG_DFL before exec.
+        // A hangup must not kill the helper; children reset SIGHUP to SIG_DFL before exec.
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
 

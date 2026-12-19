@@ -27,24 +27,22 @@ cargo test --workspace
 
 ## Comments
 
-Code explains *what* through names and structure. Comments explain *why*.
+Code explains *what* through names and structure. Comments explain *why*, and the default is to delete them.
 
-Write a comment only for:
+Keep a comment only for:
 
-- a non-obvious decision or trade-off;
-- security reasoning (especially in the helper);
-- upstream behaviour or a workaround that the code cannot show (name the tool and version);
-- every `unsafe` block, which needs a `// SAFETY:` comment.
+- a `// SAFETY:` comment on every `unsafe` block (mandatory);
+- security reasoning in the helper or privilege code that stops someone from simplifying a check;
+- external tool behaviour the code cannot show, naming the tool and version where known;
+- a genuinely non-obvious decision whose removal would likely cause a bug.
 
-Do not write:
+Keep kept comments to one or two lines. In tests, keep only comments that explain a non-obvious setup.
 
-- comments that restate the code (`// increment counter`, `// create the button`);
-- commented-out code;
-- section banners or decorative separators;
-- `TODO`/`FIXME` without a linked issue;
-- history notes (`// changed in v0.3`, `// was X before`). Git keeps history.
+If code needs a comment to be clear, improve the code instead: rename it or extract a small, well-named function.
 
-Doc comments (`///`) go on public items only when they add something the name and signature do not say.
+Bad: `// increment counter`
+
+Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpclient is not orphaned.`
 
 ## Code
 

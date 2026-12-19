@@ -1,5 +1,3 @@
-//! gpclient/gpauth backend backed by the platform adapters.
-
 use crate::backend::{
     clean_output, lines, plain_command, run_controlled_child, AuthResult, Backend, BackendError,
     ControlledError, GpclientEarlyExit, GpclientStart, Snapshot, VpnBackend,
@@ -35,7 +33,6 @@ const GATEWAY_LOG_LINES: usize = 400;
 const GPCLIENT_START_GRACE: Duration = Duration::from_millis(500);
 const SESSION_LOG_SCAN_LINES: usize = 2000;
 
-/// Linux gpclient/gpauth backend.
 pub struct GpclientBackend {
     platform: Arc<Platform>,
     lock_candidates: Option<Vec<PathBuf>>,
@@ -57,19 +54,16 @@ impl GpclientBackend {
         &self.platform
     }
 
-    /// Override the lock candidate list for tests/embedding.
     pub fn with_lock_candidates(mut self, candidates: Vec<PathBuf>) -> Self {
         self.lock_candidates = Some(candidates);
         self
     }
 
-    /// Force the installed helper path (tests/embedding) instead of auto-detection.
     pub fn with_helper_path(mut self, helper: impl Into<PathBuf>) -> Self {
         self.helper_path = Some(helper.into());
         self
     }
 
-    /// Path of the root helper when helper mode is active.
     pub fn helper_path(&self) -> Option<&Path> {
         self.helper_path.as_deref()
     }
@@ -112,8 +106,7 @@ impl GpclientBackend {
                 ("Unknown", Some(message.clone()), None)
             }
             (RunningProbe::NotRunning, _) => {
-                // A tun* address by itself proves nothing: another VPN client
-                // may own it. Only a verified gpclient process makes it ours.
+                // A tun* address alone proves nothing; another VPN client may own it.
                 ("Disconnected", None, None)
             }
             (RunningProbe::Unknown(message), _) => ("Unknown", Some(message.clone()), None),
@@ -123,8 +116,7 @@ impl GpclientBackend {
             _ => None,
         };
 
-        // The gateway list only comes from our own gpclient log, so only read
-        // it while a verified tunnel process is running.
+        // Only read our gateway log while a verified gpclient process owns it.
         let gateway_log = match &running {
             RunningProbe::Running(_) => self
                 .gpclient_log_tail(GATEWAY_LOG_LINES)
@@ -177,8 +169,7 @@ impl GpclientBackend {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(_) => {
-                    // Lock unreadable (for example root-only mode 0600): fall
-                    // back to native process inspection below.
+                    // Unreadable lock (for example root-only 0600): fall back to process inspection.
                 }
             }
         }
@@ -258,7 +249,7 @@ impl GpclientBackend {
             },
             Ok(None) => match process_identity(&*self.platform.processes, info.pid) {
                 Some(identity) => identity,
-                // Injected/custom inspectors may not expose procfs start ticks.
+                // Custom inspectors may not expose procfs start ticks.
                 None => ProcessIdentity {
                     pid: info.pid,
                     start_ticks: 0,
@@ -280,7 +271,6 @@ impl GpclientBackend {
         }
     }
 
-    /// Human-readable `gpauth` command line using the resolved tool path.
     pub fn describe_gpauth(&self, target: &ConnectTarget) -> String {
         let program = self
             .platform
@@ -291,7 +281,6 @@ impl GpclientBackend {
         plain_command(&program, &gpauth_args(target))
     }
 
-    /// Human-readable elevated gpclient command using the resolved helper and absolute gpclient path.
     pub fn describe_gpclient(&self, target: &ConnectTarget) -> String {
         if let Some(helper) = &self.helper_path {
             let mut text = format!("pkexec {} connect (gpclient", helper.display());
@@ -397,10 +386,9 @@ impl GpclientBackend {
         self.sudo_connect_ready_for(&ConnectionOptions::default())
     }
 
-    /// Probe sudo with the same argv shape the real connect will use.
     pub fn sudo_connect_ready_for(&self, options: &ConnectionOptions) -> bool {
         if self.helper_path.is_some() {
-            // The polkit helper prompts through pkexec itself; no password is cached.
+            // pkexec prompts itself; no password is cached.
             return true;
         }
         let Ok(binary) = self.resolve_gpclient() else {
@@ -518,12 +506,9 @@ impl GpclientBackend {
                     BackendError::failed(format!("failed to run sudo gpclient: {error}"))
                 })?;
 
-            // If sudo exits before gpclient reads the cookie the write can fail
-            // with EPIPE. Keep the error: an early exit is classified below, and a
-            // child that is still running without its cookie must not be treated
-            // as healthy.
+            // Keep EPIPE: an early exit is classified below, and a child running without its cookie is unhealthy.
             let write_error = if target.options.auth_method == AuthMethod::Password {
-                // gpclient reads --passwd-on-stdin as a line, unlike the cookie payload.
+                // gpclient reads --passwd-on-stdin as a line.
                 let mut payload = cookie.as_bytes().to_vec();
                 payload.push(b'\n');
                 let error = managed.write_stdin(&payload).err();
@@ -551,8 +536,7 @@ impl GpclientBackend {
                     _ => {}
                 }
             }
-            // Ask sudo again instead of parsing its (possibly localized)
-            // message.
+            // Re-probe sudo instead of parsing its localized message.
             let needs_sudo = if helper_mode {
                 false
             } else {
@@ -585,7 +569,6 @@ impl GpclientBackend {
         self.gpclient_disconnect_with(&self.lock_candidates())
     }
 
-    /// Disconnect using an explicit lock candidate list (tests/embedding).
     pub fn gpclient_disconnect_with(&self, candidates: &[PathBuf]) -> Result<(), BackendError> {
         let mut verified = false;
         let mut permission_denied = false;
@@ -602,8 +585,7 @@ impl GpclientBackend {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                    // The lock exists but is readable only by root; sudo
-                    // gpclient disconnect can read it itself.
+                    // Root-only lock: sudo gpclient disconnect can read it itself.
                     permission_denied = true;
                 }
                 Err(error) => {
@@ -721,7 +703,6 @@ impl GpclientBackend {
         parse_gpclient_session_info(&lines)
     }
 
-    /// Gateways gpclient tried during the last run (from its log).
     pub fn known_gateways(&self) -> Vec<GatewayInfo> {
         self.gpclient_log_path()
             .and_then(|path| read_log_tail(&path, SESSION_LOG_SCAN_LINES).ok())
@@ -729,9 +710,7 @@ impl GpclientBackend {
             .unwrap_or_default()
     }
 
-    // portalis never persists cookies or passwords (the cookie lives only in memory and on
-    // gpclient's stdin), and neither tool uses the desktop keyring.
-    /// User-owned sign-in caches of gpauth/gpclient.
+    // Only user-owned sign-in caches; portalis never stores cookies or uses a keyring.
     pub fn credential_locations(&self) -> Vec<CredentialLocation> {
         let paths = &self.platform.paths;
         [
@@ -894,7 +873,7 @@ fn gpclient_status(running: bool, has_ip: bool) -> &'static str {
     }
 }
 
-// gpclient may place global flags before the `connect` subcommand.
+// gpclient allows global flags before the `connect` subcommand.
 pub(crate) fn is_gpclient_tunnel_cmdline(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -937,14 +916,12 @@ fn lock_pid(text: &str) -> Option<u32> {
     text.trim().split(':').next()?.trim().parse().ok()
 }
 
-// Test/diagnostic fallback; runtime probing uses `getifaddrs` through the platform network port.
 #[cfg(test)]
 pub fn parse_tun_ip(text: &str) -> Option<String> {
     crate::platform::parse_tun_ip(text)
 }
 
-// gpauth 2.6 reports auth failures as JSON on stdout and can still exit 0; that payload must not
-// reach gpclient as a cookie.
+// gpauth 2.6 reports failures as JSON on stdout with exit 0; never pass that to gpclient as a cookie.
 fn gpauth_failure(stdout: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
     value
@@ -977,8 +954,7 @@ pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
     args
 }
 
-// Values use `--flag=value` so a path can never be parsed as a separate argument or the positional
-// server.
+// Use `--flag=value` so a path cannot parse as a separate argument or the positional server.
 fn push_shared_option_args(args: &mut Vec<String>, options: &ConnectionOptions) {
     let version = options.client_version.trim();
     if !version.is_empty() {
@@ -1009,10 +985,9 @@ fn expand_target_paths(options: &mut ConnectionOptions) {
     }
 }
 
-// Name of the invoking user, so a custom HIP script is not run as root.
+// Custom HIP scripts run as this user, not root.
 pub fn current_username() -> Option<String> {
-    // SAFETY: getpwuid returns a pointer into static storage or null; the
-    // name is copied before any other passwd call can overwrite it.
+    // SAFETY: getpwuid returns a pointer into static storage; the name is copied before any other passwd call.
     unsafe {
         let entry = libc::getpwuid(libc::getuid());
         if entry.is_null() || (*entry).pw_name.is_null() {
@@ -1025,8 +1000,7 @@ pub fn current_username() -> Option<String> {
     }
 }
 
-// Top-level flags must precede `connect`; narrow sudoers rules like `gpclient connect *` do not
-// match that command line.
+// Top-level flags must precede `connect`; `gpclient connect *` sudoers rules do not match them.
 fn top_level_flags(options: &ConnectionOptions) -> Vec<&'static str> {
     let mut flags = Vec::new();
     if options.ignore_tls_errors {
@@ -1062,15 +1036,12 @@ pub(crate) fn gpclient_connect_args_for(
         .map(str::to_string)
         .collect();
     args.push("connect".to_string());
-    // Validated by `ConnectionOptions::validate`: every entry is a single
-    // option token, never a positional or a flag the flow manages.
+    // Validated as single option tokens, never positionals or flow-managed flags.
     args.extend(options.extra_args.iter().cloned());
     if options.hip {
         let script = options.hip_script.trim();
         if script.is_empty() {
-            // `--hip` takes an optional value; the bare form must never be
-            // followed by the positional server, so it is always
-            // followed by the stdin flag.
+            // Bare `--hip` takes an optional value, so the stdin flag must follow it before the server.
             args.push("--hip".to_string());
         } else {
             args.push(format!("--hip={}", expand_home(script)));
@@ -1087,27 +1058,20 @@ pub(crate) fn gpclient_connect_args_for(
     }
     match target.mode {
         ConnectMode::Portal => {
-            // Gateways that reject the portal auth cookie trigger a second SAML
-            // login. Select the same external browser that gpauth used for the
-            // portal so that login reuses the browser's SSO session; otherwise
-            // gpclient opens its own embedded WebKit window with an empty cookie
-            // jar and Okta asks for credentials again.
+            // Reuse gpauth's external browser so a second SAML login sees its SSO session.
             if !password_auth {
                 args.push(format!("--browser={}", options.browser.as_arg()));
             }
             let gateway = options.selected_gateway.trim();
             if gateway.is_empty() {
-                // Without a gateway selection prompt (stdin carries the
-                // cookie), try gateways in the server-provided priority order.
+                // Stdin carries the cookie, so try gateways in server priority order.
                 args.push("--auto-gateway".to_string());
             } else {
                 args.push(format!("--gateway={gateway}"));
             }
         }
         ConnectMode::Gateway => {
-            // Direct gateway auth produces its own cookie. `--as-gateway`
-            // skips the portal entirely; `--browser` (no value) is the form
-            // recommended for gpclient 2.6.x with external browsers.
+            // `--as-gateway` skips the portal and produces its own cookie.
             args.push("--as-gateway".to_string());
         }
     }
@@ -1158,8 +1122,7 @@ pub(crate) fn gpclient_connect_args_for(
     }
     args.push(target.host.trim().to_string());
     if target.mode == ConnectMode::Gateway && !password_auth {
-        // `--browser` takes an optional value. Put it after the positional
-        // server so clap cannot mistake the gateway host for a browser name.
+        // `--browser` takes an optional value, so place it after the server or clap eats the host.
         if options.browser == AuthBrowser::Auto {
             args.push("--browser".to_string());
         } else {
@@ -1169,14 +1132,10 @@ pub(crate) fn gpclient_connect_args_for(
     args
 }
 
-/// Gateway information gpclient wrote to its log for the current run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GatewayLog {
-    /// Number of gateways the portal config listed ("Found N gateways").
     pub portal_count: Option<usize>,
-    /// Every gateway gpclient named, in log order, without duplicates.
     pub gateways: Vec<KnownGateway>,
-    /// The gateway of the most recent connection attempt.
     pub current: Option<KnownGateway>,
 }
 
@@ -1206,9 +1165,7 @@ fn parse_gateway_mention(text: &str) -> Option<KnownGateway> {
     })
 }
 
-// gpclient logs only the count and each gateway it tries, never the full portal list, so the
-// result can be partial.
-/// Extract the gateway list gpclient (2.x/3.x) logs while it reads the portal config and selects a gateway.
+// gpclient 2.x/3.x logs only the count and each gateway it tries, never the full portal list.
 pub fn parse_gateway_log(text: &str) -> GatewayLog {
     const MARKERS: &[&str] = &[
         "Auto-gateway: attempting gateway ",
@@ -1246,7 +1203,6 @@ pub fn parse_gateway_log(text: &str) -> GatewayLog {
     log
 }
 
-/// gpclient arguments including the historical leading program name.
 pub fn gpclient_args(target: &ConnectTarget) -> Vec<String> {
     let mut args = vec!["gpclient".to_string()];
     args.extend(gpclient_connect_args(target));

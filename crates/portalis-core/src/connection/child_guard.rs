@@ -18,9 +18,7 @@ pub(super) fn linux_platform() -> (Arc<dyn ProcessControl>, Arc<dyn ProcessInspe
     )
 }
 
-/// Stable identity of a process: its PID plus the start time reported by the
-/// platform inspector (Linux: `/proc/<pid>/stat`). Comparing both prevents a
-/// recycled PID from matching an older tunnel process.
+// PID plus procfs start time prevents a recycled PID from matching an older process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessIdentity {
     pub pid: u32,
@@ -31,18 +29,13 @@ pub struct ProcessIdentity {
 pub(crate) struct TerminationReport {
     pub(crate) status: Option<ExitStatus>,
     pub(crate) tracked: Vec<ProcessIdentity>,
-    /// Tracked processes still alive after TERM and KILL.
     pub(crate) survivors: Vec<ProcessIdentity>,
 }
 
-/// Owns a spawned tunnel process; dropping it terminates and reaps the whole owned tree so a live
-/// tunnel is never orphaned by a phase change or quit.
 pub struct ChildGuard {
     child: Option<Box<dyn ManagedChild>>,
     grouped: bool,
-    /// Process identities discovered while the leader was alive. This keeps
-    /// track of descendants even when a wrapper such as sudo puts them in a
-    /// new session/process group or the leader exits before cleanup finishes.
+    // Descendants seen while the leader was alive, including those in a new session or process group.
     pub(super) tracked: Vec<ProcessIdentity>,
     process_control: Arc<dyn ProcessControl>,
     process_inspector: Arc<dyn ProcessInspector>,
@@ -58,8 +51,7 @@ impl ChildGuard {
     pub(crate) fn new_group(child: Box<dyn ManagedChild>) -> Self {
         let (control, inspector) = linux_platform();
         let mut guard = Self::with_process_platform(child, true, control, inspector);
-        // Seed descendant tracking as early as possible while the leader is
-        // guaranteed to be alive (some wrappers fork a monitor/session leader).
+        // Seed tracking while the leader is guaranteed alive; wrappers fork a monitor.
         guard.refresh_tracked();
         guard
     }
@@ -101,9 +93,7 @@ impl ChildGuard {
             if leader_alive {
                 return Ok(None);
             }
-            // Do not let std reap the leader before the group has been
-            // signalled: a TERM-ignoring helper may still hold the pgid and
-            // outlive its parent.
+            // Signal the group before reaping: a TERM-ignoring child may still hold the pgid.
             let report = self.terminate();
             return Ok(report.and_then(|report| report.status));
         }
@@ -139,16 +129,13 @@ impl ChildGuard {
         merge_identities(&mut self.tracked, discovered);
     }
 
-    /// Terminates the owned tree: TERM, grace, KILL, then reap.
-    ///
-    /// sudo 1.9 `use_pty` runs the real command in a new session behind a monitor, so signalling
-    /// the original group alone misses the actual `gpclient`; descendants are discovered first.
+    // sudo 1.9 `use_pty` runs the real command in a new session behind a monitor.
+    // Signalling the original group alone misses `gpclient`, so discover descendants first.
     pub(crate) fn terminate(&mut self) -> Option<TerminationReport> {
         let mut child = self.child.take()?;
         let pid = child.pid();
         if !self.grouped {
-            // Give a helper-controlled child the chance to stop through its
-            // control channel first; signals cannot reach a root process.
+            // Signals cannot reach a root child, so try its control channel first.
             let status = if child.request_stop() {
                 match child.wait_grace(CHILD_STOP_GRACE) {
                     Ok(Some(status)) => Some(status),
@@ -164,9 +151,6 @@ impl ChildGuard {
             });
         }
 
-        // Give a helper-controlled child the chance to stop through its stdin
-        // control channel first: signals against a root gpclient/helper fail
-        // with EPERM harmlessly.
         if child.request_stop() {
             let stopped = match child.wait_grace(CHILD_STOP_GRACE) {
                 Ok(Some(status)) => Some(status),
@@ -188,15 +172,11 @@ impl ChildGuard {
             }
         }
 
-        // Capture the tree while the leader is still present. Include any
-        // previously discovered descendants so a leader that exits early does
-        // not make its reparented children disappear from our view.
+        // Capture the tree while the leader is present, keeping earlier descendants.
         let discovered = discover_tree(&*self.process_inspector, pid, true, &self.tracked);
         merge_identities(&mut self.tracked, discovered);
 
-        // Phase 1: polite SIGTERM to the leader's process group (sudo forwards
-        // it to its monitor/command) and to non-sudo descendants that moved to
-        // another session/process group (or crossed a wrapper).
+        // Phase 1: SIGTERM the leader's group and non-sudo descendants that moved to another group.
         let leader_running =
             process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive);
         signal_group(&*self.process_control, pid, Signal::Term);
@@ -214,7 +194,6 @@ impl ChildGuard {
             signal_pid(&*self.process_control, identity.pid, Signal::Term);
         }
 
-        // Phase 2: give gpclient time to tear down its tunnel/DNS/routes.
         let term_deadline = Instant::now() + Duration::from_millis(500);
         loop {
             self.refresh_tracked_for(pid);
@@ -232,14 +211,11 @@ impl ChildGuard {
             thread::sleep(Duration::from_millis(25));
         }
 
-        // Phase 3: force-stop. Kill the leader/group first: the sudo monitor
-        // detects EOF on its backchannel and tears down the command even when
-        // that command runs as root and cannot be signalled by our uid.
+        // Phase 3: kill the leader first. The sudo monitor then sees EOF and tears down its root command.
         if process_state(&*self.process_inspector, pid).is_some_and(ProcessState::is_alive) {
             signal_pid(&*self.process_control, pid, Signal::Kill);
         }
-        // Even when the leader is a zombie its pgid is still reserved and
-        // helpers in that group must not survive.
+        // A zombie leader still reserves its pgid, so kill the group too.
         signal_group(&*self.process_control, pid, Signal::Kill);
         self.refresh_tracked_for(pid);
         for identity in self.tracked.clone() {
@@ -247,17 +223,14 @@ impl ChildGuard {
                 continue;
             }
             let comm = process_comm(&*self.process_inspector, identity.pid);
-            // Do not kill a sudo monitor directly while non-wrapper children
-            // may still be alive; it is what cleans up a root-owned gpclient.
+            // The sudo monitor cleans up a root-owned gpclient, so keep it while children live.
             if comm == "sudo" || protected_process(&*self.process_inspector, identity.pid, &comm) {
                 continue;
             }
             signal_pid(&*self.process_control, identity.pid, Signal::Kill);
         }
 
-        // Wait for wrapper cleanup. sudo's monitor uses a 2s sleep before its
-        // final SIGKILL when its leader dies, so allow enough time for the
-        // actual gateway process to disappear.
+        // sudo's monitor waits 2s before its final SIGKILL, so allow extra time for cleanup.
         let cleanup_deadline = Instant::now() + Duration::from_millis(3000);
         loop {
             self.refresh_tracked_for(pid);
@@ -270,8 +243,7 @@ impl ChildGuard {
             if survivors.is_empty() {
                 break;
             }
-            // Once only wrapper processes remain, no tunnel command can be
-            // orphaned by stopping the lingering monitor.
+            // Only wrappers remain, so stopping the lingering monitor cannot orphan a tunnel.
             let has_non_wrapper = survivors.iter().any(|identity| {
                 let comm = process_comm(&*self.process_inspector, identity.pid);
                 comm != "sudo" && !protected_process(&*self.process_inspector, identity.pid, &comm)
@@ -304,8 +276,7 @@ impl ChildGuard {
 
         let (status, remaining_child) = reap_with_timeout(child, Duration::from_millis(300));
         if let Some(mut child) = remaining_child {
-            // Never block the engine thread on an unkillable process; a
-            // detached reaper avoids leaking a zombie if it exits later.
+            // Never block the engine thread on an unkillable process; reap it in the background.
             thread::spawn(move || {
                 let _ = child.wait();
             });
@@ -379,8 +350,6 @@ pub(super) fn discover_tree(
     grouped: bool,
     tracked: &[ProcessIdentity],
 ) -> Vec<ProcessIdentity> {
-    // An unreadable process table yields no discoveries; the leader itself is
-    // still signalled by pid/group.
     let entries = inspector.list_lineage().unwrap_or_default();
     select_tree_identities(leader_pid, grouped, tracked, &entries)
 }

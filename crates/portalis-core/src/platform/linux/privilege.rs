@@ -1,8 +1,4 @@
-//! Privilege elevation adapters (`sudo`, `doas`, and an explicit no-op).
-//!
-
-// Non-interactive calls pass the resolved absolute target path so narrow sudoers rules match even
-// when the helper's secure PATH differs.
+// Absolute target paths keep narrow sudoers rules matching even with a secure helper PATH.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,19 +13,16 @@ use crate::platform::{
 const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
 const RUN_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `sudo` adapter preserving `-S -p "" -v` authentication and `-n`.
 pub struct SudoPrivilegeBroker {
     runner: Arc<dyn CommandRunner>,
     sudo: PathBuf,
 }
 
 impl SudoPrivilegeBroker {
-    /// Create a sudo adapter using a resolved `sudo` path.
     pub fn new(runner: Arc<dyn CommandRunner>, sudo: PathBuf) -> Self {
         Self { runner, sudo }
     }
 
-    /// Classify a nonzero sudo output (password-required vs failed).
     pub fn classify_failure(&self, output: &CommandOutput) -> PrivilegeError {
         let message =
             combined_message(output).unwrap_or_else(|| format!("sudo failed ({})", output.status));
@@ -75,7 +68,7 @@ impl PrivilegeBroker for SudoPrivilegeBroker {
             .input(input)
             .env("LC_ALL", "C");
         let result = self.runner.run(&spec);
-        // Wipe our copy of the password even when the helper failed to spawn.
+        // Wipe the password copy even when spawn failed.
         spec.input.fill(0);
         let output = result.map_err(|error| map_command_error(error, "sudo authentication"))?;
         if output.status.success() {
@@ -152,12 +145,10 @@ pub struct DoasPrivilegeBroker {
 }
 
 impl DoasPrivilegeBroker {
-    /// Create a `doas -n` adapter using a resolved `doas` path.
     pub fn new(runner: Arc<dyn CommandRunner>, doas: PathBuf) -> Self {
         Self { runner, doas }
     }
 
-    /// Classify a nonzero doas output (authentication vs other failure).
     pub fn classify_failure(&self, output: &CommandOutput) -> PrivilegeError {
         let message =
             combined_message(output).unwrap_or_else(|| format!("doas failed ({})", output.status));
@@ -254,25 +245,21 @@ impl PrivilegeBroker for DoasPrivilegeBroker {
     }
 }
 
-/// Fallback when no privilege helper is available (or explicitly disabled).
 pub struct NoPrivilegeBroker {
     guidance: String,
 }
 
 impl NoPrivilegeBroker {
-    /// Create a no-op broker whose errors carry `guidance`.
     pub fn new(guidance: impl Into<String>) -> Self {
         Self {
             guidance: guidance.into(),
         }
     }
 
-    /// Guidance explaining why privilege elevation is unavailable.
     pub fn guidance(&self) -> &str {
         &self.guidance
     }
 
-    /// Always returns an Unsupported error carrying the guidance.
     pub fn classify_failure(&self, _output: &CommandOutput) -> PrivilegeError {
         PrivilegeError::Unsupported {
             message: self.guidance.clone(),
@@ -340,7 +327,6 @@ impl PrivilegeBroker for NoPrivilegeBroker {
     }
 }
 
-/// Select the privilege broker based on `PORTALIS_PRIVILEGE`, resolved `sudo`, resolved `doas`, then [`NoPrivilegeBroker`].
 pub fn detect_privilege_broker(
     env: &EnvSnapshot,
     locator: &dyn ToolLocator,

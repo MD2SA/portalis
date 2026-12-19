@@ -1,6 +1,5 @@
 use super::*;
 
-/// Host event relevant to keeping a VPN session alive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemEvent {
     Suspending,
@@ -8,10 +7,8 @@ pub enum SystemEvent {
     NetworkUp,
 }
 
-/// Callback receiving [`SystemEvent`]s on a watcher thread.
 pub type SystemEventSink = Arc<dyn Fn(SystemEvent) + Send + Sync>;
 
-/// Why a [`SystemEventSource`] cannot watch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemEventsUnavailable {
     pub message: String,
@@ -25,9 +22,7 @@ impl fmt::Display for SystemEventsUnavailable {
 
 impl std::error::Error for SystemEventsUnavailable {}
 
-/// Live subscription; dropping it stops every watcher it started.
 pub struct SystemEventWatch {
-    /// Human-readable list of what is being watched (e.g. `logind sleep`).
     pub sources: Vec<&'static str>,
     stop: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -58,7 +53,7 @@ impl Drop for SystemEventWatch {
     }
 }
 
-// With no reachable event bus callers simply run without network/resume reconnects.
+// Without an event bus callers run without network/resume reconnects.
 pub trait SystemEventSource: Send + Sync {
     fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable>;
 }

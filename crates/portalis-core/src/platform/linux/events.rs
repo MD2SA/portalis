@@ -1,8 +1,4 @@
-//! Suspend/resume and network-availability events over the system D-Bus.
-//!
-
-// Uses `gdbus monitor` (ships with GLib) so no D-Bus crate is needed; a missing
-// logind/NetworkManager simply never reports.
+// Uses `gdbus monitor` (GLib) so no D-Bus crate is needed; missing services simply never report.
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Arc;
@@ -35,7 +31,6 @@ const MONITORS: [Monitor; 2] = [
     },
 ];
 
-/// [`SystemEventSource`] backed by `gdbus monitor --system`.
 pub struct LinuxSystemEvents {
     commands: Arc<dyn CommandRunner>,
 }
@@ -117,7 +112,6 @@ impl SystemEventSource for LinuxSystemEvents {
     }
 }
 
-/// Line parser for `gdbus monitor` signal output.
 #[derive(Debug, Default)]
 pub struct SignalParser {
     network_state: Option<u32>,

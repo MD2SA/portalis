@@ -1,5 +1,3 @@
-//! Native Linux implementations of the platform ports.
-
 pub mod command;
 pub mod events;
 pub mod net;

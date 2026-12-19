@@ -1,5 +1,3 @@
-//! Local wall-clock timestamps for log lines.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn local_now() -> Option<libc::tm> {
@@ -9,14 +7,12 @@ fn local_now() -> Option<libc::tm> {
         .unwrap_or(0);
     // SAFETY: `libc::tm` is plain old data and all-zero is a valid value.
     let mut local: libc::tm = unsafe { std::mem::zeroed() };
-    // SAFETY: `localtime_r` only writes through the pointer for the duration
-    // of the call and keeps no reference to it.
+    // SAFETY: localtime_r only writes through the pointer during the call.
     let converted = unsafe { libc::localtime_r(&seconds, &mut local) };
     (!converted.is_null()).then_some(local)
 }
 
 // Stamped on receipt: old gpclient.log lines have no reliable time of their own.
-/// `HH:MM:SS` in the machine's local timezone.
 pub fn timestamp() -> String {
     match local_now() {
         Some(local) => format!(
@@ -27,7 +23,6 @@ pub fn timestamp() -> String {
     }
 }
 
-/// `YYYY-MM-DD HH:MM:SS` in the machine's local timezone, for export headers.
 pub fn datetime() -> String {
     match local_now() {
         Some(local) => format!(
@@ -43,7 +38,6 @@ pub fn datetime() -> String {
     }
 }
 
-/// `YYYYMMDD-HHMMSS`, safe for file names.
 pub fn file_stamp() -> String {
     match local_now() {
         Some(local) => format!(

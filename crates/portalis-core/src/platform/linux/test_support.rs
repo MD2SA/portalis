@@ -1,5 +1,3 @@
-//! Shared test helpers for the Linux platform adapters.
-
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -14,7 +12,6 @@ use crate::platform::{
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Self-cleaning temporary directory unique to this test process.
 pub struct TempDir {
     path: PathBuf,
 }
@@ -73,7 +70,6 @@ impl Drop for TempDir {
     }
 }
 
-/// Build a synthetic `ExitStatus` from an exit code.
 pub fn fake_output(code: i32, stdout: &str, stderr: &str) -> CommandOutput {
     use std::os::unix::process::ExitStatusExt;
     CommandOutput {
@@ -85,7 +81,6 @@ pub fn fake_output(code: i32, stdout: &str, stderr: &str) -> CommandOutput {
 
 type FakeHandler = Box<dyn Fn(&CommandSpec) -> Result<CommandOutput, CommandError> + Send + Sync>;
 
-/// Mock [`CommandRunner`] that records specs and returns scripted responses.
 pub struct FakeRunner {
     calls: Mutex<Vec<CommandSpec>>,
     spawn_calls: Mutex<Vec<(PathBuf, Vec<OsString>)>>,
@@ -141,7 +136,6 @@ impl CommandRunner for FakeRunner {
     }
 }
 
-/// Create an executable file path helper for tests that only need metadata.
 pub fn write_fake_executable(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     if let Some(parent) = path.parent() {

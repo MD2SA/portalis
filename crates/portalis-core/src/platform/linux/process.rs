@@ -1,5 +1,3 @@
-//! Linux process inspection via procfs and process signalling via `libc`.
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,28 +7,24 @@ use crate::platform::{
     Signal, SignalError,
 };
 
-/// Procfs-backed [`ProcessInspector`].
 #[derive(Debug, Clone)]
 pub struct LinuxProcessInspector {
     proc_root: PathBuf,
 }
 
 impl LinuxProcessInspector {
-    /// Create an inspector rooted at the real `/proc`.
     pub fn new() -> Self {
         Self {
             proc_root: PathBuf::from("/proc"),
         }
     }
 
-    /// Inspect a synthetic or mounted procfs tree at `root`.
     pub fn with_proc_root(root: impl Into<PathBuf>) -> Self {
         Self {
             proc_root: root.into(),
         }
     }
 
-    /// Configured procfs root directory.
     pub fn proc_root(&self) -> &Path {
         &self.proc_root
     }
@@ -133,8 +127,7 @@ impl ProcessInspector for LinuxProcessInspector {
             };
             match self.inspect_at(pid) {
                 Ok(info) if info.name == name => matches.push(info),
-                // Processes can exit or be hidden (hidepid) while scanning;
-                // skip unreadable entries rather than failing the scan.
+                // Skip entries that exited or are hidden (hidepid) during the scan.
                 Ok(_)
                 | Err(ProcessError::NotFound { .. })
                 | Err(ProcessError::PermissionDenied { .. })
@@ -147,8 +140,7 @@ impl ProcessInspector for LinuxProcessInspector {
     }
 
     fn current_uid(&self) -> u32 {
-        // SAFETY: geteuid takes no arguments, cannot fail, and has no side
-        // effects.
+        // SAFETY: geteuid takes no arguments, cannot fail, and has no side effects.
         unsafe { libc::geteuid() as u32 }
     }
 
@@ -171,8 +163,7 @@ impl ProcessInspector for LinuxProcessInspector {
             .filter_map(|entry| {
                 let entry = entry.ok()?;
                 let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-                // Processes exit or are hidden (hidepid) while scanning; skip
-                // anything unreadable rather than failing the whole scan.
+                // Skip entries that exited or are hidden (hidepid) during the scan.
                 self.lineage_at(pid).ok()
             })
             .collect();
@@ -201,7 +192,6 @@ fn map_proc_error(pid: u32, path: &Path, error: &io::Error) -> ProcessError {
     }
 }
 
-/// Parse the real UID (first field of the `Uid:` line) from procfs `status`.
 pub fn parse_status_uid(text: &str) -> Option<u32> {
     text.lines().find_map(|line| {
         let rest = line.strip_prefix("Uid:")?;
@@ -209,24 +199,20 @@ pub fn parse_status_uid(text: &str) -> Option<u32> {
     })
 }
 
-/// Return the single-character state following the last `)` in procfs `stat`.
 pub fn parse_stat_state_char(text: &str) -> Option<char> {
     let (_, rest) = text.rsplit_once(')')?;
     rest.trim_start().chars().next()
 }
 
-/// Parse procfs `stat` into a typed [`ProcessState`].
 #[cfg(test)]
 pub(crate) fn parse_process_state(text: &str) -> Option<ProcessState> {
     parse_stat_state_char(text).map(ProcessState::from_stat_char)
 }
 
-/// Parse the process start time (field 22) from procfs `stat`.
 pub fn parse_stat_start_ticks(text: &str) -> Option<u64> {
     let (_, rest) = text.rsplit_once(')')?;
     let mut fields = rest.split_whitespace();
-    // State, ppid, pgrp, session; then skip tty_nr (7) through itrealvalue (21)
-    // so the next field is starttime (22).
+    // Skip tty_nr (7) through itrealvalue (21); the next field is starttime (22).
     let _state = fields.next()?;
     let _ppid = fields.next()?;
     let _pgrp = fields.next()?;
@@ -234,7 +220,6 @@ pub fn parse_stat_start_ticks(text: &str) -> Option<u64> {
     fields.nth(15)?.parse().ok()
 }
 
-/// Parse parent, process group, session and start time from procfs `stat`.
 pub fn parse_stat_lineage(pid: u32, text: &str) -> Option<ProcessLineage> {
     let (_, rest) = text.rsplit_once(')')?;
     let mut fields = rest.split_whitespace();
@@ -242,7 +227,6 @@ pub fn parse_stat_lineage(pid: u32, text: &str) -> Option<ProcessLineage> {
     let ppid = fields.next()?.parse().ok()?;
     let pgrp = fields.next()?.parse().ok()?;
     let session = fields.next()?.parse().ok()?;
-    // tty_nr (7) through itrealvalue (21) precede starttime (22).
     let start_ticks = fields.nth(15)?.parse().ok()?;
     Some(ProcessLineage {
         pid,
@@ -253,7 +237,6 @@ pub fn parse_stat_lineage(pid: u32, text: &str) -> Option<ProcessLineage> {
     })
 }
 
-/// Parse `/proc/<pid>/cmdline` NUL-separated arguments (lossy UTF-8).
 pub fn parse_cmdline(bytes: &[u8]) -> Vec<String> {
     if bytes.is_empty() {
         return Vec::new();
@@ -267,12 +250,10 @@ pub fn parse_cmdline(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Native signal implementation using only `libc::kill`/`libc::killpg`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LinuxProcessControl;
 
 impl LinuxProcessControl {
-    /// Create the native signal controller.
     pub fn new() -> Self {
         Self
     }
@@ -338,13 +319,12 @@ pub(crate) fn raw_signal_pid(pid: u32, signal: Signal) -> Result<(), SignalError
 pub(crate) fn raw_signal_group(pgid: u32, signal: Signal) -> Result<(), SignalError> {
     let target = guard_target(pgid)?;
     let raw = signal_number(signal);
-    // SAFETY: killpg(2) receives a validated positive process group id and a
-    // signal constant.
+    // SAFETY: killpg(2) receives a validated positive process group id and a signal constant.
     let result = unsafe { libc::killpg(target, raw) };
     map_signal_result(pgid, result, None)
 }
 
-// Used to avoid reaping a group leader before signalling surviving group members.
+// Check state before reaping a group leader, so surviving group members can be signalled.
 pub(crate) fn proc_state_char(pid: u32) -> Option<char> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     parse_stat_state_char(&stat)

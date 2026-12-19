@@ -1,5 +1,3 @@
-//! OS-facing ports and adapters for the shared core.
-
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;

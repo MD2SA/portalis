@@ -788,8 +788,6 @@ fn snapshot_falls_back_across_lock_candidates_and_unreadable_lock() {
         Some(4242)
     );
 
-    // A lock path that cannot be read as a file (a directory here) falls
-    // back to native process inspection instead of failing the probe.
     let unreadable = dir.mkdir("unreadable.lock");
     let processes = verified_inspector(4243, 66, &["gpclient", "connect"]);
     let backend = GpclientBackend::new(snapshot_platform(

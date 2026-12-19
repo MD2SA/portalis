@@ -1,5 +1,3 @@
-//! Official GlobalProtect CLI backend backed by the platform adapters.
-
 use crate::backend::{
     combine_bytes, error_message, lines, parse_details, parse_ssl_only, parse_status, Backend,
     BackendError, BackendLogFile, Details, Snapshot, VpnBackend,
@@ -18,7 +16,6 @@ const RUN_TIMEOUT_SECS: u64 = 60;
 const CONNECT_TIMEOUT_SECS: u64 = 300;
 const DISCONNECT_TIMEOUT_SECS: u64 = 60;
 
-/// Official vendor CLI (`globalprotect`) backend.
 pub struct OfficialBackend {
     platform: Arc<Platform>,
 }
@@ -77,12 +74,10 @@ impl OfficialBackend {
         }
     }
 
-    /// Human-readable official command line for logs.
     pub fn describe_command(&self, args: &[&str]) -> String {
         format!("globalprotect {}", args.join(" "))
     }
 
-    /// Human-readable connect command for logs.
     pub fn describe_connect(&self, portal: &str, username: &str) -> String {
         let mut text = format!("globalprotect connect --portal {}", portal.trim());
         if !username.trim().is_empty() {

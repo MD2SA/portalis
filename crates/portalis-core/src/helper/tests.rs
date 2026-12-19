@@ -294,8 +294,7 @@ fn canonical_paths_replace_symlinks_before_building_argv() {
     req.target.options.ssl_key = key_link.display().to_string();
     req.target.options.hip = true;
     req.target.options.hip_script = hip_link.display().to_string();
-    // Use an installed root-owned vpnc-script when the system has one to
-    // cover the root-only vpnc_script path too.
+    // Cover the root-only vpnc-script path when the system has one.
     let vpnc_expected = VPNC_SCRIPT_ALLOWLIST
         .iter()
         .find_map(|candidate| validate_vpnc_script(candidate).ok());
@@ -347,8 +346,7 @@ fn rejects_foreign_owned_certificate_key_and_hip() {
     let hip = dir.write_file("hip.sh", b"#!/bin/sh\n", 0o755);
     let uid = current_uid();
     if uid == 0 {
-        // Root-owned files are always allowed; the pure predicate covers
-        // the rejection policy when running the tests as root.
+        // Root-owned files are always allowed; the predicate covers rejection as root.
         assert!(owner_allowed(uid, 1234));
         return;
     }
@@ -437,7 +435,6 @@ fn helper_available_requires_helper_policy_and_pkexec() {
     let env = EnvSnapshot::new();
     let tools = locator_for(dir.path());
 
-    // No pkexec yet.
     assert!(!helper_available_at(&env, &tools, &helper, &policy));
 
     let pkexec = dir.write_script("pkexec", "exit 0");
@@ -446,7 +443,6 @@ fn helper_available_requires_helper_policy_and_pkexec() {
     assert!(helper_available_at(&env, &tools, &helper, &policy));
     assert!(find_pkexec(&env, &tools).is_some());
 
-    // Missing policy, missing helper, or non-regular helper.
     assert!(!helper_available_at(
         &env,
         &tools,
@@ -462,7 +458,6 @@ fn helper_available_requires_helper_policy_and_pkexec() {
     let helper_dir = dir.mkdir("helper-dir");
     assert!(!helper_available_at(&env, &tools, &helper_dir, &policy));
 
-    // Explicit privilege overrides win over installed files.
     for forced in ["sudo", "doas", "none", " SUDO "] {
         let env = EnvSnapshot::new().with("PORTALIS_PRIVILEGE", forced);
         assert!(!helper_available_at(&env, &tools, &helper, &policy));
@@ -477,7 +472,6 @@ fn helper_available_requires_helper_policy_and_pkexec() {
         &dir.join("missing.policy")
     ));
 
-    // PATH fallback when the tool locator cannot resolve pkexec.
     let empty = TempDir::new("helper-available-empty");
     let fallback_tools = LinuxToolLocator::new(EnvSnapshot::new(), Vec::new())
         .with_common_dirs(Vec::<PathBuf>::new());

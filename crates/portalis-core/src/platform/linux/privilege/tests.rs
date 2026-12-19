@@ -125,7 +125,6 @@ fn sudo_authenticate_passes_password_on_stdin_and_checks_flags() {
         spec.env.get(OsStr::new("LC_ALL")),
         Some(&OsString::from("C"))
     );
-    // Debug output must not leak the password bytes.
     assert!(!format!("{spec:?}").contains("secret"));
 }
 
@@ -312,8 +311,7 @@ fn spawn_privileged_builds_elevated_spec_and_uses_real_runner() {
         ]
     );
 
-    // Real runner + fake sudo script to verify stdin, log redirection and
-    // process group setup end-to-end.
+    // Fake sudo script exercises stdin, log redirection and process group setup.
     let dir = TempDir::new("privilege-spawn");
     let fake_sudo = dir.write_script(
         "sudo",

@@ -1,44 +1,31 @@
-//! Session lifecycle helpers shared by the engine and its frontends.
-//!
-
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Opt-in session recovery preferences. Both default to off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionSettings {
-    /// Reconnect with backoff after the tunnel drops without the user asking.
     pub auto_reconnect: bool,
-    /// Reconnect a dropped tunnel as soon as the network comes back or the machine resumes from suspend.
     pub reconnect_on_network_change: bool,
 }
 
 impl SessionSettings {
-    /// True when nothing differs from the defaults, so the config file does not grow an empty `[session]` table.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
 }
 
-/// Authentication/session lifetime of the current tunnel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
-    /// Wall-clock time at which the gateway ends the session.
     pub expires_at: SystemTime,
-    /// Total lifetime granted at login, when reported.
     pub lifetime: Option<Duration>,
-    /// How long before expiry the gateway itself would warn, when reported.
     pub warning_prior: Option<Duration>,
-    // No backend can extend in place, so "Extend session" always reconnects; this only keeps UI
-    // copy honest.
+    // No backend can extend in place, so UI copy must not imply it can.
     pub gateway_allows_extension: bool,
 }
 
-/// Pre-expiry warning levels, ordered by urgency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExpiryWarning {
     TenMinutes,
@@ -53,7 +40,6 @@ impl ExpiryWarning {
         }
     }
 
-    /// Most urgent warning that applies to `remaining`, if any.
     pub fn for_remaining(remaining: Duration) -> Option<Self> {
         if remaining <= Self::TwoMinutes.threshold() {
             Some(Self::TwoMinutes)
@@ -72,7 +58,6 @@ impl ExpiryWarning {
     }
 }
 
-/// Why the engine (re)starts a connection on its own or on a recovery action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReconnectReason {
     Retry,
@@ -97,7 +82,6 @@ impl ReconnectReason {
         }
     }
 
-    /// True for reconnects the user asked for explicitly.
     pub fn is_user_initiated(self) -> bool {
         matches!(
             self,
@@ -106,7 +90,6 @@ impl ReconnectReason {
     }
 }
 
-/// Auto-reconnect backoff, indexed by 1-based attempt.
 pub const RECONNECT_DELAYS: [Duration; 5] = [
     Duration::from_secs(5),
     Duration::from_secs(10),
@@ -115,10 +98,8 @@ pub const RECONNECT_DELAYS: [Duration; 5] = [
     Duration::from_secs(60),
 ];
 
-/// Attempts made before auto-reconnect gives up.
 pub const MAX_RECONNECT_ATTEMPTS: u32 = RECONNECT_DELAYS.len() as u32;
 
-/// Delay before 1-based `attempt`, or `None` once attempts are exhausted.
 pub fn reconnect_delay(attempt: u32) -> Option<Duration> {
     if attempt == 0 {
         return None;
@@ -126,15 +107,12 @@ pub fn reconnect_delay(attempt: u32) -> Option<Duration> {
     RECONNECT_DELAYS.get(attempt as usize - 1).copied()
 }
 
-/// A gateway portalis has seen for the current portal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayInfo {
-    /// Display name (the host when the server gave none).
     pub name: String,
     pub host: String,
 }
 
-/// Parse `Auto-gateway: attempting gateway NAME (HOST)` lines from gpclient.
 pub fn parse_gpclient_gateways(lines: &[String]) -> Vec<GatewayInfo> {
     const MARKER: &str = "attempting gateway ";
     let mut gateways: Vec<GatewayInfo> = Vec::new();
@@ -161,9 +139,7 @@ pub fn parse_gpclient_gateways(lines: &[String]) -> Vec<GatewayInfo> {
     gateways
 }
 
-/// Parse the last `VPN session info:` line written by gpclient 3.x.
-///
-/// `user_expires` wins; otherwise the line's RFC 3339 stamp plus `lifetime_secs` is used.
+// `user_expires` wins; otherwise the line's RFC 3339 stamp plus `lifetime_secs` is used.
 pub fn parse_gpclient_session_info(lines: &[String]) -> Option<SessionInfo> {
     let line = lines
         .iter()
@@ -229,7 +205,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// Compact remaining-time label such as `2d 4h`, `3h 12m` or `9m`.
 pub fn format_remaining(remaining: Duration) -> String {
     let total = remaining.as_secs();
     let days = total / 86_400;
@@ -246,21 +221,16 @@ pub fn format_remaining(remaining: Duration) -> String {
     }
 }
 
-/// Cached sign-in data a backend owns on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialLocation {
     pub path: PathBuf,
-    /// Human-readable owner/purpose for the confirmation dialog.
     pub description: &'static str,
 }
 
-/// Outcome of [`clear_credential_locations`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CredentialClearReport {
     pub removed: Vec<PathBuf>,
-    /// Paths that could not be removed, with the reason.
     pub failed: Vec<(PathBuf, String)>,
-    /// Extra notes for the user (for example data portalis cannot remove).
     pub notes: Vec<String>,
 }
 
@@ -279,8 +249,7 @@ impl CredentialClearReport {
     }
 }
 
-// Symlinks are unlinked, not followed, so a link cannot redirect deletion outside the backend's
-// directory.
+// Symlinks are unlinked, not followed, so a link cannot redirect deletion elsewhere.
 pub fn clear_credential_locations(locations: &[CredentialLocation]) -> CredentialClearReport {
     let mut report = CredentialClearReport::default();
     for location in locations {

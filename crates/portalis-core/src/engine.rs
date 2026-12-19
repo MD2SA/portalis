@@ -108,7 +108,6 @@ impl Engine {
         }
     }
 
-    // Reconcile polls with local actions so a stale poll cannot regress an active phase.
     pub fn redetect_backends(&mut self) {
         if self.connection.is_active() || self.connection.has_child() {
             return;
@@ -119,6 +118,7 @@ impl Engine {
         self.refresh();
     }
 
+    // Reconcile polls with local actions so a stale poll cannot regress an active phase.
     pub fn refresh(&mut self) {
         self.pump();
         let snapshot = self.backends.snapshot(self.preference);

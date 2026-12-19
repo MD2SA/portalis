@@ -72,7 +72,7 @@ pub(super) fn delete_block_message(connected: bool, server_count: usize) -> Opti
     if let Some(message) = edit_block_message(connected) {
         return Some(message);
     }
-    (server_count <= 1).then_some(LAST_PROFILE_ERROR)
+    (server_count <= 1).then_some(LAST_SERVER_ERROR)
 }
 
 // A failed atomic write is not a name error: the name is still valid and a retry may succeed.

@@ -11,7 +11,7 @@ use gpui::{
 };
 use portalis_vpn::config::{Config, ConnectMode};
 
-use crate::config::{ConfigStore, LAST_PROFILE_ERROR};
+use crate::config::{ConfigStore, LAST_SERVER_ERROR};
 use crate::text_field::{caret_scroll, TextField, CARET_WIDTH, FIELD_PAD_X, FIELD_TEXT_SIZE};
 use crate::theme;
 use crate::ui;

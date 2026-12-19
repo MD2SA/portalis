@@ -114,10 +114,10 @@ fn only_validation_errors_mark_the_name_field() {
 fn deleting_is_blocked_for_the_last_profile_and_prefers_the_connected_rule() {
     assert_eq!(
         delete_block_message(false, 1),
-        Some(LAST_PROFILE_ERROR),
+        Some(LAST_SERVER_ERROR),
         "the last profile must stay"
     );
-    assert_eq!(delete_block_message(false, 0), Some(LAST_PROFILE_ERROR));
+    assert_eq!(delete_block_message(false, 0), Some(LAST_SERVER_ERROR));
     assert_eq!(delete_block_message(false, 2), None);
     assert_eq!(
         delete_block_message(true, 1),

@@ -33,7 +33,9 @@ process logic.
 - `platform/`: platform traits for commands, processes, network, privilege,
   services, tools, environment and system events, with the Linux
   implementation under `platform/linux/` (including `distro.rs`, which maps
-  `/etc/os-release` to install guidance).
+  `/etc/os-release` to install guidance). Linux system events watch logind
+  sleep/resume through `gdbus` and poll physical uplinks in `uplink.rs` for
+  network up/down changes.
 - `session.rs`: session details, gateway parsing, expiry warnings, reconnect
   policy and credential cleanup targets.
 - `logtail.rs`: log tailing state and notices.

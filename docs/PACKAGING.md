@@ -83,10 +83,11 @@ regressing. The first build compiles GPUI and takes several minutes.
 2. Create `release/X.Y.Z` from `develop` and push it. That push runs the full CI:
    `portalis`, package builds, the install matrix and the smoke test. You can
    also run the `CI` workflow manually from the Actions tab.
-3. When CI passes, fast-forward `main` to `release/X.Y.Z`, tag `vX.Y.Z` on
-   `main` and push `main` and the tag. Repository rulesets protect `develop`,
-   `main` and `v*` tags from deletion and force pushes and require linear
-   history. `release/**` also requires linear history and rejects force pushes.
+3. When CI passes, merge `release/X.Y.Z` into `main` with `--no-ff` to record
+   the release merge, tag `vX.Y.Z` on that merge commit, and push `main` and the
+   tag. Repository rulesets protect `develop`, `main` and `v*` tags from
+   deletion and force pushes. `develop` and `release/**` require linear
+   history, while `main` allows merge commits for releases.
 4. `.github/workflows/release.yml` checks the tag against the workspace version,
    builds the three artifacts in the builder image, verifies `SHA256SUMS`, and
    publishes the GitHub release with the matching `CHANGELOG.md` section as

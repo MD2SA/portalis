@@ -1,6 +1,3 @@
-//! Compatibility facade over the backend port and platform adapters.
-//!
-
 use crate::backend::{default_catalog, BackendError, VpnBackend};
 use crate::config::ConnectTarget;
 use crate::connection::AuthControl;
@@ -19,22 +16,18 @@ fn error_string(error: BackendError) -> String {
     error.to_string()
 }
 
-/// Detect the available backend for `preference` using the platform tool locator.
 pub fn detect_backend(preference: BackendPreference) -> Backend {
     default_catalog().detect(preference)
 }
 
-/// Poll the selected backend.
 pub fn snapshot(preference: BackendPreference) -> Snapshot {
     default_catalog().snapshot(preference)
 }
 
-/// True when the user `gpa.service` is verified active.
 pub fn gpa_active() -> bool {
     default_catalog().official().gpa_active()
 }
 
-/// Connect through the official GlobalProtect CLI.
 pub fn connect(
     portal: &str,
     username: &str,
@@ -46,7 +39,6 @@ pub fn connect(
         .map_err(error_string)
 }
 
-/// Disconnect through the official GlobalProtect CLI.
 pub fn disconnect() -> Result<Vec<String>, String> {
     default_catalog()
         .official()
@@ -54,7 +46,6 @@ pub fn disconnect() -> Result<Vec<String>, String> {
         .map_err(error_string)
 }
 
-/// Start the user `gpa.service` through the platform service manager.
 pub fn start_gpa() -> Result<(), String> {
     default_catalog()
         .official()
@@ -62,7 +53,6 @@ pub fn start_gpa() -> Result<(), String> {
         .map_err(error_string)
 }
 
-/// Collect a log bundle through the official GlobalProtect CLI.
 pub fn collect_log() -> Result<String, String> {
     default_catalog()
         .official()
@@ -70,7 +60,6 @@ pub fn collect_log() -> Result<String, String> {
         .map_err(error_string)
 }
 
-/// Query SSL-only mode through the official GlobalProtect CLI.
 pub fn ssl_only_status() -> Result<bool, String> {
     default_catalog()
         .official()
@@ -78,7 +67,6 @@ pub fn ssl_only_status() -> Result<bool, String> {
         .map_err(error_string)
 }
 
-/// Set SSL-only mode through the official GlobalProtect CLI.
 pub fn set_ssl_only(enabled: bool) -> Result<(), String> {
     default_catalog()
         .official()
@@ -86,7 +74,6 @@ pub fn set_ssl_only(enabled: bool) -> Result<(), String> {
         .map_err(error_string)
 }
 
-/// Toggle SSL-only mode and return the resulting state.
 pub fn toggle_ssl_only(current: bool) -> Result<bool, String> {
     default_catalog()
         .official()
@@ -94,12 +81,10 @@ pub fn toggle_ssl_only(current: bool) -> Result<bool, String> {
         .map_err(error_string)
 }
 
-/// Human-readable `gpauth` command line for logs.
 pub fn describe_gpauth(target: &ConnectTarget) -> String {
     default_catalog().gpclient().describe_gpauth(target)
 }
 
-/// Run `gpauth` as the user with cancellable, bounded execution.
 pub fn gpclient_auth(
     target: &ConnectTarget,
     control: Arc<AuthControl>,
@@ -110,12 +95,10 @@ pub fn gpclient_auth(
         .map_err(error_string)
 }
 
-/// True when the privilege broker can run `gpclient connect --help` without prompting (cached credential timestamp or a NOPASSWD rule).
 pub fn sudo_connect_ready() -> bool {
     default_catalog().gpclient().sudo_connect_ready()
 }
 
-/// Validate/cache privilege credentials without giving the helper a terminal.
 pub fn sudo_authenticate(password: &[u8]) -> Result<(), String> {
     default_catalog()
         .gpclient()
@@ -123,7 +106,6 @@ pub fn sudo_authenticate(password: &[u8]) -> Result<(), String> {
         .map_err(error_string)
 }
 
-/// Start the gpclient tunnel in the background with output redirected to the cache log file.
 pub fn gpclient_start(cookie: &str, target: &ConnectTarget) -> Result<GpclientStart, String> {
     default_catalog()
         .gpclient()
@@ -131,12 +113,10 @@ pub fn gpclient_start(cookie: &str, target: &ConnectTarget) -> Result<GpclientSt
         .map_err(error_string)
 }
 
-/// Human-readable elevated gpclient command line for logs.
 pub fn describe_gpclient(target: &ConnectTarget) -> String {
     default_catalog().gpclient().describe_gpclient(target)
 }
 
-/// Stop the gpclient tunnel after verifying the lock/process state.
 pub fn gpclient_disconnect() -> Result<(), String> {
     default_catalog()
         .gpclient()
@@ -144,12 +124,10 @@ pub fn gpclient_disconnect() -> Result<(), String> {
         .map_err(error_string)
 }
 
-/// Cache log path for `gpclient`.
 pub fn gpclient_log_path() -> Option<PathBuf> {
     default_catalog().gpclient().gpclient_log_path()
 }
 
-/// Every backend log file a viewer can follow.
 pub fn log_files() -> Vec<BackendLogFile> {
     let catalog = default_catalog();
     let mut files = catalog.gpclient().log_files();
@@ -161,12 +139,10 @@ pub fn log_files() -> Vec<BackendLogFile> {
     files
 }
 
-/// Directory used for exports when no save dialog is available.
 pub fn download_dir() -> Option<PathBuf> {
     crate::platform::PlatformPaths::from_env().download_dir()
 }
 
-/// Last `max` lines of the `gpclient` cache log.
 pub fn gpclient_log_tail(max: usize) -> Result<Vec<String>, String> {
     default_catalog()
         .gpclient()
@@ -246,7 +222,6 @@ mod tests {
             parse_tun_ip("lo UNKNOWN 127.0.0.1/8\nwg0 UNKNOWN 10.9.0.1/24\n"),
             None
         );
-        // Not a tun interface even though the name starts with "tun".
         assert_eq!(parse_tun_ip("tunnel0 UP 10.8.0.2/24\n"), None);
     }
 

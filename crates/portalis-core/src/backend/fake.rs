@@ -1,5 +1,3 @@
-//! Scripted fake backend for tests and future engine wiring.
-
 use crate::backend::{
     AuthResult, Backend, BackendError, BackendPreference, Details, GpclientStart, Snapshot,
     VpnBackend,
@@ -10,7 +8,7 @@ use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, Ses
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// Recorded fake backend interaction (never includes secret bytes).
+// Never records secret bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FakeCall {
     Snapshot,
@@ -83,7 +81,6 @@ fn default_snapshot(kind: Backend) -> Snapshot {
     }
 }
 
-/// Configurable in-memory [`VpnBackend`] with call recording.
 pub struct FakeBackend {
     kind: Backend,
     state: Mutex<FakeState>,
@@ -167,7 +164,6 @@ impl FakeBackend {
         self.update(|state| state.gpclient_auth = result);
     }
 
-    /// Script the next `gpclient_start` result (consumed by one call).
     pub fn set_gpclient_start(&self, result: Result<GpclientStart, BackendError>) {
         self.update(|state| state.gpclient_start = Some(result));
     }

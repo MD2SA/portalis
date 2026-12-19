@@ -1,6 +1,3 @@
-//! Backend port, DTOs and shared parsers for the environment backends.
-//!
-
 pub mod fake;
 pub mod gpclient;
 pub mod official;
@@ -42,7 +39,6 @@ impl Backend {
     }
 }
 
-/// User preference for backend selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendPreference {
     Auto,
@@ -84,7 +80,6 @@ impl BackendPreference {
     }
 }
 
-/// Connection details displayed by the UI.
 #[derive(Debug, Clone, Default)]
 pub struct Details {
     pub ip: String,
@@ -92,11 +87,9 @@ pub struct Details {
     pub gateway_ip: String,
     pub protocol: String,
     pub uptime: String,
-    /// Gateways the backend reported for the current portal (gpclient only).
     pub gateways: Vec<crate::config::KnownGateway>,
 }
 
-/// Polled backend state.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub backend: Backend,
@@ -105,8 +98,7 @@ pub struct Snapshot {
     pub details: Details,
     pub gpa_active: bool,
     pub error: Option<String>,
-    // Lets a frontend ignore polls still describing a process it just asked to stop, without
-    // ignoring a genuinely new external tunnel.
+    // Lets a frontend ignore polls for a process it just asked to stop, not a new tunnel.
     pub tunnel_process: Option<ProcessIdentity>,
 }
 
@@ -127,7 +119,6 @@ impl Snapshot {
     }
 }
 
-/// Gpclient browser authentication result.
 #[derive(Clone)]
 pub struct AuthResult {
     pub cookie: String,
@@ -147,11 +138,9 @@ impl fmt::Debug for AuthResult {
     }
 }
 
-/// Result of launching the background tunnel.
 pub enum GpclientStart {
     Running(Box<dyn ManagedChild>),
-    // The cookie was already consumed from stdin, so the caller still owns the original and can
-    // retry after refreshing sudo credentials.
+    // The cookie was consumed from stdin, so the caller keeps its copy for a sudo retry.
     EarlyExit(GpclientEarlyExit),
 }
 
@@ -168,17 +157,14 @@ impl fmt::Debug for GpclientStart {
     }
 }
 
-/// Details of an immediate tunnel startup exit.
 #[derive(Debug)]
 pub struct GpclientEarlyExit {
     pub status: ExitStatus,
     pub log: Vec<String>,
-    // Decided from the probe's exit status, not localized sudo output, so the password-required
-    // race works in any locale.
+    // Decided from the probe exit status, not localized sudo output, so it works in any locale.
     pub needs_sudo: bool,
 }
 
-/// Typed backend operation error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendError {
     Unsupported { message: String },
@@ -247,7 +233,6 @@ fn unsupported_operation(kind: Backend, operation: &str) -> BackendError {
     ))
 }
 
-/// Port implemented by connection backends.
 pub trait VpnBackend: Send + Sync {
     fn kind(&self) -> Backend;
 
@@ -346,8 +331,7 @@ pub trait VpnBackend: Send + Sync {
         None
     }
 
-    // The portal config itself needs an authenticated cookie, so this is only a minimal list for
-    // recovery.
+    // The portal config needs a cookie, so this is only a minimal recovery list.
     fn known_gateways(&self) -> Vec<GatewayInfo> {
         Vec::new()
     }
@@ -372,10 +356,8 @@ pub trait VpnBackend: Send + Sync {
     }
 }
 
-/// One followable backend log file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendLogFile {
-    /// Short source label shown in the log viewer (`gpclient`, `PanGPA`).
     pub label: String,
     pub path: PathBuf,
 }
@@ -390,7 +372,6 @@ fn select_backend(preference: BackendPreference, official: bool, gpclient: bool)
     }
 }
 
-/// Detect which backend is available using injected platform tools.
 pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -> Backend {
     let official = platform.tools.is_available(ToolId::Globalprotect);
     let gpclient = platform.tools.is_available(ToolId::Gpclient)
@@ -398,7 +379,6 @@ pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -
     select_backend(preference, official, gpclient)
 }
 
-/// Bundles the platform facade and both backend adapters.
 pub(crate) struct BackendCatalog {
     platform: Arc<Platform>,
     official: OfficialBackend,
@@ -442,7 +422,6 @@ impl BackendCatalog {
     }
 }
 
-/// The two environment backends an engine drives, behind the [`VpnBackend`] port so a frontend or test can inject any implementation (for example [`FakeBackend`]) without touching the host.
 #[derive(Clone)]
 pub struct BackendSet {
     official: Arc<dyn VpnBackend>,
@@ -450,12 +429,10 @@ pub struct BackendSet {
 }
 
 impl BackendSet {
-    /// Pairs an official-CLI backend with a gpclient backend.
     pub fn new(official: Arc<dyn VpnBackend>, gpclient: Arc<dyn VpnBackend>) -> Self {
         Self { official, gpclient }
     }
 
-    /// Real adapters running on top of `platform`.
     pub fn from_platform(platform: Arc<Platform>) -> Self {
         Self::new(
             Arc::new(OfficialBackend::new(Arc::clone(&platform))),
@@ -463,7 +440,6 @@ impl BackendSet {
         )
     }
 
-    /// Real adapters on the process-wide detected platform.
     pub fn system() -> Self {
         Self::from_platform(default_platform())
     }
@@ -476,7 +452,6 @@ impl BackendSet {
         &self.gpclient
     }
 
-    /// Select a backend.
     pub fn detect(&self, preference: BackendPreference) -> Backend {
         select_backend(
             preference,
@@ -485,7 +460,6 @@ impl BackendSet {
         )
     }
 
-    /// Poll the backend selected for `preference`.
     pub fn snapshot(&self, preference: BackendPreference) -> Snapshot {
         match self.detect(preference) {
             Backend::Official => self.official.snapshot(),
@@ -495,14 +469,12 @@ impl BackendSet {
     }
 }
 
-/// True when a privilege helper refused because credentials are required.
 pub fn sudo_needs_password(message: &str) -> bool {
     message
         .to_ascii_lowercase()
         .contains("password is required")
 }
 
-/// Lazily detected process-wide platform shared by the compatibility facade.
 pub fn default_platform() -> Arc<Platform> {
     static PLATFORM: Mutex<Option<(EnvSnapshot, Arc<Platform>)>> = Mutex::new(None);
     let env = EnvSnapshot::from_process();
@@ -519,12 +491,10 @@ pub fn default_platform() -> Arc<Platform> {
     Arc::clone(&platform)
 }
 
-/// Backend catalog backed by [`default_platform`].
 pub(crate) fn default_catalog() -> BackendCatalog {
     BackendCatalog::new(default_platform())
 }
 
-/// Parse `globalprotect show --status` output.
 pub fn parse_status(text: &str) -> String {
     let lower = text.to_lowercase();
     if lower.contains("disconnected") {
@@ -538,7 +508,6 @@ pub fn parse_status(text: &str) -> String {
     }
 }
 
-/// Parse `globalprotect show --details` output.
 pub fn parse_details(text: &str) -> Details {
     let mut details = Details::default();
     for line in text.lines() {
@@ -575,7 +544,6 @@ fn format_uptime(value: &str) -> String {
     }
 }
 
-/// Parse `globalprotect show --ssl-only` output.
 pub fn parse_ssl_only(text: &str) -> Option<bool> {
     let lower = text.to_lowercase();
     if !(lower.contains("ssl only") || lower.contains("ssl-only")) {
@@ -590,7 +558,6 @@ pub fn parse_ssl_only(text: &str) -> Option<bool> {
     }
 }
 
-/// Remove ANSI escape sequences, carriage returns and backspaces.
 pub fn clean_output(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -669,8 +636,7 @@ fn drain(mut reader: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> 
     })
 }
 
-// Cancellation/deadline terminate and reap the child; pipe readers are detached so an inherited
-// pipe holder cannot stall reporting.
+// Pipe readers are detached so an inherited pipe holder cannot stall cancellation reporting.
 pub(crate) fn run_controlled_child(
     mut child: Box<dyn ManagedChild>,
     control: &AuthControl,
@@ -709,8 +675,7 @@ pub(crate) fn run_controlled_child(
     let cancelled = cancelled || control.is_cancelled();
     if cancelled || timed_out {
         if status.success() {
-            // The process exited normally around cancellation/deadline, but a
-            // helper or browser may still hold inherited pipes open.
+            // A helper or browser may still hold inherited pipes open.
             return Ok(CapturedOutput {
                 status,
                 stdout: Vec::new(),

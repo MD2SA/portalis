@@ -1,5 +1,3 @@
-//! Passwordless connect status and cleanup of the retired sudoers rule.
-//!
 //! Packaged installs connect through the polkit-launched portalis-helper. The
 //! setup script can only remove an old sudoers rule left by previous versions.
 
@@ -49,9 +47,8 @@ fn legacy_rule_present(
     gpclient.is_some_and(probe)
 }
 
-// `sudo -l <command>` succeeds for anyone with a password-protected `(ALL) ALL`
-// rule, so it cannot tell the retired rule apart. List the user's rules
-// instead and look for a NOPASSWD entry that covers `<gpclient> connect`.
+// `sudo -l <command>` succeeds for any password-protected `(ALL) ALL` rule, so list the
+// user's rules and look for a NOPASSWD entry covering `<gpclient> connect`.
 fn listing_has_legacy_rule(listing: &str, gpclient: &Path) -> bool {
     let connect = format!("{} connect", gpclient.display());
     listing

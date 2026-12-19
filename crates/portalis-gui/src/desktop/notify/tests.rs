@@ -67,7 +67,6 @@ fn failure_after_a_retry_teardown_is_notified() {
             message: "auth failed".to_string()
         }]
     );
-    // A later auto-reconnect failure is reported too.
     let later = [EngineEvent::Error("timeout".to_string())];
     assert_eq!(tracker.observe(VpnState::Error, &later, "vpn").len(), 1);
 }

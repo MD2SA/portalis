@@ -1,6 +1,3 @@
-//! Desktop-only preferences (theme, tray, notifications, launch behaviour).
-//!
-
 // Kept in `gui.toml` so the file the engine reads is never touched.
 use std::fs;
 use std::io::Write;
@@ -14,13 +11,9 @@ use crate::components::theme::ThemeMode;
 #[serde(default)]
 pub(crate) struct DesktopPrefs {
     pub(crate) theme: ThemeMode,
-    /// Native desktop notifications for connection changes.
     pub(crate) notifications: bool,
-    /// Closing Home hides it to the tray.
     pub(crate) keep_in_tray: Option<bool>,
-    /// Launch without opening Home (only honoured when the tray is visible).
     pub(crate) start_minimized: bool,
-    /// Connect the active profile right after launch.
     pub(crate) connect_on_launch: bool,
 }
 
@@ -37,12 +30,10 @@ impl Default for DesktopPrefs {
 }
 
 impl DesktopPrefs {
-    /// Effective "Keep running in tray" for the current session.
     pub(crate) fn keep_in_tray(&self, tray_available: bool) -> bool {
         tray_available && self.keep_in_tray.unwrap_or(true)
     }
 
-    /// Start hidden only when there is a tray icon to bring the window back.
     pub(crate) fn start_hidden(&self, tray_available: bool) -> bool {
         tray_available && self.start_minimized
     }
@@ -69,7 +60,6 @@ impl DesktopPrefs {
         self.save_to(&path)
     }
 
-    /// Write through a temporary file and rename, like the main config.
     pub(crate) fn save_to(&self, path: &Path) -> Result<(), String> {
         let text = toml::to_string_pretty(self).map_err(|error| error.to_string())?;
         if let Some(dir) = path.parent() {

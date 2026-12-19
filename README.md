@@ -1,109 +1,163 @@
-# Portalis
+<p align="center">
+  <img src="packaging/icons/hicolor/128x128/apps/portalis.png" width="96" height="96" alt="Portalis icon">
+</p>
 
-An unofficial GlobalProtect VPN desktop app for Linux, built with GPUI. It
-drives an installed client and is not a VPN implementation. Portalis is not
-affiliated with or endorsed by Palo Alto Networks.
+<h1 align="center">Portalis</h1>
 
-![Portalis Home](docs/images/home.png)
+<p align="center">
+  A native GlobalProtect VPN app for the Linux desktop.
+</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/MD2SA/portalis/releases/latest"><img src="https://img.shields.io/github/v/release/MD2SA/portalis?label=release&color=3b82f6" alt="Latest release"></a>
+  <a href="https://github.com/MD2SA/portalis/actions/workflows/ci.yml"><img src="https://github.com/MD2SA/portalis/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20x86__64-444" alt="Linux x86_64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT license"></a>
+</p>
 
-- **Native desktop app**: Home, Settings and a separate Logs window.
-- **Home**: connect and disconnect, edit the server address, switch between
-  Portal and Gateway mode, and pick a saved profile or No profile.
-- **Settings**: per-server editing with Connection, Authentication, Host Profile
-  (HIP) and SSL/TLS tabs, plus General desktop preferences, Privileges &
-  diagnostics and About.
-- **Tray and desktop integration**: tray icon, desktop notifications, start at
-  login, System/Light/Dark theme and launch options.
-- **Backends**: the free
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+    <img src="docs/images/hero-light.png" width="820" alt="Portalis Home and Settings windows">
+  </picture>
+</p>
+
+Portalis gives GlobalProtect a clean desktop app on Linux. Connect with one
+click, sign in through your browser, and keep the VPN in your tray. It drives a
+GlobalProtect client you already have and is not a VPN implementation itself.
+
+> [!NOTE]
+> Portalis is an unofficial project. It is not affiliated with or endorsed by
+> Palo Alto Networks.
+
+## Highlights
+
+- **One-click connect.** Enter your portal, press Connect and finish sign-in in
+  the browser. Username and password sign-in is also supported.
+- **No password prompts.** Packaged installs connect through a small polkit
+  helper, so a signed-in desktop session needs no `sudo` password.
+- **Saved servers.** Keep several portals and gateways with their own
+  connection, sign-in, HIP and TLS settings.
+- **Stays connected.** Reconnects after Wi-Fi drops, network changes and resume
+  from sleep.
+- **Lives in your tray.** Tray menu, desktop notifications, start at login, and
+  light or dark theme.
+- **Readable logs.** Live backend logs with search and filters. Copy and export
+  redact secrets.
+- **Two backends.** Works with the free
   [`globalprotect-openconnect`](https://github.com/yuezk/GlobalProtect-openconnect)
-  backend (`gpclient` and `gpauth`) or the official GlobalProtect CLI. Auto
-  prefers the official CLI when both are installed.
-- **Sign-in**: browser SSO, or username and password for the `gpclient`
-  backend. Passwords and session cookies are never stored in the config.
-- **Passwordless connect**: packaged installs use a polkit helper instead of a
-  sudoers rule.
-- **Logs**: live backend logs, search and filters, copy and export with secrets
-  redacted.
-- **Session recovery**: optional auto-reconnect and reconnect on network change
-  or resume, plus credential clearing.
-
-## Supported systems
-
-Any glibc-based x86_64 Linux with a Wayland or X11 desktop session and a working
-Vulkan driver. glibc 2.34 or newer is required. musl distributions such as
-Alpine are not supported. See [`docs/TESTING.md`](docs/TESTING.md) for the
-tested distributions and versions and the full results.
-
-Tested on 2026-12-19:
-
-- Debian 12, 13 and testing
-- Ubuntu 22.04, 24.04 and 26.04
-- Linux Mint 22
-- Fedora 44 and 45
-- openSUSE Tumbleweed and Leap 16
-- Rocky Linux 9 and 10
-- Arch Linux and Void Linux (glibc) using the tarball
+  tools or the official GlobalProtect CLI.
 
 ## Install
 
-Download a package from [GitHub Releases](https://github.com/MD2SA/portalis/releases):
+**1. Install Portalis** from the
+[latest release](https://github.com/MD2SA/portalis/releases/latest).
 
-| Distribution | Package |
+| Distribution | Command |
 |---|---|
-| Debian, Ubuntu, Mint | `.deb` |
-| Fedora, RHEL, Rocky | `.rpm` |
-| openSUSE | `.rpm` |
-| Arch, Manjaro, EndeavourOS | AUR `portalis` or `portalis-git` |
-| Other glibc distributions | portable tarball with `install.sh` |
+| Debian, Ubuntu, Mint | `sudo apt install ./portalis_*_amd64.deb` |
+| Fedora, RHEL, Rocky | `sudo dnf install ./portalis-*.x86_64.rpm` |
+| openSUSE | `sudo zypper install ./portalis-*.x86_64.rpm` |
+| Arch, Manjaro, EndeavourOS | `yay -S portalis` |
+| Any other glibc distribution | extract the tarball and run `sudo ./install.sh` |
 
-Then install one backend. For the free backend, install
-`globalprotect-openconnect`, which provides `gpclient` and `gpauth`. Use your
-distribution package, the AUR, or the
-[upstream releases](https://github.com/yuezk/GlobalProtect-openconnect/releases).
-For the official backend, install the GlobalProtect CLI from your
-organisation's vendor package. Confirm the tools are on `PATH`:
+**2. Install a backend.** Most people use the free one:
 
 ```bash
-command -v gpclient gpauth globalprotect
+# Ubuntu (PPA)
+sudo add-apt-repository ppa:yuezk/globalprotect-openconnect
+sudo apt update
+sudo apt install globalprotect-openconnect
+
+# Arch
+yay -S globalprotect-openconnect
 ```
 
-See [`docs/INSTALL.md`](docs/INSTALL.md) for per-distribution commands,
-including building from source.
+Other distributions can use the packages on the
+[upstream releases page](https://github.com/yuezk/GlobalProtect-openconnect/releases).
+If your organisation gives you the official GlobalProtect CLI, Portalis uses
+that instead.
 
-## First connection
+The [install guide](docs/INSTALL.md) has full steps for every distribution,
+uninstalling and building from source.
 
-1. Open Portalis and enter your portal address in Home. You can also add a
-   saved server in Settings > Servers.
-2. Choose a saved profile if you use one, and pick Portal or Gateway mode.
-3. Press **Connect** and finish sign-in in your browser. With the `gpclient`
-   backend you can also choose username and password sign-in in the server's
-   Authentication tab.
+## Getting started
 
-## Passwordless connect
+1. Open **Portalis** from your app menu.
+2. Type your portal address, for example `vpn.example.edu`, and pick **Portal**
+   or **Gateway**.
+3. Press **Connect** and finish sign-in in the browser window that opens.
 
-Packaged installs and the tarball system install include
-`/usr/libexec/portalis/portalis-helper`, launched through `pkexec`. The polkit
-action `io.github.md2sa.portalis.helper` has `allow_active=yes`, so a signed-in
-local desktop session connects without a password.
+Save the server in **Settings › Servers** to keep it for next time.
 
-Without polkit or `pkexec`, or outside an active local session such as SSH,
-Portalis falls back to `sudo` or `doas` and asks for a password. The old
-sudoers rule setup is retired. `portalis-privilege-setup` only removes rules
-left by previous versions. You can check the current status in Settings >
-Privileges & diagnostics. It shows **Enabled through the Portalis helper** when
-passwordless connect is active.
+## Supported systems
+
+Any x86_64 Linux with glibc 2.34 or newer, a Wayland or X11 desktop and a
+working Vulkan driver. CI installs and launches Portalis in clean containers of
+these distributions:
+
+| Family | Tested versions |
+|---|---|
+| Debian | 12, 13, testing |
+| Ubuntu | 22.04, 24.04, 26.04 |
+| Linux Mint | 22 |
+| Fedora | 44, 45 |
+| openSUSE | Leap 16, Tumbleweed |
+| Rocky Linux | 9, 10 |
+| Arch Linux, Void Linux | tarball |
+
+musl distributions such as Alpine are not supported. Full results are in
+[TESTING.md](docs/TESTING.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    app["Portalis app<br/>(your user)"] -- pkexec --> helper["portalis-helper<br/>(root, validated)"]
+    helper --> gpclient["gpclient"]
+    app --> gpauth["gpauth<br/>(browser sign-in)"]
+    gpclient --> vpn(("VPN tunnel"))
+```
+
+The app runs as your user and never as root. To start the tunnel it asks the
+small `portalis-helper` program through polkit. The helper checks every
+request, starts `gpclient`, and stops it when the app quits. Without polkit,
+Portalis falls back to `sudo` or `doas` and asks for your password. See
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) for the security model.
 
 ## Documentation
 
-- [`docs/INSTALL.md`](docs/INSTALL.md): install and uninstall per distribution.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): crate layout, connect flow and helper security model.
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md): common problems and logs.
-- [`docs/PACKAGING.md`](docs/PACKAGING.md): release artifacts and packaging.
-- [`docs/gpui.md`](docs/gpui.md): app guide and development notes.
+| Guide | What it covers |
+|---|---|
+| [Install](docs/INSTALL.md) | Per-distribution install, uninstall and backends |
+| [User guide](docs/gpui.md) | Every window and setting, configuration file and overrides |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Common problems, logs and bug reports |
+| [Architecture](docs/ARCHITECTURE.md) | Crates, connect flow and helper security model |
+| [Testing](docs/TESTING.md) | Test layers, install matrix and manual checks |
+| [Packaging](docs/PACKAGING.md) | Release artifacts and distribution packages |
+
+## Building from source
+
+```bash
+git clone https://github.com/MD2SA/portalis.git
+cd portalis
+cargo build --release -p portalis
+```
+
+You need a recent stable Rust toolchain and the GPUI system libraries listed in
+the [user guide](docs/gpui.md#requirements). Before opening a pull request,
+run:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Project conventions are in [AGENTS.md](AGENTS.md).
 
 ## License
 
-MIT. The GlobalProtect client remains proprietary and is provided under its
-own terms.
+Portalis is released under the [MIT license](LICENSE). GlobalProtect is a
+trademark of Palo Alto Networks. The official client remains proprietary and is
+provided under its own terms.

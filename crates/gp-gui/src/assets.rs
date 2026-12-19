@@ -70,6 +70,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ),
     ("icons/moon.svg", include_bytes!("../assets/icons/moon.svg")),
     (
+        "icons/pencil.svg",
+        include_bytes!("../assets/icons/pencil.svg"),
+    ),
+    (
         "icons/power.svg",
         include_bytes!("../assets/icons/power.svg"),
     ),
@@ -103,6 +107,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ),
     ("icons/star.svg", include_bytes!("../assets/icons/star.svg")),
     ("icons/sun.svg", include_bytes!("../assets/icons/sun.svg")),
+    (
+        "icons/trash-2.svg",
+        include_bytes!("../assets/icons/trash-2.svg"),
+    ),
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
 ];
 

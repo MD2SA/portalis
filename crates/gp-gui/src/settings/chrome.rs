@@ -258,38 +258,21 @@ impl SettingsView {
                                         this.request_navigation(Navigation::List, cx);
                                     })),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(Self::header_action(
-                                        "server-detail-rename",
-                                        "Rename",
-                                        false,
-                                        cx,
-                                        move |this, window, cx| {
-                                            let servers = this.servers.clone();
-                                            let name = rename_name.clone();
-                                            servers.update(cx, |servers, cx| {
-                                                servers.open_rename(&name, window, cx);
-                                            });
-                                        },
-                                    ))
-                                    .child(Self::header_action(
-                                        "server-detail-delete",
-                                        "Delete",
-                                        true,
-                                        cx,
-                                        move |this, window, cx| {
-                                            let servers = this.servers.clone();
-                                            let name = delete_name.clone();
-                                            servers.update(cx, |servers, cx| {
-                                                servers.open_delete(&name, window, cx);
-                                            });
-                                        },
-                                    )),
-                            ),
+                            .child(div().flex().items_center().gap(px(4.0)).child(
+                                Self::header_action(
+                                    "server-detail-delete",
+                                    "icons/trash-2.svg",
+                                    true,
+                                    cx,
+                                    move |this, window, cx| {
+                                        let servers = this.servers.clone();
+                                        let name = delete_name.clone();
+                                        servers.update(cx, |servers, cx| {
+                                            servers.open_delete(&name, window, cx);
+                                        });
+                                    },
+                                ),
+                            )),
                     )
                     .child(
                         div()
@@ -299,7 +282,7 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .child(
                                 div()
-                                    .flex_1()
+                                    .flex_shrink(1.0)
                                     .min_w(px(0.0))
                                     .truncate()
                                     .text_size(px(22.0))
@@ -308,6 +291,20 @@ impl SettingsView {
                                     .text_color(theme::text())
                                     .child(name),
                             )
+                            .child(Self::header_action(
+                                "server-detail-rename",
+                                "icons/pencil.svg",
+                                false,
+                                cx,
+                                move |this, window, cx| {
+                                    let servers = this.servers.clone();
+                                    let name = rename_name.clone();
+                                    servers.update(cx, |servers, cx| {
+                                        servers.open_rename(&name, window, cx);
+                                    });
+                                },
+                            ))
+                            .child(div().flex_1())
                             .when(active, |this| this.child(active_badge()))
                             .when(!active, |this| {
                                 this.child(
@@ -346,25 +343,29 @@ impl SettingsView {
 
     fn header_action(
         id: &'static str,
-        label: &'static str,
+        icon: &'static str,
         danger: bool,
         cx: &mut Context<Self>,
         action: impl Fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>) + 'static,
     ) -> Stateful<Div> {
         let mut button = div()
             .id(id)
-            .h(px(26.0))
-            .px(px(8.0))
+            .size(px(28.0))
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .rounded(px(6.0))
-            .text_size(px(10.5))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(theme::muted())
+            .rounded(px(7.0))
             .cursor_pointer()
-            .child(label)
+            .child(ui::icon(
+                icon,
+                14.0,
+                if danger {
+                    theme::error()
+                } else {
+                    theme::muted()
+                },
+            ))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 action(this, window, cx);

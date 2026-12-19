@@ -1036,9 +1036,6 @@ fn connection_propagates_platform_adapters_to_owned_children() {
     assert_eq!(pid_calls.first().copied(), Some((pid, Signal::Term)));
 }
 
-// ---- Characterization tests: pin the cancel / stale-poll / protection
-// behaviour that fixed the phantom auto-connect loop.
-
 /// Spawns a grouped `sh` leader whose descendant moves to a new session
 /// and ignores TERM. Returns the leader and the descendant pid.
 fn spawn_stubborn_tree(tag: &str) -> (Child, u32) {

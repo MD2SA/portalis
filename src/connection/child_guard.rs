@@ -28,11 +28,11 @@ pub struct ProcessIdentity {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct TerminationReport {
-    pub status: Option<ExitStatus>,
-    pub tracked: Vec<ProcessIdentity>,
+pub(crate) struct TerminationReport {
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) tracked: Vec<ProcessIdentity>,
     /// Tracked processes still alive after TERM and KILL.
-    pub survivors: Vec<ProcessIdentity>,
+    pub(crate) survivors: Vec<ProcessIdentity>,
 }
 
 /// Owns a spawned tunnel process; dropping it terminates and reaps the whole owned tree so a live
@@ -49,12 +49,13 @@ pub struct ChildGuard {
 }
 
 impl ChildGuard {
-    pub fn new(child: Box<dyn ManagedChild>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(child: Box<dyn ManagedChild>) -> Self {
         let (control, inspector) = linux_platform();
         Self::with_process_platform(child, false, control, inspector)
     }
 
-    pub fn new_group(child: Box<dyn ManagedChild>) -> Self {
+    pub(crate) fn new_group(child: Box<dyn ManagedChild>) -> Self {
         let (control, inspector) = linux_platform();
         let mut guard = Self::with_process_platform(child, true, control, inspector);
         // Seed descendant tracking as early as possible while the leader is
@@ -63,7 +64,7 @@ impl ChildGuard {
         guard
     }
 
-    pub fn with_process_platform(
+    pub(crate) fn with_process_platform(
         child: Box<dyn ManagedChild>,
         grouped: bool,
         process_control: Arc<dyn ProcessControl>,
@@ -88,7 +89,7 @@ impl ChildGuard {
         self
     }
 
-    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.child.is_none() {
             return Ok(None);
         }
@@ -116,7 +117,7 @@ impl ChildGuard {
         Ok(status)
     }
 
-    pub fn into_child(mut self) -> Option<Box<dyn ManagedChild>> {
+    pub(crate) fn into_child(mut self) -> Option<Box<dyn ManagedChild>> {
         self.child.take()
     }
 
@@ -142,7 +143,7 @@ impl ChildGuard {
     ///
     /// sudo 1.9 `use_pty` runs the real command in a new session behind a monitor, so signalling
     /// the original group alone misses the actual `gpclient`; descendants are discovered first.
-    pub fn terminate(&mut self) -> Option<TerminationReport> {
+    pub(crate) fn terminate(&mut self) -> Option<TerminationReport> {
         let mut child = self.child.take()?;
         let pid = child.pid();
         if !self.grouped {

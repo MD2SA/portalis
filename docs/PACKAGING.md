@@ -7,7 +7,7 @@ entry, icons and licenses. System package installs also install:
 
 - `/usr/libexec/portalis/portalis-helper` (mode 0755), the polkit-launched
   helper that runs the validated `gpclient` connect and disconnect commands. It
-  is built from the root crate as `-p portalis-vpn --bin portalis-helper`.
+  is built from the root crate as `-p portalis-core --bin portalis-helper`.
 - `/usr/libexec/portalis/portalis-privilege-setup` (mode 0755), the
   polkit-launched helper that removes a legacy `/etc/sudoers.d/portalis-<user>`
   rule left by previous versions. It cannot create rules.
@@ -20,8 +20,8 @@ entry, icons and licenses. System package installs also install:
 The portable tarball's system install (`sudo ./install.sh`) installs these three
 files at the fixed `/usr` paths too. `--user` and `--prefix` installs skip them
 with a note because polkit requires system paths. The tarball installer warns
-when `pkexec` or a backend is missing from `PATH`. Nothing in `src/` or
-`crates/gp-gui/src` is touched by packaging.
+when `pkexec` or a backend is missing from `PATH`. Nothing in `crates/portalis-core/src/` or
+`crates/portalis-gui/src` is touched by packaging.
 
 ## Dependencies
 
@@ -30,7 +30,7 @@ fallback for systems without polkit or outside an active local session. The
 `gpclient` backend is not packaged in most distributions, so it is suggested or
 optional rather than required.
 
-- Debian and Ubuntu (`crates/gp-gui/Cargo.toml` `[package.metadata.deb]`):
+- Debian and Ubuntu (`crates/portalis-gui/Cargo.toml` `[package.metadata.deb]`):
   depends on `libc6 (>= 2.34)`, `libgcc-s1`, `libxcb1`, `libxkbcommon0`,
   `libxkbcommon-x11-0`, `libvulkan1` and `libwayland-client0`, recommends
   `pkexec | policykit-1`, `sudo | doas`, a Vulkan driver and fontconfig, and
@@ -58,7 +58,7 @@ packaging/build.sh arch            # makepkg PKGBUILD in an archlinux container,
 (`packaging/containers/Containerfile.builder`, Rocky Linux 9 with rustup,
 cargo-deb and cargo-generate-rpm). It can also run on any Linux host with
 rustup, cargo-deb and cargo-generate-rpm. Package metadata is in
-`crates/gp-gui/Cargo.toml` (`[package.metadata.deb]`,
+`crates/portalis-gui/Cargo.toml` (`[package.metadata.deb]`,
 `[package.metadata.generate-rpm]`). The build fails if either binary requires a
 GLIBC symbol above `MAX_GLIBC` (default 2.34), keeping the glibc baseline from
 regressing. The first build compiles GPUI and takes several minutes.

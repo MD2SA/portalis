@@ -51,7 +51,7 @@ BIN="$TARGET_DIR/release/portalis"
 log "building portalis-helper $VERSION (release, stripped) in $TARGET_DIR"
 (
     cd -- "$ROOT"
-    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p portalis-vpn --bin portalis-helper
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p portalis-core --bin portalis-helper
 )
 HELPER_BIN="$TARGET_DIR/release/portalis-helper"
 [ -x "$HELPER_BIN" ] || die "build finished but $HELPER_BIN is missing"
@@ -98,8 +98,8 @@ if want tarball; then
     install -Dm755 "$ROOT/packaging/tarball/install.sh" "$stage/install.sh"
     install -Dm644 "$ROOT/packaging/tarball/README.txt" "$stage/README.txt"
     install -Dm644 "$ROOT/LICENSE" "$stage/LICENSE"
-    install -Dm644 "$ROOT/crates/gp-gui/assets/fonts/LICENSE-Inter.txt" "$stage/LICENSE-Inter.txt"
-    install -Dm644 "$ROOT/crates/gp-gui/assets/icons/LICENSE-Lucide.txt" "$stage/LICENSE-Lucide.txt"
+    install -Dm644 "$ROOT/crates/portalis-gui/assets/fonts/LICENSE-Inter.txt" "$stage/LICENSE-Inter.txt"
+    install -Dm644 "$ROOT/crates/portalis-gui/assets/icons/LICENSE-Lucide.txt" "$stage/LICENSE-Lucide.txt"
     printf '%s\n' "$VERSION" >"$stage/VERSION"
     # Reproducible-ish archive: fixed owner and sorted names.
     tar --sort=name --owner=0 --group=0 --numeric-owner \
@@ -119,7 +119,7 @@ if want rpm; then
     log "building .rpm with cargo-generate-rpm"
     (
         cd -- "$ROOT"
-        cargo generate-rpm -p crates/gp-gui \
+        cargo generate-rpm -p crates/portalis-gui \
             --set-metadata "version = \"$VERSION\"" \
             --set-metadata 'release = "1"' \
             --output "$OUT/portalis-$VERSION-1.$ARCH.rpm"

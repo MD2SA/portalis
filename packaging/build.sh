@@ -25,15 +25,15 @@
 #   --list       print the install-test and smoke matrices and exit
 #
 # Environment: CONTAINER_RUNTIME (podman|docker; auto-detected).
-# Cargo downloads and build output are cached in the gp-packaging-cargo-home
-# and gp-packaging-target-el9 volumes. Nothing is installed on the host.
+# Cargo downloads and build output are cached in the portalis-packaging-cargo-home
+# and portalis-packaging-target-el9 volumes. Nothing is installed on the host.
 #
 set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$HERE/.." && pwd)"
 OUT="$ROOT/target/packages"
-BUILDER=localhost/gp-packaging-builder
+BUILDER=localhost/portalis-packaging-builder
 
 STEPS=()
 BUILD_IMAGE=1
@@ -164,8 +164,8 @@ step_build() {
     "$RT" run --rm \
         -v "$ROOT:/src:ro" \
         -v "$OUT:/out" \
-        -v gp-packaging-cargo-home:/cargo-home \
-        -v gp-packaging-target-el9:/target \
+        -v portalis-packaging-cargo-home:/cargo-home \
+        -v portalis-packaging-target-el9:/target \
         -e CARGO_HOME=/cargo-home -e CARGO_TARGET_DIR=/target \
         "$BUILDER" bash /src/packaging/build-artifacts.sh /out
 }
@@ -313,7 +313,7 @@ step_arch() {
     # shellcheck disable=SC2016 # the script is expanded by the container shell
     "$RT" run --rm \
         -v "$work:/build" \
-        -v gp-packaging-cargo-home-arch:/cargo-home \
+        -v portalis-packaging-cargo-home-arch:/cargo-home \
         docker.io/library/archlinux:latest bash -euo pipefail -c '
             pacman -Syu --noconfirm --needed base-devel namcap git >/dev/null
             useradd -m builder

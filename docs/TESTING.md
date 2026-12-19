@@ -13,7 +13,7 @@
   `doas` must be configured for noninteractive use.
 
 There is no terminal frontend or TUI binary test suite anymore; the former
-terminal UI was removed and the root crate is the shared core library.
+terminal UI was removed and the shared core library lives in `crates/portalis-core`.
 Automated tests do not need root, VPN credentials or a real vendor tarball.
 Never include cookies, passwords, tokens or private portal data in test output.
 
@@ -39,14 +39,14 @@ They are ordinary Rust unit tests and need no root privileges.
 Run the GPUI desktop app checks from the repository root:
 
 ```bash
-export CARGO_TARGET_DIR=/path/to/gp-arch/target   # optional shared target
+export CARGO_TARGET_DIR=/path/to/portalis/target   # optional shared target
 cargo fmt --all -- --check
 cargo clippy -p portalis --all-targets -- -D warnings
 cargo test -p portalis
 cargo build -p portalis
 ```
 
-`cargo test` uses `default-members = ["."]`, so it does not build GPUI
+`cargo test` uses `default-members = ["crates/portalis-core"]`, so it does not build GPUI
 automatically. Run the `-p portalis` commands explicitly.
 
 The generic GUI installer syntax and privilege-helper checks are local:

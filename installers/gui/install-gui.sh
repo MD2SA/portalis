@@ -12,7 +12,7 @@ set -euo pipefail
 readonly PROG="${0##*/}"
 readonly APP_NAME="portalis"
 readonly BIN_NAME="portalis"
-# Oldest rustc the GPUI dependency tree builds with (see crates/gp-gui/Cargo.toml).
+# Oldest rustc the GPUI dependency tree builds with (see crates/portalis-gui/Cargo.toml).
 readonly MIN_RUSTC="1.95"
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -326,7 +326,7 @@ install_all() {
     (
         cd -- "$ROOT"
         cargo build --release -p "$BIN_NAME"
-        cargo build --release -p portalis-vpn --bin portalis-helper
+        cargo build --release -p portalis-core --bin portalis-helper
     ) || die "cargo build failed"
 
     BIN_SRC="$TARGET_DIR/release/$BIN_NAME"

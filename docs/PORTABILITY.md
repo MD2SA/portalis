@@ -1,6 +1,6 @@
 # Portability
 
-The platform layer (`src/platform/linux`) detects tools by capability instead
+The platform layer (`crates/portalis-core/src/platform/linux`) detects tools by capability instead
 of by distribution, so the same binary should work wherever the pieces exist.
 `scripts/portability/` checks that claim in containers, one image per
 distribution, using only the packages from the README dependency tables.
@@ -49,7 +49,7 @@ Not covered by the table:
 
 ## What each step checks
 
-- Core tests: `cargo test --locked` for the root crate (library, example and
+- Core tests: `cargo test --locked` for the `portalis-core` crate (library, example and
   doc tests) with the distribution `rustc`/`cargo` and again with rustup stable.
 - GUI: `cargo check --locked -p portalis` (type-check only; no GPU needed).
 - Installer: `bash -n`, `--help`, option errors, `--user` and `--system`
@@ -75,8 +75,8 @@ scripts/portability/matrix.sh               # re-print the matrix
 ```
 
 Results and per-step logs land in `target/portability/<distro>/`. The cargo
-registry is kept in the `gp-portability-cargo-home` volume and build output in
-one `gp-portability-target-<distro>` volume per distribution, so reruns are
+registry is kept in the `portalis-portability-cargo-home` volume and build output in
+one `portalis-portability-target-<distro>` volume per distribution, so reruns are
 incremental (about a minute when warm; a cold full run takes about ten
 minutes). Remove them with `podman volume rm`. The package lists in
 `scripts/portability/Containerfile.*` mirror the README tables; update both

@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    # Weekly packaging matrix run (Monday 04:23 UTC).
-    - cron: '23 4 * * 1'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -37,7 +34,7 @@ jobs:
       - run: cargo test --workspace
 
   packages:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

@@ -212,17 +212,26 @@ pub fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
     }
     let mut decoded = Vec::with_capacity(bytes.len() / 2);
     for pair in bytes.as_chunks::<2>().0 {
-        let high = hex_nibble(pair[0])
-            .ok_or_else(|| "hex payload contains an invalid digit".to_string())?;
-        let low = hex_nibble(pair[1])
-            .ok_or_else(|| "hex payload contains an invalid digit".to_string())?;
+        let Some(high) = hex_nibble(pair[0]) else {
+            decoded.fill(0);
+            return Err("hex payload contains an invalid digit".to_string());
+        };
+        let Some(low) = hex_nibble(pair[1]) else {
+            decoded.fill(0);
+            return Err("hex payload contains an invalid digit".to_string());
+        };
         decoded.push((high << 4) | low);
     }
     Ok(decoded)
 }
 
-fn owner_allowed(uid: u32, invoking_uid: u32) -> bool {
-    uid == 0 || uid == invoking_uid
+pub fn owner_allowed(
+    uid: u32,
+    mode: u32,
+    invoking_uid: u32,
+    allow_world_readable_root: bool,
+) -> bool {
+    uid == invoking_uid || (allow_world_readable_root && uid == 0 && mode & 0o004 != 0)
 }
 
 fn validate_token(name: &str, value: &str, required: bool) -> Result<(), String> {
@@ -243,7 +252,7 @@ fn validate_token(name: &str, value: &str, required: bool) -> Result<(), String>
     Ok(())
 }
 
-fn file_error(field: &str) -> String {
+pub fn file_error(field: &str) -> String {
     format!("{field}: file is missing or not allowed")
 }
 
@@ -316,16 +325,20 @@ pub fn default_vpnc_script() -> Option<PathBuf> {
     select_default_vpnc_script(VPNC_SCRIPT_ALLOWLIST, validate_vpnc_script)
 }
 
-pub fn apply_default_vpnc_script(
+pub const NO_TRUSTED_VPNC_SCRIPT: &str = "No trusted vpnc-script found. Install vpnc-scripts.";
+
+pub fn ensure_vpnc_script(
     req: &mut ConnectRequest,
     resolve: impl FnOnce() -> Option<PathBuf>,
-) {
+) -> Result<(), String> {
     if !req.target.options.vpnc_script.trim().is_empty() {
-        return;
+        return Ok(());
     }
-    if let Some(script) = resolve() {
-        req.target.options.vpnc_script = script.display().to_string();
-    }
+    let Some(script) = resolve() else {
+        return Err(NO_TRUSTED_VPNC_SCRIPT.to_string());
+    };
+    req.target.options.vpnc_script = script.display().to_string();
+    Ok(())
 }
 
 fn validate_owned_file(
@@ -333,14 +346,20 @@ fn validate_owned_file(
     label: &str,
     invoking_uid: u32,
     require_regular_file: bool,
+    allow_world_readable_root: bool,
 ) -> Result<PathBuf, String> {
     let (canonical, metadata) = canonical_metadata(path, label)?;
     if require_regular_file && !metadata.is_file() {
         return Err(format!("{label} must be a regular file"));
     }
-    if !owner_allowed(metadata.uid(), invoking_uid) {
+    if !owner_allowed(
+        metadata.uid(),
+        metadata.mode(),
+        invoking_uid,
+        allow_world_readable_root,
+    ) {
         return Err(format!(
-            "{label} must be owned by the invoking user or root"
+            "{label} must be owned by the invoking user or a world-readable root file"
         ));
     }
     Ok(canonical)
@@ -354,7 +373,48 @@ pub struct CanonicalPaths {
     pub(crate) hip_script: Option<PathBuf>,
 }
 
+impl CanonicalPaths {
+    pub fn certificate(&self) -> Option<&Path> {
+        self.certificate.as_deref()
+    }
+
+    pub fn ssl_key(&self) -> Option<&Path> {
+        self.ssl_key.as_deref()
+    }
+
+    pub fn hip_script(&self) -> Option<&Path> {
+        self.hip_script.as_deref()
+    }
+}
+
+pub fn validate_payload(payload: &[u8]) -> Result<(), String> {
+    if payload
+        .iter()
+        .any(|&byte| matches!(byte, b'\n' | b'\r' | 0))
+    {
+        return Err("invalid payload".to_string());
+    }
+    if payload.is_empty() {
+        return Err("payload must not be empty".to_string());
+    }
+    if payload.len() > MAX_PAYLOAD_BYTES {
+        return Err("payload is too large".to_string());
+    }
+    Ok(())
+}
+
 pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<CanonicalPaths, String> {
+    let mut payload = decode_hex(&req.payload_hex)?;
+    let result = validate_request_with_payload(req, invoking_uid, &payload);
+    payload.fill(0);
+    result
+}
+
+pub fn validate_request_with_payload(
+    req: &ConnectRequest,
+    invoking_uid: u32,
+    payload: &[u8],
+) -> Result<CanonicalPaths, String> {
     let options = &req.target.options;
     // The app expands `~/` as the invoking user; the root helper must never resolve ~.
     for (field, value) in [
@@ -389,36 +449,30 @@ pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<Canon
     }
     if !options.certificate.trim().is_empty() {
         paths.certificate = Some(
-            validate_owned_file(&options.certificate, "certificate", invoking_uid, true)
-                .map_err(|_| file_error("certificate"))?,
+            validate_owned_file(
+                &options.certificate,
+                "certificate",
+                invoking_uid,
+                true,
+                true,
+            )
+            .map_err(|_| file_error("certificate"))?,
         );
     }
     if !options.ssl_key.trim().is_empty() {
         paths.ssl_key = Some(
-            validate_owned_file(&options.ssl_key, "ssl_key", invoking_uid, true)
+            validate_owned_file(&options.ssl_key, "ssl_key", invoking_uid, true, true)
                 .map_err(|_| file_error("ssl_key"))?,
         );
     }
     if !options.hip_script.trim().is_empty() {
         paths.hip_script = Some(
-            validate_owned_file(&options.hip_script, "hip_script", invoking_uid, false)
+            validate_owned_file(&options.hip_script, "hip_script", invoking_uid, true, false)
                 .map_err(|_| file_error("hip_script"))?,
         );
     }
 
-    let payload = decode_hex(&req.payload_hex)?;
-    if payload
-        .iter()
-        .any(|&byte| matches!(byte, b'\n' | b'\r' | 0))
-    {
-        return Err("invalid payload".to_string());
-    }
-    if payload.is_empty() {
-        return Err("payload must not be empty".to_string());
-    }
-    if payload.len() > MAX_PAYLOAD_BYTES {
-        return Err("payload is too large".to_string());
-    }
+    validate_payload(payload)?;
     Ok(paths)
 }
 

@@ -13,12 +13,16 @@ const ALLOWED_EXTRA_ARGS: &[&str] = &["-v", "-vv", "-vvv", "-q", "--hidpi", "--c
 pub const VPNC_SCRIPT_ALLOWLIST: &[&str] = &[
     "/usr/libexec/gpclient/vpnc-script",
     "/usr/local/libexec/gpclient/vpnc-script",
+    "/usr/lib/gpclient/vpnc-script",
     "/etc/vpnc/vpnc-script",
     "/usr/share/vpnc-scripts/vpnc-script",
+    "/usr/local/share/vpnc-scripts/vpnc-script",
+    "/etc/openconnect/vpnc-script",
     "/usr/lib/vpnc-scripts/vpnc-script",
     "/usr/libexec/vpnc-scripts/vpnc-script",
     "/usr/local/sbin/vpnc-script",
     "/usr/sbin/vpnc-script",
+    "/var/lib/gpclient/scripts/vpnc-script",
 ];
 
 pub fn vpnc_script_path_allowed(path: &Path) -> bool {

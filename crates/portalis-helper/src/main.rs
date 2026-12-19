@@ -36,6 +36,13 @@ fn username_for_uid(uid: u32) -> Option<String> {
 }
 
 fn main() {
+    // SAFETY: umask has no preconditions.
+    unsafe {
+        libc::umask(0o077);
+    }
+    portalis_helper::reset_signals_to_default();
+    portalis_helper::unblock_all_signals();
+
     // pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpclient
     // is not orphaned when the app exits. Stdin EOF and the control loop govern lifecycle.
     // SAFETY: PR_SET_PDEATHSIG with signal 0 only clears the inherited signal.

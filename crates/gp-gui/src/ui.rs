@@ -126,7 +126,8 @@ pub fn setting_row(
                         .child(description),
                 ),
         )
-        .child(div().flex_none().ml_auto().max_w_full().child(control))
+        // No auto margin: alone on a wrapped line, space-between keeps it at the start.
+        .child(div().flex_none().max_w_full().child(control))
 }
 
 /// The one segmented selector used for every choice and boolean toggle.

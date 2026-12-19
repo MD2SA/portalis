@@ -240,8 +240,8 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .child(ui::section_heading(
-                        "Current connection",
-                        "Edits save to the portalis config file.",
+                        "Server",
+                        "Where to connect and how to reach the gateway.",
                     ))
                     .child(ui::card(vec![
                         ui::setting_row(

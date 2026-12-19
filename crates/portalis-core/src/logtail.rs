@@ -1,20 +1,13 @@
-//! Incremental `tail -F` style follower for backend log files.
-//!
-
-// Handles a missing file, in-place truncation (`gpclient_start` recreates with `File::create`),
-// rotation to a new inode, and a half-written last line.
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-/// On first open, start this many bytes before the end so the viewer shows recent context without reading a huge historic file.
 pub const DEFAULT_INITIAL_BACKLOG: u64 = 64 * 1024;
 // A flooding writer is read across several polls instead of one giant allocation.
 pub const DEFAULT_MAX_READ: u64 = 1024 * 1024;
-// Emitted as-is so a binary or runaway writer cannot grow the pending buffer without bound.
+// Emitted as-is so a runaway writer cannot grow the pending buffer without bound.
 const MAX_PENDING_LINE: usize = 64 * 1024;
 
-/// What changed about the followed file during one poll, besides new lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TailNotice {
     Opened,
@@ -23,12 +16,9 @@ pub enum TailNotice {
     Missing,
 }
 
-/// Result of one [`LogTailer::poll`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TailUpdate {
-    /// Complete new lines, without trailing `\n` / `\r\n`.
     pub lines: Vec<String>,
-    /// File lifecycle changes observed during this poll, in order.
     pub notices: Vec<TailNotice>,
 }
 
@@ -67,7 +57,6 @@ enum TailState {
     Open,
 }
 
-/// Follows one log file by path.
 #[derive(Debug)]
 pub struct LogTailer {
     path: PathBuf,
@@ -94,13 +83,11 @@ impl LogTailer {
         }
     }
 
-    /// Override how much existing content the first open shows.
     pub fn with_initial_backlog(mut self, bytes: u64) -> Self {
         self.initial_backlog = bytes;
         self
     }
 
-    /// Override the per-poll read cap.
     pub fn with_max_read(mut self, bytes: u64) -> Self {
         self.max_read = bytes.max(1);
         self
@@ -110,12 +97,10 @@ impl LogTailer {
         &self.path
     }
 
-    /// Byte offset of the next read in the current file.
     pub fn offset(&self) -> u64 {
         self.offset
     }
 
-    /// Read whatever was appended since the last poll.
     pub fn poll(&mut self) -> io::Result<TailUpdate> {
         let mut update = TailUpdate::default();
 
@@ -137,8 +122,7 @@ impl LogTailer {
         match self.state {
             TailState::Fresh => {
                 self.open(id)?;
-                // Show recent context but never start mid-line: skip to the
-                // first newline after the backlog start.
+                // Never start mid-line: skip to the first newline after the backlog start.
                 let start = len.saturating_sub(self.initial_backlog);
                 self.offset = start;
                 if start > 0 {
@@ -147,16 +131,13 @@ impl LogTailer {
                 update.notices.push(TailNotice::Opened);
             }
             TailState::Missing => {
-                // A file that appears while we watch is new content: read it
-                // from the beginning.
                 self.open(id)?;
                 self.offset = 0;
                 update.notices.push(TailNotice::Opened);
             }
             TailState::Open => {
                 if self.id != Some(id) {
-                    // Drain whatever the writer added to the old file before
-                    // it was moved away, then switch to the new one.
+                    // Drain the old file before switching to the new one.
                     let old_len = match self.file.as_ref().map(File::metadata) {
                         Some(Ok(metadata)) => metadata.len(),
                         _ => self.offset,
@@ -201,8 +182,6 @@ impl LogTailer {
         };
         file.seek(SeekFrom::Start(self.offset - 1))?;
         let mut byte = [0u8; 1];
-        // If the byte just before the backlog start is a newline, we already
-        // start on a line boundary.
         if file.read(&mut byte)? == 1 && byte[0] == b'\n' {
             return Ok(());
         }

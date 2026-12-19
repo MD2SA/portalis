@@ -1,7 +1,4 @@
-//! Best-effort secret redaction for log text that leaves the app (export,
-//! Copy all).
-
-// Deliberately conservative: when in doubt, over-redact rather than leak.
+// Conservative: when in doubt, over-redact rather than leak.
 pub const REDACTED: &str = "[REDACTED]";
 
 const SENSITIVE_KEY_PARTS: &[&str] = &[
@@ -32,7 +29,6 @@ const LINE_VALUE_KEYS: &[&str] = &[
     "set-cookie",
 ];
 
-/// Redact every line of `text`, keeping line structure.
 pub fn redact(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (index, line) in text.split('\n').enumerate() {
@@ -58,7 +54,6 @@ fn is_line_value_key(key: &str) -> bool {
     LINE_VALUE_KEYS.contains(&lower.as_str())
 }
 
-/// Redact recognized secret shapes on one line while preserving the rest of its text.
 pub fn redact_line(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
@@ -73,7 +68,6 @@ pub fn redact_line(line: &str) -> String {
             continue;
         }
 
-        // Read a whole key-like token.
         let start = i;
         while i < chars.len() && is_key_char(chars[i]) {
             i += 1;
@@ -82,7 +76,6 @@ pub fn redact_line(line: &str) -> String {
         out.push_str(&key);
 
         if key.eq_ignore_ascii_case("bearer") || key.eq_ignore_ascii_case("basic") {
-            // `Bearer <credential>`: redact the following word.
             let mut j = i;
             while j < chars.len() && chars[j] == ' ' {
                 j += 1;
@@ -120,7 +113,6 @@ pub fn redact_line(line: &str) -> String {
                 j += 1;
             }
         } else if !(is_flag && j > i && j < chars.len() && chars[j] != '-') {
-            // Not `key=`, `key:` or `--key value`: just a word.
             continue;
         }
 
@@ -130,7 +122,6 @@ pub fn redact_line(line: &str) -> String {
         out.extend(&chars[i..j]);
 
         if let Some(quote) = chars.get(j).copied().filter(|ch| matches!(ch, '"' | '\'')) {
-            // Quoted value: redact up to the matching quote.
             out.push(quote);
             let mut k = j + 1;
             while k < chars.len() && chars[k] != quote {

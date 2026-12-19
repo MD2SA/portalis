@@ -430,7 +430,6 @@ extra_args = {args}
         assert!(options.validate().is_ok());
     }
 
-    // `-m 1300` in combination with the `--mtu` long form above.
     let mut config: Config = toml::from_str(
         r#"
 active = "work"
@@ -937,8 +936,7 @@ fn save_to_read_only_directory_keeps_the_existing_file() {
     std::fs::write(&path, original).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
 
-    // Root or another privileged user can bypass mode bits; skip the
-    // assertion there instead of failing the suite.
+    // Root bypasses mode bits; skip the assertion there.
     let probe = dir.join(".write-probe");
     if std::fs::write(&probe, b"").is_ok() {
         let _ = std::fs::remove_file(&probe);
@@ -1441,8 +1439,6 @@ fn failed_backup_does_not_overwrite_the_original_config() {
     let path = dir.join("config.toml");
     let contents = "portal = \"vpn.example.com\"\nusername = \"user\"\n";
     std::fs::write(&path, contents).unwrap();
-    // Block the backup destination so normalization cannot preserve the
-    // original bytes first.
     std::fs::create_dir(backup_path(&path)).unwrap();
 
     let (config, warning) = Config::load_from(&path);

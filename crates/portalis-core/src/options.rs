@@ -1,23 +1,15 @@
-//! Per-profile connection options for the free (gpclient/gpauth) backend.
-//!
-
-// Secrets are deliberately absent: gpclient/gpauth only take a key passphrase as `--key-password`,
-// readable by other users via /proc, so encrypted keys are unsupported.
+// No key passphrase: gpclient/gpauth only take `--key-password`, visible to others via /proc.
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// Upper bounds that keep obviously wrong numbers out of the command line.
 pub const MTU_RANGE: (u32, u32) = (576, 9000);
 pub const DPD_RANGE: (u32, u32) = (1, 3600);
 pub const RECONNECT_RANGE: (u32, u32) = (1, 86_400);
 
-// Extra arguments are an allowlist, never a denylist: gpclient has hidden options
-// such as `--csd-wrapper=<script>` that run code as root.
+// Allowlist, never a denylist: gpclient has hidden root-executing options like `--csd-wrapper`.
 const ALLOWED_EXTRA_ARGS: &[&str] = &["-v", "-vv", "-vvv", "-q", "--hidpi", "--clean"];
 
-/// Installed vpnc-script locations that gpclient may run as root, in the
-/// order the helper tries them when no custom script is configured.
 pub const VPNC_SCRIPT_ALLOWLIST: &[&str] = &[
     "/usr/libexec/gpclient/vpnc-script",
     "/usr/local/libexec/gpclient/vpnc-script",
@@ -29,8 +21,6 @@ pub const VPNC_SCRIPT_ALLOWLIST: &[&str] = &[
     "/usr/sbin/vpnc-script",
 ];
 
-/// True when a canonical path is an installed vpnc-script or a custom script
-/// directly inside `/etc/vpnc/`.
 pub fn vpnc_script_path_allowed(path: &Path) -> bool {
     if VPNC_SCRIPT_ALLOWLIST
         .iter()
@@ -44,8 +34,7 @@ pub fn vpnc_script_path_allowed(path: &Path) -> bool {
             .is_some_and(|name| !name.is_empty() && name != "." && name != "..")
 }
 
-// Passing these again via extra arguments would break the cookie handoff, tunnel lifecycle or
-// gateway selection.
+// Repeating these via extra arguments would break cookie handoff, lifecycle or gateway selection.
 const RESERVED_ARGS: &[&str] = &[
     "--cookie-on-stdin",
     "--passwd-on-stdin",
@@ -93,7 +82,6 @@ const RESERVED_ARGS: &[&str] = &[
     "--csc",
 ];
 
-/// A gateway the backend reported for a portal, remembered per profile so the user can pick it on the next connect.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KnownGateway {
@@ -120,7 +108,6 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 
-/// Client-side checks support (`gpclient --csc`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CscMode {
@@ -150,7 +137,6 @@ impl CscMode {
     }
 }
 
-/// Browser used for SSO sign-in (`gpclient`/`gpauth --browser`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthBrowser {
@@ -183,7 +169,6 @@ impl AuthBrowser {
     }
 }
 
-/// How the user signs in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
@@ -203,82 +188,57 @@ impl AuthMethod {
     }
 }
 
-/// Options stored per saved profile (and for the ad-hoc "No profile" connection).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ConnectionOptions {
-    /// Send a HIP report (`gpclient connect --hip`).
     #[serde(skip_serializing_if = "is_false")]
     pub hip: bool,
-    /// Optional custom HIP executable (`--hip=<path>`). Only used with `hip`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hip_script: String,
-    /// Client certificate: PKCS#12 (.p12/.pfx) or PEM (`--certificate`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub certificate: String,
-    /// Separate PEM private key for a PEM certificate (`--sslkey`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub ssl_key: String,
-    /// Accept invalid server certificates (`--ignore-tls-errors`). Unsafe.
     #[serde(skip_serializing_if = "is_false")]
     pub ignore_tls_errors: bool,
-    /// Client version reported to the server (`--client-version`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub client_version: String,
-    /// Requested MTU (`--mtu`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mtu: Option<u32>,
-    /// Forced dead-peer-detection interval in seconds (`--force-dpd`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dpd_interval: Option<u32>,
-    /// Reconnect retry timeout in seconds (`--reconnect-timeout`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconnect_timeout: Option<u32>,
-    /// Disable DTLS and ESP (`--no-dtls`).
     #[serde(skip_serializing_if = "is_false")]
     pub no_dtls: bool,
-    /// Do not ask for IPv6 connectivity (`--disable-ipv6`).
     #[serde(skip_serializing_if = "is_false")]
     pub disable_ipv6: bool,
-    /// Use the legacy non-XML login POST (`--no-xmlpost`).
     #[serde(skip_serializing_if = "is_false")]
     pub no_xmlpost: bool,
-    /// Hostname reported to the server (`--local-hostname`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub local_hostname: String,
-    /// Tunnel interface name (`--interface`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub interface: String,
-    /// Custom vpnc-script that configures routes and DNS (`--script`). Empty uses gpclient's default.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub vpnc_script: String,
-    /// Client-side checks support (`--csc`).
     #[serde(skip_serializing_if = "is_default")]
     pub csc: CscMode,
-    /// Debug-level gpclient logging (`-v`).
     #[serde(skip_serializing_if = "is_false")]
     pub verbose: bool,
-    /// Browser used for SSO sign-in (`--browser`).
     #[serde(skip_serializing_if = "is_default")]
     pub browser: AuthBrowser,
-    /// Work around the OpenSSL 'unsafe legacy renegotiation' error during sign-in (`gpauth --fix-openssl`).
     #[serde(skip_serializing_if = "is_false")]
     pub fix_openssl: bool,
-    /// How the user signs in. Stored only; the password flow is implemented separately.
     #[serde(skip_serializing_if = "is_default")]
     pub auth_method: AuthMethod,
-    /// Extra `gpclient connect` arguments, passed verbatim as argv entries (never through a shell).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<String>,
-    /// Gateway chosen in portal mode (`--gateway`); empty means auto select.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub selected_gateway: String,
-    /// Gateways the backend reported for this portal.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub known_gateways: Vec<KnownGateway>,
 }
 
-/// Field an option validation error belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionField {
     HipScript,
@@ -315,7 +275,6 @@ impl std::fmt::Display for OptionError {
     }
 }
 
-/// Parse an optional positive number typed into a form. Empty means `None`.
 pub fn parse_optional_number(
     value: &str,
     range: (u32, u32),
@@ -354,7 +313,6 @@ fn check_range(
     Ok(())
 }
 
-/// Split the single-line "extra arguments" field into argv entries.
 pub fn split_extra_args(value: &str) -> Vec<String> {
     value.split_whitespace().map(str::to_string).collect()
 }
@@ -363,7 +321,6 @@ fn flag_name(arg: &str) -> &str {
     arg.split_once('=').map(|(name, _)| name).unwrap_or(arg)
 }
 
-/// Validate one entry of `extra_args` against the allowlist.
 pub(crate) fn validate_extra_arg(arg: &str) -> Result<(), OptionError> {
     if arg.is_empty() || arg.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return Err(OptionError::new(
@@ -408,7 +365,6 @@ pub(crate) fn validate_extra_arg(arg: &str) -> Result<(), OptionError> {
     ))
 }
 
-/// True when a file's uid/mode make it safe to execute as root.
 pub fn root_protected(uid: u32, mode: u32) -> bool {
     uid == 0 && mode & 0o022 == 0
 }
@@ -423,7 +379,6 @@ impl ConnectionOptions {
         self == &Self::default()
     }
 
-    /// Options that change the connection and that the official GlobalProtect CLI cannot apply.
     pub fn unsupported_by_official(&self) -> Vec<&'static str> {
         let mut names = Vec::new();
         if self.hip {
@@ -487,7 +442,6 @@ impl ConnectionOptions {
     }
 
     // Run before every connect so a hand-edited config cannot inject unsafe arguments.
-    /// Validate values that do not depend on the filesystem.
     pub fn validate(&self) -> Result<(), OptionError> {
         if let Some(mtu) = self.mtu {
             check_range(mtu, MTU_RANGE, OptionField::Mtu, "MTU")?;
@@ -586,7 +540,6 @@ impl ConnectionOptions {
         Ok(())
     }
 
-    /// [`validate`](Self::validate) plus checks that configured files exist.
     pub fn validate_with_files(&self) -> Result<(), OptionError> {
         self.validate()?;
         if self.hip && !self.hip_script.trim().is_empty() {
@@ -641,7 +594,6 @@ impl ConnectionOptions {
         Ok(())
     }
 
-    /// Record gateways reported by the backend.
     pub fn remember_gateways(&mut self, gateways: &[KnownGateway]) -> bool {
         let mut changed = false;
         for gateway in gateways {
@@ -673,7 +625,7 @@ impl ConnectionOptions {
     }
 }
 
-/// Expand a leading `~/` so paths typed in the editor work for root gpclient, which would otherwise resolve `~` against root's home.
+// Expand `~/` for the invoking user; root gpclient would resolve `~` against root's home.
 pub fn expand_home(path: &str) -> String {
     match path.strip_prefix("~/") {
         Some(rest) => match dirs::home_dir() {

@@ -54,7 +54,7 @@ impl Drop for SystemEventWatch {
     }
 }
 
-// Without an event bus callers run without network/resume reconnects.
+// Network polling still works without gdbus, so callers only lose events when no source starts.
 pub trait SystemEventSource: Send + Sync {
     fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable>;
 }

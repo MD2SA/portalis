@@ -8,6 +8,7 @@ pub mod probe;
 pub mod process;
 pub mod service;
 pub mod tools;
+mod uplink;
 
 #[cfg(test)]
 pub(crate) mod test_support;

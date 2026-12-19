@@ -1,4 +1,4 @@
-# Portalis desktop app (GPUI)
+# User guide
 
 User guide for the native desktop app in `crates/portalis-gui`. It uses the shared
 core library for backends, configuration and platform integration and is not a
@@ -117,7 +117,7 @@ Home is a fixed 360x500 window and the normal entry point.
 - The mode pill switches between **Portal** and **Gateway**.
 - The profile pill in the footer opens the profile picker with **No profile**,
   saved profiles, **Save as profile** when No profile is shown, and **Manage
-  profiles** which opens Settings > Servers.
+  profiles** which opens Settings › Servers.
 - **No profile** is the default for a fresh config and needs no saved profile.
   Editing the address or mode while a saved profile is active detaches to No
   profile without changing the saved profile.
@@ -343,7 +343,7 @@ sudoers rule approach is retired because a `NOPASSWD` rule for `gpclient` let
 any process running as your user pass arbitrary flags such as `--script` to
 `gpclient` as root.
 
-If an old rule is still installed, Settings > Privileges & diagnostics shows a
+If an old rule is still installed, Settings › Privileges & diagnostics shows a
 warning and a **Remove old sudo rule** button. It runs
 `pkexec portalis-privilege-setup disable <user>`. Without the packaged helper the
 app prompts for the sudo password once per sudo timestamp.

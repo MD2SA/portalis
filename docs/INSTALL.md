@@ -201,7 +201,7 @@ mode. The tarball installer leaves `~/.config/portalis` and logs in
 
 ## Verify passwordless connect
 
-Open Portalis and go to **Settings > Privileges & diagnostics**. The
+Open Portalis and go to **Settings › Privileges & diagnostics**. The
 **Connect without a password** row shows **Enabled through the Portalis helper**
 when the packaged helper and polkit action are active.
 
@@ -211,7 +211,7 @@ also needs `pkexec` and polkit. On Debian and Ubuntu the package name is
 RHEL, Rocky, openSUSE and Arch it is `polkit`.
 
 If an old sudoers rule from a previous Portalis version is still present,
-Settings > Privileges & diagnostics shows a warning and a **Remove old sudo
+Settings › Privileges & diagnostics shows a warning and a **Remove old sudo
 rule** button. The old rule is no longer needed. The helper action
 `io.github.md2sa.portalis.helper` has `allow_active=yes`, so an active local
 desktop session connects without a password. Without polkit or `pkexec`, or

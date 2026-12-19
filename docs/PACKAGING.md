@@ -74,25 +74,16 @@ regressing. The first build compiles GPUI and takes several minutes.
 ## Release
 
 1. Bump `version` in `[workspace.package]` of the root `Cargo.toml` (every crate
-   inherits it, and bump `pkgver` in `packaging/arch/PKGBUILD`), then commit.
-2. Tag `vX.Y.Z` and push the tag.
-3. `.github/workflows/release.yml` checks the tag matches the workspace version
-   in `Cargo.toml`, builds the three artifacts in the builder image, runs the
-   install tests (deb on Debian, rpm on Fedora, tarball on Debian), verifies
-   `SHA256SUMS` and attaches everything to the GitHub release.
-4. Run `updpkgsums` on the PKGBUILD and push to the AUR.
+   inherits it) and `pkgver` in `packaging/arch/PKGBUILD`. Move the
+   `Unreleased` section of `CHANGELOG.md` under the new version and date it.
+2. Check that the `packages` CI job passed on that commit of `main`. It runs the
+   full install matrix and the smoke test.
+3. Tag `vX.Y.Z` and push the tag.
+4. `.github/workflows/release.yml` checks the tag against the workspace version,
+   builds the three artifacts in the builder image, verifies `SHA256SUMS`, and
+   publishes the GitHub release with the matching `CHANGELOG.md` section as
+   notes. It does not run the install matrix again.
+5. Run `updpkgsums` on the PKGBUILD and push it to the AUR.
 
-## Tested (local, podman)
-
-Built once in the Rocky Linux 9 builder image against glibc 2.34.
-
-| Artifact | Result |
-|---|---|
-| `.deb` | PASS on debian:stable (13), debian:oldstable (12), debian:testing, ubuntu 22.04/24.04/26.04 and linuxmint-22: `apt install ./x.deb`, files present, `ldd` clean, Vulkan/Wayland libs pulled in, starts headless without loader error, removal clean |
-| `.rpm` | PASS on fedora:latest (45), fedora:44, opensuse/tumbleweed, opensuse/leap:16.0, rockylinux:9 and rockylinux:10: `dnf` or `zypper install ./x.rpm`, same checks, removal clean |
-| tarball | PASS on debian:stable, fedora:latest, archlinux and void-glibc via `install.sh` (and `--uninstall`); XFAIL on alpine (musl libc) |
-| PKGBUILD / -git | `makepkg --printsrcinfo` parses. The full `build.sh arch` build was not run. |
-
-Not run: the full `build.sh arch` makepkg build, `updpkgsums` without a tag, the
-first real tag run of the release workflow, the GitHub workflow itself, or a
-real display and GPU launch.
+Install results for every target are kept in
+[TESTING.md](TESTING.md#current-matrix-status).

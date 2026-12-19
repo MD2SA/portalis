@@ -1,5 +1,8 @@
 # Testing
 
+How Portalis is tested, from unit tests to the install matrix and the manual
+checks done before a release.
+
 ## Supported test environment
 
 - Linux on x86_64 with a Wayland or X11 desktop session and a working Vulkan

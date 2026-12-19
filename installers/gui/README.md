@@ -142,7 +142,7 @@ Uninstall removes only the binary, desktop entry, icon and, in system mode, the
 polkit policy and helpers. It leaves `~/.config/portalis/config.toml`, logs and
 the backend untouched. System-mode uninstall uses the same `sudo`/`doas`
 selection as install. Remove an old sudoers rule from previous versions with
-**Remove old sudo rule** in Settings > Privileges & diagnostics.
+**Remove old sudo rule** in Settings › Privileges & diagnostics.
 
 ## Limitations
 
@@ -161,7 +161,7 @@ selection as install. Remove an old sudoers rule from previous versions with
   following use the session D-Bus. A StatusNotifier host is needed for the tray
   icon. Without one, closing the window quits the app.
 - **No file association.** The installer does not register a MIME handler or a
-  systemd user unit. Autostart is configured in Settings > General.
+  systemd user unit. Autostart is configured in Settings › General.
 
 ## Checks
 

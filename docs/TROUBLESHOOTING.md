@@ -1,5 +1,8 @@
 # Troubleshooting
 
+Answers to the most common problems. If yours is not here, see
+[How do I report a bug?](#how-do-i-report-a-bug).
+
 ## Why does Portalis ask for a password every time?
 
 Passwordless connect requires `pkexec` and polkit, a system install, and an
@@ -7,7 +10,7 @@ active local desktop session. Install polkit if it is missing. On Debian and
 Ubuntu the package is `pkexec` on recent releases and `policykit-1` on older
 releases. On Fedora, RHEL, Rocky, openSUSE and Arch the package is `polkit`.
 
-Open **Settings > Privileges & diagnostics**. The **Connect without a password**
+Open **Settings › Privileges & diagnostics**. The **Connect without a password**
 row should show **Enabled through the Portalis helper**. If it does not, install
 Portalis from a package or use the tarball system install. A `--user` or
 `--prefix` tarball install skips the helper and policy because polkit needs
@@ -41,7 +44,7 @@ directly.
 ## The browser does not open for SSO
 
 The free backend uses `gpauth` to open the browser. Open the affected server in
-**Settings > Servers**, then the **Authentication** tab, and check the
+**Settings › Servers**, then the **Authentication** tab, and check the
 **Browser** setting. Try **System default**, **Chrome** or **Firefox** instead
 of **Automatic**.
 
@@ -65,7 +68,7 @@ a tunnel up. HIP is a device posture report that the gateway can request to
 check the operating system and security software. It is separate from your VPN
 sign-in.
 
-Open **Settings > Servers**, select the server and open **Host Profile (HIP)**.
+Open **Settings › Servers**, select the server and open **Host Profile (HIP)**.
 Turn on **Send HIP report**. If your organisation provides a custom HIP script,
 enter its path in **HIP script**. The script runs as your normal user, not as
 root.
@@ -126,7 +129,7 @@ an X11 or XWayland session and include the session type in any bug report.
 
 ## Where are the logs and how do I export them?
 
-Open **Settings > Privileges & diagnostics** and press **Open logs**. The Logs
+Open **Settings › Privileges & diagnostics** and press **Open logs**. The Logs
 window follows the engine events and the backend log files live, including
 `~/.cache/portalis/gpclient.log` for the free backend and
 `~/.GlobalProtect/PanGPA.log` for the official CLI.
@@ -150,7 +153,7 @@ Include:
 
 - Your distribution and version.
 - Desktop session type, Wayland or X11, and GPU driver.
-- Portalis version from **Settings > About**.
+- Portalis version from **Settings › About**.
 - Backend in use, `gpclient` or the official CLI, and its version.
 - What you did, what you expected and what happened.
 - Logs and errors copied or exported from Portalis with secrets hidden.

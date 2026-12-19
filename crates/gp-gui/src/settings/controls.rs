@@ -270,17 +270,96 @@ impl SettingsView {
 
     pub(super) fn backend_scope_note(&self) -> Option<Div> {
         match self.form.backend {
-            BackendPreference::Gpclient => None,
             BackendPreference::Official => Some(self.note(
                 theme::error(),
                 "Not supported by this backend",
                 "This profile uses the official GlobalProtect CLI, which cannot apply these options. They are saved but ignored, and Home logs a warning on connect. Switch the backend to gpclient on the Connection page to use them.".to_string(),
             )),
-            BackendPreference::Auto => Some(self.note(
-                theme::warning(),
-                "Applies to the gpclient backend only",
-                "Auto prefers the official GlobalProtect CLI when it is installed. That backend does not support these options: they are ignored and Home logs a warning on connect.".to_string(),
-            )),
+            BackendPreference::Gpclient | BackendPreference::Auto => None,
         }
     }
+
+    pub(super) fn backend_scope_help(&self) -> Option<HelpContent> {
+        (self.form.backend == BackendPreference::Auto).then_some(HELP_BACKEND_AUTO)
+    }
+
+    pub(super) fn help_control(&self, help: HelpContent, cx: &mut Context<Self>) -> Div {
+        let open = self.open_help == Some(help.id);
+        let icon_color = if open { theme::text() } else { theme::muted() };
+        let button_id = gpui::ElementId::Name(format!("{}-button", help.id).into());
+        let card_id = gpui::ElementId::Name(format!("{}-card", help.id).into());
+
+        div()
+            .relative()
+            .size(px(20.0))
+            .flex_none()
+            .child(
+                div()
+                    .id(button_id)
+                    .group(help.id)
+                    .size(px(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(theme::surface_raised()))
+                    .child(
+                        gpui::svg()
+                            .path("icons/circle-help.svg")
+                            .size(px(13.0))
+                            .flex_none()
+                            .text_color(icon_color)
+                            .group_hover(help.id, |style| style.text_color(theme::text())),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.root_focus, cx);
+                        this.open_help = toggle_help(this.open_help, help.id);
+                        cx.notify();
+                    })),
+            )
+            .when(open, |this| {
+                this.child(gpui::deferred(
+                    gpui::anchored()
+                        .offset(gpui::point(px(0.0), px(24.0)))
+                        .child(help_card(help, card_id)),
+                ))
+            })
+    }
+}
+
+fn help_card(help: HelpContent, id: gpui::ElementId) -> Stateful<Div> {
+    div()
+        .id(id)
+        .occlude()
+        .w(px(320.0))
+        .max_w(px(320.0))
+        .p(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::surface())
+        .shadow(vec![
+            BoxShadow::new(px(0.0), px(16.0), theme::shadow_soft()).blur_radius(px(32.0)),
+            BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
+        ])
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .text_size(px(11.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme::text())
+                .child(help.title),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(theme::muted())
+                .child(help.body),
+        )
 }

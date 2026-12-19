@@ -10,15 +10,15 @@ use portalis_vpn::backend::{current_username, default_platform};
 use portalis_vpn::helper::helper_available;
 use portalis_vpn::platform::ToolId;
 
-pub const HELPER: &str = "/usr/libexec/portalis/portalis-privilege-setup";
+pub(crate) const HELPER: &str = "/usr/libexec/portalis/portalis-privilege-setup";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Status {
-    pub helper: bool,
-    pub legacy_rule: bool,
+pub(crate) struct Status {
+    pub(crate) helper: bool,
+    pub(crate) legacy_rule: bool,
 }
 
-pub fn status() -> Status {
+pub(crate) fn status() -> Status {
     let helper = helper_available();
     let setup_script_exists = Path::new(HELPER).exists();
     let gpclient = if setup_script_exists {
@@ -73,7 +73,7 @@ fn probe_legacy_rule(gpclient: &Path) -> bool {
         && listing_has_legacy_rule(&String::from_utf8_lossy(&output.stdout), gpclient)
 }
 
-pub fn disable() -> Result<(), String> {
+pub(crate) fn disable() -> Result<(), String> {
     let user =
         current_username().ok_or_else(|| "Could not determine the current user".to_string())?;
     let argv = helper_argv("disable", &user);

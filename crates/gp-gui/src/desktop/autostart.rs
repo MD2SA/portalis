@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 const FILE_NAME: &str = "portalis.desktop";
 const BIN_NAME: &str = "portalis";
 
-pub fn path() -> Option<PathBuf> {
+pub(crate) fn path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("autostart").join(FILE_NAME))
 }
 
-pub fn is_enabled() -> bool {
+pub(crate) fn is_enabled() -> bool {
     path().is_some_and(|path| is_enabled_at(&path))
 }
 
@@ -24,7 +24,7 @@ fn is_enabled_at(path: &Path) -> bool {
     })
 }
 
-pub fn set_enabled(enabled: bool) -> Result<(), String> {
+pub(crate) fn set_enabled(enabled: bool) -> Result<(), String> {
     let path = path().ok_or("No config directory is available")?;
     if enabled {
         write_entry(&path, &exec_target()?)
@@ -111,7 +111,7 @@ fn entry_is_stale(text: &str, exists: impl Fn(&Path) -> bool) -> bool {
 }
 
 /// Rewrite an enabled entry whose absolute `Exec=` no longer exists. Other lines are kept.
-pub fn repair_if_stale() {
+pub(crate) fn repair_if_stale() {
     let Some(path) = path() else { return };
     let Ok(text) = fs::read_to_string(&path) else {
         return;

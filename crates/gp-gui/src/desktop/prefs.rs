@@ -12,16 +12,16 @@ use crate::theme::ThemeMode;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct DesktopPrefs {
-    pub theme: ThemeMode,
+pub(crate) struct DesktopPrefs {
+    pub(crate) theme: ThemeMode,
     /// Native desktop notifications for connection changes.
-    pub notifications: bool,
+    pub(crate) notifications: bool,
     /// Closing Home hides it to the tray.
-    pub keep_in_tray: Option<bool>,
+    pub(crate) keep_in_tray: Option<bool>,
     /// Launch without opening Home (only honoured when the tray is visible).
-    pub start_minimized: bool,
+    pub(crate) start_minimized: bool,
     /// Connect the active profile right after launch.
-    pub connect_on_launch: bool,
+    pub(crate) connect_on_launch: bool,
 }
 
 impl Default for DesktopPrefs {
@@ -38,39 +38,39 @@ impl Default for DesktopPrefs {
 
 impl DesktopPrefs {
     /// Effective "Keep running in tray" for the current session.
-    pub fn keep_in_tray(&self, tray_available: bool) -> bool {
+    pub(crate) fn keep_in_tray(&self, tray_available: bool) -> bool {
         tray_available && self.keep_in_tray.unwrap_or(true)
     }
 
     /// Start hidden only when there is a tray icon to bring the window back.
-    pub fn start_hidden(&self, tray_available: bool) -> bool {
+    pub(crate) fn start_hidden(&self, tray_available: bool) -> bool {
         tray_available && self.start_minimized
     }
 
-    pub fn path() -> Option<PathBuf> {
+    pub(crate) fn path() -> Option<PathBuf> {
         dirs::config_dir().map(|dir| dir.join("portalis").join("gui.toml"))
     }
 
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         Self::path()
             .map(|path| Self::load_from(&path))
             .unwrap_or_default()
     }
 
-    pub fn load_from(path: &Path) -> Self {
+    pub(crate) fn load_from(path: &Path) -> Self {
         fs::read_to_string(path)
             .ok()
             .and_then(|text| toml::from_str(&text).ok())
             .unwrap_or_default()
     }
 
-    pub fn save(&self) -> Result<(), String> {
+    pub(crate) fn save(&self) -> Result<(), String> {
         let path = Self::path().ok_or("No config directory is available")?;
         self.save_to(&path)
     }
 
     /// Write through a temporary file and rename, like the main config.
-    pub fn save_to(&self, path: &Path) -> Result<(), String> {
+    pub(crate) fn save_to(&self, path: &Path) -> Result<(), String> {
         let text = toml::to_string_pretty(self).map_err(|error| error.to_string())?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|error| format!("Could not save: {error}"))?;

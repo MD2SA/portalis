@@ -32,8 +32,19 @@ affiliated with or endorsed by Palo Alto Networks.
 ## Supported systems
 
 Any glibc-based x86_64 Linux with a Wayland or X11 desktop session and a working
-Vulkan driver. See [`docs/TESTING.md`](docs/TESTING.md) for the tested
-distributions and versions.
+Vulkan driver. glibc 2.34 or newer is required. musl distributions such as
+Alpine are not supported. See [`docs/TESTING.md`](docs/TESTING.md) for the
+tested distributions and versions and the full results.
+
+Tested on 2026-12-19:
+
+- Debian 12, 13 and testing
+- Ubuntu 22.04, 24.04 and 26.04
+- Linux Mint 22
+- Fedora 44 and 45
+- openSUSE Tumbleweed and Leap 16
+- Rocky Linux 9 and 10
+- Arch Linux and Void Linux (glibc) using the tarball
 
 ## Install
 

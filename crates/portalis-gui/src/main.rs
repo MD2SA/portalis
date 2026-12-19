@@ -6,7 +6,7 @@ mod worker;
 
 use gpui::prelude::*;
 use gpui::{
-    px, size, App, Bounds, Entity, Global, TitlebarOptions, WindowBackgroundAppearance,
+    px, size, App, Bounds, Entity, Global, QuitMode, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowOptions,
 };
 use gpui_platform::application;
@@ -196,10 +196,11 @@ fn main() {
 
     application()
         .with_assets(components::assets::Assets)
+        // GPUI 0.3 quits on Linux when the last window closes. Quitting is decided below
+        // instead, so closing the window can leave the app running in the tray.
+        .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             components::assets::load_fonts(cx);
-            // Match the GPUI example: closing the last window quits the app instead of leaving a
-            // windowless process. Home registers its own close guard so a tunnel is never dropped silently.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() && !desktop::keep_in_tray(cx) {
                     cx.quit();

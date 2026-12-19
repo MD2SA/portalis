@@ -11,7 +11,6 @@ use crate::platform::{
 
 const GDBUS: &str = "gdbus";
 const NM_STATE_CONNECTED_GLOBAL: u32 = 70;
-const NM_STATE_CONNECTING: u32 = 40;
 
 struct Monitor {
     label: &'static str,
@@ -145,10 +144,9 @@ impl SignalParser {
             if state == NM_STATE_CONNECTED_GLOBAL && previous != Some(NM_STATE_CONNECTED_GLOBAL) {
                 return Some(SystemEvent::NetworkUp);
             }
-            // Only a lost link counts. NetworkManager also drops to 50 or 60 when its
-            // connectivity check fails, which a full-tunnel VPN can cause by itself.
-            let was_linked = previous.is_some_and(|previous| previous > NM_STATE_CONNECTING);
-            if was_linked && state <= NM_STATE_CONNECTING {
+            // Externally managed bridges such as docker0 keep NetworkManager at 50 or 60
+            // after Wi-Fi is gone, so any drop below global counts.
+            if previous == Some(NM_STATE_CONNECTED_GLOBAL) && state < NM_STATE_CONNECTED_GLOBAL {
                 return Some(SystemEvent::NetworkDown);
             }
         }
@@ -198,8 +196,7 @@ mod tests {
         assert_eq!(parser.parse(&line(20)), None);
         assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
         assert_eq!(parser.parse(&line(70)), None);
-        assert_eq!(parser.parse(&line(50)), None);
-        assert_eq!(parser.parse(&line(20)), Some(SystemEvent::NetworkDown));
+        assert_eq!(parser.parse(&line(50)), Some(SystemEvent::NetworkDown));
         assert_eq!(parser.parse(&line(20)), None);
         assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
         assert_eq!(parser.parse(&line(70)), None);
@@ -207,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn network_down_fires_only_when_the_link_is_lost() {
+    fn network_down_fires_once_when_leaving_global() {
         let mut parser = SignalParser::default();
         let line = |state: u32| {
             format!(
@@ -215,10 +212,8 @@ mod tests {
             )
         };
         assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
-        assert_eq!(parser.parse(&line(60)), None);
-        assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
-        assert_eq!(parser.parse(&line(30)), Some(SystemEvent::NetworkDown));
-        assert_eq!(parser.parse(&line(20)), None);
+        assert_eq!(parser.parse(&line(60)), Some(SystemEvent::NetworkDown));
+        assert_eq!(parser.parse(&line(50)), None);
         assert_eq!(parser.parse(&line(70)), Some(SystemEvent::NetworkUp));
     }
 

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Engine history cap. Home Details renders this ring as one text block.
+/// Engine history cap; Home Details renders this ring as one text block.
 pub(crate) const MAX_LOG_LINES: usize = 1000;
 /// Backend file tail cap, kept separate so a noisy `gpclient` cannot evict the engine timeline.
 pub(crate) const MAX_BACKEND_LINES: usize = 4000;
@@ -23,7 +23,6 @@ impl LogLevel {
         }
     }
 
-    /// Guess a level from free-form text.
     pub(crate) fn classify(text: &str) -> Self {
         let head: String = text.chars().take(64).collect();
         for token in head.split(|ch: char| !ch.is_ascii_alphabetic()) {
@@ -86,7 +85,6 @@ pub(crate) struct LogEntry {
 }
 
 impl LogEntry {
-    /// `HH:MM:SS [source] LEVEL text`, the export/copy line format.
     pub(crate) fn export_line(&self) -> String {
         format!(
             "{} [{}] {:<5} {}",
@@ -98,7 +96,6 @@ impl LogEntry {
     }
 }
 
-/// Pure bounded rings plus follow state.
 #[derive(Debug)]
 pub(crate) struct LogBuffer {
     engine: VecDeque<LogEntry>,
@@ -166,18 +163,15 @@ impl LogBuffer {
         out
     }
 
-    /// Append an engine line with the current local receipt time and a level guessed from its text.
     pub(crate) fn push_now(&mut self, text: impl Into<String>) {
         self.push_at(portalis_core::clock::timestamp(), text);
     }
 
-    /// Append an engine line with an explicit level.
     pub(crate) fn push_engine_now(&mut self, level: LogLevel, text: impl Into<String>) {
         let at = portalis_core::clock::timestamp();
         self.push_lines(&at, LogSource::Engine, Some(level), text.into().lines());
     }
 
-    /// Append one engine message at an explicit receipt time.
     pub(crate) fn push_at(&mut self, at: impl Into<String>, text: impl Into<String>) {
         let at = at.into();
         let text = text.into();
@@ -248,7 +242,6 @@ impl LogBuffer {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Flip follow and return the new state so the caller can jump to the bottom when auto-follow is re-enabled.
     pub(crate) fn toggle_follow(&mut self) -> bool {
         self.set_following(!self.following);
         self.following

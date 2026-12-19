@@ -1,6 +1,5 @@
 use super::*;
 
-/// Which sources the Logs window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SourceFilter {
     #[default]
@@ -42,7 +41,6 @@ impl LogFilter {
             || self.min_level.is_some()
     }
 
-    /// Case-insensitive search over the text and the source label.
     pub(crate) fn matches(&self, entry: &LogEntry) -> bool {
         let source_ok = match self.source {
             SourceFilter::All => true,
@@ -64,7 +62,6 @@ impl LogFilter {
             || entry.source.label().to_lowercase().contains(&query)
     }
 
-    /// Human summary for export headers and the subtitle.
     pub(crate) fn describe(&self) -> String {
         let mut parts = vec![self.source.label().to_string()];
         parts.push(level_filter_label(self.min_level).to_string());
@@ -94,7 +91,6 @@ pub(super) fn level_filter_label(level: Option<LogLevel>) -> &'static str {
     }
 }
 
-/// Build the redacted export/copy document.
 pub(crate) fn format_export<'a>(
     context: Option<&str>,
     filter: &LogFilter,

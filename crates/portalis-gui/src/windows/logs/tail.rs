@@ -2,7 +2,6 @@ use super::*;
 
 const TAIL_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// Status of one followed backend file, shown in the footer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TailSource {
     pub(crate) label: Arc<str>,
@@ -73,7 +72,6 @@ fn run_tail_thread(files: Vec<PathBuf>, tx: Sender<TailMessage>) {
     }
 }
 
-/// GPUI entity wrapper around [`LogBuffer`].
 #[derive(Default)]
 pub(crate) struct LogStore {
     buffer: LogBuffer,
@@ -87,7 +85,6 @@ impl LogStore {
         Self::default()
     }
 
-    /// Start following every backend log file.
     pub(crate) fn start_tailing(&mut self, cx: &mut Context<Self>) {
         if self.tail_task.is_some() {
             return;
@@ -187,7 +184,6 @@ impl LogStore {
         cx.notify();
     }
 
-    /// Run a mutation and notify observers only when the buffer actually changed.
     pub(crate) fn mutate<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -214,7 +210,6 @@ impl LogStore {
         &self.sources
     }
 
-    /// Connection context block for export headers.
     pub(crate) fn report_context(&self) -> Option<String> {
         self.snapshot
             .as_ref()

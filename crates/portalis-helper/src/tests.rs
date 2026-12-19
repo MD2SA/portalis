@@ -77,8 +77,6 @@ fn status_code_remaps_gpclient_126_and_127_to_1() {
 
 #[test]
 fn gpclient_pre_exec_resets_sighup_to_default() {
-    // Child ignores SIGHUP, then runs our reset in pre_exec. If the reset
-    // works, the shell dies from SIGHUP instead of printing "survived".
     let mut command = Command::new("sh");
     command.arg("-c").arg("kill -HUP $$; echo survived");
     // SAFETY: the closure only calls async-signal-safe signal(2).
@@ -93,7 +91,6 @@ fn gpclient_pre_exec_resets_sighup_to_default() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("survived"));
     assert_eq!(output.status.signal(), Some(libc::SIGHUP));
 
-    // A child that keeps SIGHUP ignored survives and prints.
     let mut command = Command::new("sh");
     command.arg("-c").arg("kill -HUP $$; echo survived");
     // SAFETY: the closure only calls async-signal-safe signal(2).

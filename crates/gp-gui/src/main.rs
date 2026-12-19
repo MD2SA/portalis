@@ -184,12 +184,6 @@ pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section
     .detach();
 }
 
-#[allow(dead_code)]
-pub(crate) fn open_servers(cx: &mut App, store: Entity<ConfigStore>, home: Entity<HomeView>) {
-    cx.set_global(HomeHandle(home));
-    open_settings_at(cx, store, SettingsSection::Servers);
-}
-
 pub(crate) fn open_logs(cx: &mut App, logs: Entity<LogStore>) {
     let mut options = window_options(
         cx,

@@ -21,8 +21,11 @@ export redact secrets, but check them before posting. See
    git switch -c fix/short-description
    ```
 
-2. Keep the change focused. One logical change per commit, with a message in
-   the imperative mood, such as "Fix tray icon on KDE".
+2. Keep the change focused. One logical change per commit. Use
+   [Conventional Commits](https://www.conventionalcommits.org) for commit
+   messages and pull request titles, such as `fix(tray): restore icon on KDE`
+   or `feat: add credential export`. Mark breaking changes with `!` or a
+   `BREAKING CHANGE:` footer.
 3. Run the checks before you push:
 
    ```bash

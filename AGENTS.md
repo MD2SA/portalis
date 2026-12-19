@@ -74,5 +74,6 @@ Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpcl
 
 ## Commits
 
-- One logical change per commit. Message in imperative mood.
+- One logical change per commit.
+- Follow Conventional Commits for commit messages and pull request titles: `type(scope): imperative summary`, using types such as `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `ci`, `build` or `chore`. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
 - Never add `Co-Authored-By` or other AI attribution lines.

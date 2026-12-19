@@ -1,6 +1,3 @@
-//! Small shared visual primitives.
-//!
-
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -90,8 +87,6 @@ pub(crate) fn section_heading(title: &'static str, description: &'static str) ->
     )
 }
 
-/// A section heading with a trailing control (for example a help button)
-/// beside the title.
 pub(crate) fn section_heading_with_help(
     title: &'static str,
     description: &'static str,
@@ -189,7 +184,6 @@ pub(crate) fn setting_row(
         .child(div().flex_none().max_w_full().child(control))
 }
 
-/// The one segmented selector used for every choice and boolean toggle.
 pub(crate) fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
@@ -200,7 +194,6 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
     segmented_inner(id, options, selected, false, cx, apply)
 }
 
-/// [`segmented`] stretched to the full width, with equal-width segments (tab bars).
 pub(crate) fn segmented_full<T: Copy + PartialEq + 'static, V: 'static>(
     id: &'static str,
     options: &[(T, &'static str)],

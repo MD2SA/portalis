@@ -198,19 +198,25 @@ Smoke results (`packaging/build.sh smoke`):
 ### CI
 
 Daily work goes on `develop`. Release candidates go on `release/X.Y.Z` branches
-and `main` holds release-ready code. `.github/workflows/ci.yml` runs two jobs:
+and `main` holds released code. `.github/workflows/ci.yml` runs two jobs:
 
 | Job | Runs on | What it does |
 |---|---|---|
-| `portalis` | pushes to `release/**` and manual runs | `cargo fmt`, Clippy and tests |
-| `packages` | pushes to `release/**` and manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+| `portalis` | pull requests to `develop`, pushes to `release/**`, manual runs | `cargo fmt`, Clippy and tests |
+| `packages` | pushes to `release/**`, manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
 
-Neither job runs on pushes to `develop` or `main`, or on pull requests. The
-release workflow only builds and publishes the packages. Check the `packages`
-job on the release branch, or run the workflow manually, before merging `main`
-and tagging. Repository rulesets protect `develop`, `main` and `v*` tags from
-deletion and force pushes. `develop` and `release/**` branches require linear
-history, while `main` accepts merge commits to record each release.
+Pushes to `develop` and `main` run nothing. The release workflow only builds and
+publishes the packages, so check the `packages` job on the release branch before
+merging into `main` and tagging.
+
+Repository rulesets:
+
+| Ref | Protection |
+|---|---|
+| `develop` | no deletion or force push, linear history, pull requests need an up-to-date branch and a passing `portalis` check. The owner can push directly. |
+| `release/**` | no force push, linear history |
+| `main` | no deletion or force push. Merge commits are allowed to record releases. |
+| `v*` tags | cannot be moved or deleted |
 
 ## Manual validation
 

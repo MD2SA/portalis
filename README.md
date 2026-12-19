@@ -150,17 +150,13 @@ cargo build --release -p portalis
 ```
 
 You need a recent stable Rust toolchain and the GPUI system libraries listed in
-the [user guide](docs/gpui.md#requirements). Base branches on `develop` and open
-pull requests against it. `main` only advances from tested `release/*` branches.
-Before opening a pull request, run:
+the [user guide](docs/gpui.md#requirements).
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+## Contributing
 
-Project conventions are in [AGENTS.md](AGENTS.md).
+Contributions are welcome. Branch from `develop` and open pull requests against
+it. [CONTRIBUTING.md](CONTRIBUTING.md) explains the checks, the review and the
+project conventions.
 
 ## License
 

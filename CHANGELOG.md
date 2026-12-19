@@ -37,7 +37,14 @@ First release of the GPUI desktop app.
 - Split the code into `portalis-core`, `portalis-helper` and `portalis-gui` crates. See `docs/ARCHITECTURE.md`.
 - Retired `portalis-privilege-setup enable`. The script now only removes old sudoers rules.
 - Updated package dependencies to recommend polkit and `pkexec` for passwordless connect, with `sudo` and `doas` kept as fallback.
+- Network loss and return are detected by watching physical network interfaces, so the tunnel restarts after Wi-Fi drops or the network changes. This works without NetworkManager. IPv6 privacy address rotation is ignored.
 
 ### Removed
 
 - Removed the terminal user interface, the old Arch TUI installer and the retired sudoers rule creation.
+
+### Fixed
+
+- Closing the window keeps the app running in the tray when keep in tray is on.
+- The tray Quit item no longer shows an icon.
+- Disconnect no longer hangs when the tunnel cannot confirm.

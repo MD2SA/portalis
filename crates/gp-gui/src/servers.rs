@@ -7,7 +7,7 @@
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Stateful, Subscription, TextRun, Window,
+    KeyDownEvent, MouseButton, Stateful, Subscription, TextRun, WeakEntity, Window,
 };
 use portalis_vpn::config::{Config, ConnectMode};
 
@@ -34,6 +34,7 @@ const EDITOR_FIELD_WIDTH: f32 = 380.0;
 
 pub struct ServersView {
     store: Entity<ConfigStore>,
+    settings: WeakEntity<crate::settings::SettingsView>,
     notice: Option<Notice>,
     dialog: Option<Dialog>,
     dialog_focus: FocusHandle,
@@ -42,7 +43,11 @@ pub struct ServersView {
 }
 
 impl ServersView {
-    pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        store: Entity<ConfigStore>,
+        settings: WeakEntity<crate::settings::SettingsView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // The store and Home can change while Settings is open: Settings saves,
         // a profile is activated, or the tunnel connects.
         let store_subscription = cx.observe(&store, |_, _, cx| cx.notify());
@@ -54,6 +59,7 @@ impl ServersView {
 
         Self {
             store,
+            settings,
             notice: None,
             dialog: None,
             dialog_focus,
@@ -72,13 +78,17 @@ impl ServersView {
             form.ensure_focus(cx);
         }
 
-        let entries = {
+        let (entries, no_profile) = {
             let store = self.store.read(cx);
-            ServerEntry::from_config(store.config())
+            (
+                ServerEntry::from_config(store.config()),
+                store.is_no_profile(),
+            )
         };
         let connected = self.connected(cx);
         let notice = self.notice.clone();
         let add = self.add_button("servers-add", connected, cx);
+        let unsaved = no_profile.then(|| self.unsaved_connection_row(cx));
 
         let list: AnyElement = if entries.is_empty() {
             self.empty_state(connected, cx).into_any_element()
@@ -113,16 +123,74 @@ impl ServersView {
                             .gap(px(16.0))
                             .child(ui::section_heading(
                                 "Saved servers",
-                                "Select a profile to make it active for the next connection.",
+                                "Select a server to view and edit its settings. Home uses the active server for the next connection.",
                             ))
                             .child(add),
                     )
+                    .when_some(unsaved, |this, unsaved| this.child(unsaved))
                     .when_some(notice, |this, notice| {
                         this.child(Self::notice_banner(&notice))
                     })
                     .child(list),
             )
             .child(self.status_line(connected))
+    }
+
+    pub(crate) fn current_notice_banner(&self) -> Option<Div> {
+        self.notice.as_ref().map(Self::notice_banner)
+    }
+
+    fn unsaved_connection_row(&self, cx: &mut Context<Self>) -> Div {
+        let button = div()
+            .id("servers-save-manual")
+            .h(px(26.0))
+            .px(px(10.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme::accent_line())
+            .bg(theme::accent_soft())
+            .text_size(px(10.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::accent())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::accent().alpha(0.18)))
+            .child("Save as server")
+            .on_click(cx.listener(|this, _, _, cx| this.save_manual_as_server(cx)));
+
+        div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(9.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::warning().alpha(0.30))
+            .bg(theme::surface())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .flex_1()
+                    .min_w(px(170.0))
+                    .child(ui::icon("icons/info.svg", 13.0, theme::warning()))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .line_height(px(15.0))
+                            .text_color(theme::text())
+                            .child("Current connection isn't saved"),
+                    ),
+            )
+            .child(button)
     }
 
     pub(crate) fn overlay(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

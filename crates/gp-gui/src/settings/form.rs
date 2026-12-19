@@ -74,7 +74,7 @@ impl Field {
         }
     }
 
-    pub(super) fn section(self) -> Section {
+    pub(super) fn tab(self) -> ServerTab {
         match self {
             Field::Portal
             | Field::Username
@@ -85,9 +85,9 @@ impl Field {
             | Field::LocalHostname
             | Field::Interface
             | Field::VpncScript
-            | Field::ExtraArgs => Section::Connection,
-            Field::HipScript => Section::Hip,
-            Field::Certificate | Field::SslKey | Field::ClientVersion => Section::Authentication,
+            | Field::ExtraArgs => ServerTab::Connection,
+            Field::HipScript => ServerTab::Hip,
+            Field::Certificate | Field::SslKey | Field::ClientVersion => ServerTab::Authentication,
         }
     }
 
@@ -292,6 +292,10 @@ impl ConnectionForm {
             },
         }
     }
+}
+
+pub(super) fn draft_is_dirty(form: &ConnectionForm, baseline: &ConnectionDraft) -> bool {
+    form.draft() != *baseline
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

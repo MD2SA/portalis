@@ -1,7 +1,7 @@
 use super::*;
 
 impl ServersView {
-    pub(super) fn activate(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn activate(&mut self, name: &str, cx: &mut Context<Self>) {
         let current = {
             let store = self.store.read(cx);
             (!store.is_no_profile()).then(|| store.config().active.clone())
@@ -54,7 +54,7 @@ impl ServersView {
         cx.notify();
     }
 
-    pub(super) fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(message) = edit_block_message(self.connected(cx)) {
             self.refuse_edit(message, cx);
             return;
@@ -68,7 +68,7 @@ impl ServersView {
         cx.notify();
     }
 
-    pub(super) fn open_rename(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_rename(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(message) = edit_block_message(self.connected(cx)) {
             self.refuse_edit(message, cx);
             return;
@@ -82,7 +82,7 @@ impl ServersView {
         cx.notify();
     }
 
-    pub(super) fn open_delete(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_delete(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let profile_count = self.store.read(cx).config().profiles.len();
         if let Some(message) = delete_block_message(self.connected(cx), profile_count) {
             self.refuse_edit(message, cx);
@@ -150,6 +150,22 @@ impl ServersView {
                 self.dialog = None;
                 self.notice = Some(Notice::success(message));
                 window.blur(cx);
+                let settings = self.settings.clone();
+                match draft.mode {
+                    FormMode::Add => {
+                        let name = draft.name.trim().to_string();
+                        let _ = settings.update(cx, |settings, cx| {
+                            settings.open_server_detail(name, cx);
+                        });
+                    }
+                    FormMode::Rename => {
+                        let old = draft.target.clone();
+                        let new = draft.name.trim().to_string();
+                        let _ = settings.update(cx, |settings, cx| {
+                            settings.server_renamed(&old, &new, cx);
+                        });
+                    }
+                }
             }
             Err(error) => {
                 // Keep the typed values and the dialog open so the user can fix
@@ -193,12 +209,43 @@ impl ServersView {
                 self.dialog = None;
                 self.notice = Some(Notice::success(message));
                 window.blur(cx);
+                let settings = self.settings.clone();
+                let _ = settings.update(cx, |settings, cx| {
+                    settings.server_deleted(&name, cx);
+                });
             }
             Err(error) => {
                 if let Some(Dialog::Delete(dialog)) = self.dialog.as_mut() {
                     dialog.error = Some(error);
                 }
             }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn save_manual_as_server(&mut self, cx: &mut Context<Self>) {
+        if !self.store.read(cx).is_no_profile() {
+            return;
+        }
+        let result = self.store.update(cx, |store, cx| {
+            let name = store.config().suggested_profile_name();
+            let result = store.save_manual_as_profile(&name).map(|()| name);
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(name) => {
+                self.notice = Some(Notice::success(format!(
+                    "Saved the connection as server '{name}'."
+                )));
+                let settings = self.settings.clone();
+                let _ = settings.update(cx, |settings, cx| {
+                    settings.open_server_detail(name, cx);
+                });
+            }
+            Err(error) => self.notice = Some(Notice::error(error)),
         }
         cx.notify();
     }

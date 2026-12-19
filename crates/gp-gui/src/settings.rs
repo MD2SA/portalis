@@ -30,10 +30,6 @@ use text_field::*;
 pub enum SettingsSection {
     General,
     Servers,
-    Connection,
-    Authentication,
-    Hip,
-    Tls,
     Privileges,
     About,
 }
@@ -42,13 +38,9 @@ type Section = SettingsSection;
 
 impl SettingsSection {
     #[allow(dead_code)]
-    const ALL: [Section; 8] = [
+    const ALL: [Section; 4] = [
         Section::General,
         Section::Servers,
-        Section::Connection,
-        Section::Authentication,
-        Section::Hip,
-        Section::Tls,
         Section::Privileges,
         Section::About,
     ];
@@ -57,10 +49,6 @@ impl SettingsSection {
         match self {
             Section::General => "General",
             Section::Servers => "Servers",
-            Section::Connection => "Connection",
-            Section::Authentication => "Authentication",
-            Section::Hip => "Host Profile (HIP)",
-            Section::Tls => "SSL/TLS",
             Section::Privileges => "Privileges & diagnostics",
             Section::About => "About",
         }
@@ -70,10 +58,6 @@ impl SettingsSection {
         match self {
             Section::General => "icons/settings.svg",
             Section::Servers => "icons/server.svg",
-            Section::Connection => "icons/sliders-horizontal.svg",
-            Section::Authentication => "icons/key-round.svg",
-            Section::Hip => "icons/shield-check.svg",
-            Section::Tls => "icons/lock-keyhole.svg",
             Section::Privileges => "icons/activity.svg",
             Section::About => "icons/info.svg",
         }
@@ -82,11 +66,7 @@ impl SettingsSection {
     fn subtitle(self) -> &'static str {
         match self {
             Section::General => "Appearance, launch behaviour and session recovery.",
-            Section::Servers => "Saved server profiles and which one Home connects with.",
-            Section::Connection => "Portal, gateway and tunnel options for this profile.",
-            Section::Authentication => "Sign-in method and client identity for this profile.",
-            Section::Hip => "Device posture reported to gateways that require it.",
-            Section::Tls => "Certificate validation policy for this profile.",
+            Section::Servers => "Saved server profiles. Open a server to edit its settings.",
             Section::Privileges => "Administrator access, logs and config file location.",
             Section::About => "Version, links and legal notices.",
         }
@@ -96,71 +76,77 @@ impl SettingsSection {
         match self {
             Section::General => "nav-general",
             Section::Servers => "nav-servers",
-            Section::Connection => "nav-connection",
-            Section::Authentication => "nav-authentication",
-            Section::Hip => "nav-hip",
-            Section::Tls => "nav-tls",
             Section::Privileges => "nav-privileges",
             Section::About => "nav-about",
         }
     }
 
-    fn access(self) -> SectionAccess {
+    fn navigation(self) -> Navigation {
         match self {
-            Section::Connection | Section::Authentication | Section::Hip | Section::Tls => {
-                SectionAccess::Editable
-            }
-            Section::General | Section::Servers | Section::Privileges | Section::About => {
-                SectionAccess::ReadOnly
-            }
+            Section::Servers => Navigation::List,
+            other => Navigation::Section(other),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ServerTab {
+    Connection,
+    Authentication,
+    Hip,
+    Tls,
+}
+
+impl ServerTab {
+    pub(crate) const ALL: [ServerTab; 4] = [
+        ServerTab::Connection,
+        ServerTab::Authentication,
+        ServerTab::Hip,
+        ServerTab::Tls,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ServerTab::Connection => "Connection",
+            ServerTab::Authentication => "Authentication",
+            ServerTab::Hip => "Host Profile (HIP)",
+            ServerTab::Tls => "SSL/TLS",
         }
     }
 }
 
 struct SidebarGroup {
     label: &'static str,
-    profile_scoped: bool,
     sections: &'static [Section],
 }
 
-const SIDEBAR_GROUPS: [SidebarGroup; 4] = [
+const SIDEBAR_GROUPS: [SidebarGroup; 3] = [
     SidebarGroup {
         label: "APP",
-        profile_scoped: false,
         sections: &[Section::General, Section::Servers],
     },
     SidebarGroup {
-        label: "PROFILE",
-        profile_scoped: true,
-        sections: &[
-            Section::Connection,
-            Section::Authentication,
-            Section::Hip,
-            Section::Tls,
-        ],
-    },
-    SidebarGroup {
         label: "SYSTEM",
-        profile_scoped: false,
         sections: &[Section::Privileges],
     },
     SidebarGroup {
         label: "",
-        profile_scoped: false,
         sections: &[Section::About],
     },
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum SectionAccess {
-    Editable,
-    ReadOnly,
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Navigation {
+    List,
+    Section(Section),
+    Server { name: String, tab: ServerTab },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum PendingAction {
     Close,
     Reload,
+    Navigate(Navigation),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,14 +156,29 @@ enum ConfirmChoice {
     Save,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NavigationGuard {
+    Proceed,
+    Confirm,
+}
+
+fn navigation_guard(detail_open: bool, dirty: bool) -> NavigationGuard {
+    if detail_open && dirty {
+        NavigationGuard::Confirm
+    } else {
+        NavigationGuard::Proceed
+    }
+}
+
 pub struct SettingsView {
     section: Section,
+    detail: Option<String>,
+    tab: ServerTab,
     store: Entity<ConfigStore>,
     servers: Entity<crate::servers::ServersView>,
     form: ConnectionForm,
     baseline: ConnectionDraft,
     form_revision: u64,
-    loaded_profile: String,
     // So its own observer does not mistake the change for an external edit.
     syncing_store: bool,
     _store_subscription: Subscription,
@@ -191,42 +192,32 @@ pub struct SettingsView {
     passwordless_waiting: bool,
 }
 
-fn profile_identity(store: &ConfigStore) -> String {
-    if store.is_no_profile() {
-        "no-profile".to_string()
-    } else {
-        format!("profile:{}", store.profile_display())
-    }
-}
-
 impl SettingsView {
     pub fn new(
         store: Entity<ConfigStore>,
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (baseline, form_revision, loaded_profile) = {
+        let (baseline, form_revision) = {
             let store = store.read(cx);
-            (
-                store.connection(),
-                store.revision(),
-                profile_identity(store),
-            )
+            (store.connection(), store.revision())
         };
         let form = ConnectionForm::from_draft(baseline.clone());
         let store_subscription = cx.observe(&store, |this, store, cx| {
             this.on_store_change(&store, cx);
         });
-        let servers = cx.new(|cx| crate::servers::ServersView::new(store.clone(), cx));
+        let settings = cx.weak_entity();
+        let servers = cx.new(|cx| crate::servers::ServersView::new(store.clone(), settings, cx));
         let servers_subscription = cx.observe(&servers, |_, _, cx| cx.notify());
         let mut view = Self {
             section,
+            detail: None,
+            tab: ServerTab::Connection,
             store,
             servers,
             form,
             baseline,
             form_revision,
-            loaded_profile,
             syncing_store: false,
             _store_subscription: store_subscription,
             _servers_subscription: servers_subscription,
@@ -243,60 +234,151 @@ impl SettingsView {
     }
 
     pub(crate) fn show_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
-        if self.section == section {
+        let target = section.navigation();
+        if self.is_current_navigation(&target) {
             return;
         }
-        self.section = section;
-        self.pending = None;
-        self.feedback = None;
-        self.field_error = None;
+        self.request_navigation(target, cx);
+    }
+
+    fn is_current_navigation(&self, target: &Navigation) -> bool {
+        match target {
+            Navigation::List => self.section == Section::Servers && self.detail.is_none(),
+            Navigation::Section(section) => self.section == *section && self.detail.is_none(),
+            Navigation::Server { name, tab } => {
+                self.section == Section::Servers
+                    && self.detail.as_deref() == Some(name.as_str())
+                    && self.tab == *tab
+            }
+        }
+    }
+
+    pub(crate) fn open_server_detail(&mut self, name: String, cx: &mut Context<Self>) {
+        self.request_navigation(
+            Navigation::Server {
+                name,
+                tab: ServerTab::Connection,
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn server_renamed(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+        if self.detail.as_deref() == Some(old) {
+            self.detail = Some(new.to_string());
+        }
         cx.notify();
     }
 
-    fn load_form_from_store(&mut self, cx: &App) {
-        let (draft, revision, profile) = {
-            let store = self.store.read(cx);
-            (
-                store.connection(),
-                store.revision(),
-                profile_identity(store),
-            )
-        };
-        self.form.apply_draft(draft.clone());
-        self.baseline = draft;
-        self.form_revision = revision;
-        self.loaded_profile = profile;
+    pub(crate) fn server_deleted(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.detail.as_deref() == Some(name) {
+            self.feedback = None;
+            self.apply_navigation(Navigation::List, cx);
+        } else {
+            cx.notify();
+        }
     }
 
-    // A dirty form keeps the draft but blocks Save until Reload. Switching
-    // profiles in Servers replaces the draft with the newly active profile.
-    fn on_store_change(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
-        if self.syncing_store {
-            return;
-        }
-        let (revision, profile) = {
-            let store = store.read(cx);
-            (store.revision(), profile_identity(store))
-        };
-        if profile != self.loaded_profile {
-            self.load_form_from_store(cx);
-            self.pending = None;
-            self.field_error = None;
+    fn request_navigation(&mut self, target: Navigation, cx: &mut Context<Self>) {
+        if navigation_guard(self.detail.is_some(), self.form_dirty()) == NavigationGuard::Confirm {
+            self.pending = Some(PendingAction::Navigate(target));
             self.feedback = None;
             cx.notify();
             return;
         }
-        if revision == self.form_revision {
+        self.feedback = None;
+        self.apply_navigation(target, cx);
+    }
+
+    fn apply_navigation(&mut self, target: Navigation, cx: &mut Context<Self>) {
+        self.pending = None;
+        self.field_error = None;
+        match target {
+            Navigation::List | Navigation::Section(Section::Servers) => {
+                self.section = Section::Servers;
+                self.detail = None;
+            }
+            Navigation::Section(section) => {
+                self.section = section;
+                self.detail = None;
+            }
+            Navigation::Server { name, tab } => {
+                self.section = Section::Servers;
+                self.detail = Some(name.clone());
+                self.tab = tab;
+                self.load_detail_form(&name, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn load_detail_form(&mut self, name: &str, cx: &App) {
+        let loaded = {
+            let store = self.store.read(cx);
+            store
+                .connection_for(name)
+                .map(|draft| (draft, store.revision()))
+        };
+        let Some((draft, revision)) = loaded else {
+            self.section = Section::Servers;
+            self.detail = None;
+            self.pending = None;
+            self.field_error = None;
+            return;
+        };
+        self.form.apply_draft(draft.clone());
+        self.baseline = draft;
+        self.form_revision = revision;
+    }
+
+    fn select_tab(&mut self, tab: ServerTab, cx: &mut Context<Self>) {
+        if self.tab == tab {
             return;
         }
-        if self.is_dirty() {
+        self.tab = tab;
+        self.field_error = None;
+        self.feedback = None;
+        cx.notify();
+    }
+
+    // A dirty form keeps the draft but blocks Save until Reload. Changes that
+    // only affect another profile, or the active selection, leave the draft.
+    fn on_store_change(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
+        if self.syncing_store {
+            return;
+        }
+        let Some(name) = self.detail.clone() else {
+            return;
+        };
+        let (revision, current) = {
+            let store = store.read(cx);
+            (store.revision(), store.connection_for(&name))
+        };
+        let Some(current) = current else {
+            self.apply_navigation(Navigation::List, cx);
+            self.feedback = Some(Feedback::info(format!(
+                "Server '{name}' is no longer in the config"
+            )));
+            cx.notify();
+            return;
+        };
+        if current == self.baseline {
+            if self.form_revision != revision {
+                self.form_revision = revision;
+                cx.notify();
+            }
+            return;
+        }
+        if self.form_dirty() {
             self.pending = None;
             self.feedback = Some(Feedback::error(
                 "Config changed in another window. Discard before saving.",
             ));
         } else {
             let previous = self.baseline.clone();
-            self.load_form_from_store(cx);
+            self.form.apply_draft(current.clone());
+            self.baseline = current;
+            self.form_revision = revision;
             self.pending = None;
             self.field_error = None;
             if self.baseline != previous {
@@ -309,11 +391,24 @@ impl SettingsView {
     }
 
     fn is_stale(&self, cx: &App) -> bool {
-        self.store.read(cx).revision() != self.form_revision
+        let Some(name) = self.detail.as_deref() else {
+            return false;
+        };
+        let store = self.store.read(cx);
+        if store.revision() == self.form_revision {
+            return false;
+        }
+        store
+            .connection_for(name)
+            .is_none_or(|current| current != self.baseline)
+    }
+
+    fn form_dirty(&self) -> bool {
+        draft_is_dirty(&self.form, &self.baseline)
     }
 
     fn is_dirty(&self) -> bool {
-        self.form.draft() != self.baseline
+        self.detail.is_some() && self.form_dirty()
     }
 
     pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -350,10 +445,14 @@ impl SettingsView {
                 Some(PendingAction::Close) => {
                     // Drop the draft before closing so a second close request
                     // (for example from the platform) sees a clean form.
-                    self.load_form_from_store(cx);
+                    self.form.apply_draft(self.baseline.clone());
                     window.remove_window();
                 }
                 Some(PendingAction::Reload) => self.reload(cx),
+                Some(PendingAction::Navigate(target)) => {
+                    self.feedback = None;
+                    self.apply_navigation(target, cx);
+                }
                 None => {}
             },
             ConfirmChoice::Save => {
@@ -361,6 +460,9 @@ impl SettingsView {
                     match pending {
                         Some(PendingAction::Close) => window.remove_window(),
                         Some(PendingAction::Reload) => self.reload(cx),
+                        Some(PendingAction::Navigate(target)) => {
+                            self.apply_navigation(target, cx);
+                        }
                         None => {}
                     }
                 }
@@ -370,6 +472,9 @@ impl SettingsView {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(name) = self.detail.clone() else {
+            return false;
+        };
         if self.is_stale(cx) {
             self.pending = None;
             self.field_error = None;
@@ -383,8 +488,8 @@ impl SettingsView {
         let draft = self.form.draft();
         if let Err(error) = draft.validate_with_files() {
             let field = Field::from_connection_field(error.field);
-            // Show the page that holds the field so the highlight is visible.
-            self.section = field.section();
+            // Show the tab that holds the field so the highlight is visible.
+            self.tab = field.tab();
             // Keep the typed values, highlight the field and put the caret in it
             // so the blocked save is actionable rather than only a footer line.
             self.field_error = Some(field);
@@ -399,7 +504,7 @@ impl SettingsView {
 
         self.syncing_store = true;
         let result = self.store.update(cx, |store, cx| {
-            let result = store.save_connection(&draft);
+            let result = store.save_connection_for(&name, &draft);
             if result.is_ok() {
                 cx.notify();
             }
@@ -408,18 +513,23 @@ impl SettingsView {
         self.syncing_store = false;
         match result {
             Ok(()) => {
-                self.load_form_from_store(cx);
-                let (profile, no_profile) = {
+                self.load_detail_form(&name, cx);
+                let (no_profile, active) = {
                     let store = self.store.read(cx);
-                    (store.profile_display().to_string(), store.is_no_profile())
+                    (store.is_no_profile(), store.config().active.clone())
                 };
                 self.field_error = None;
                 self.pending = None;
                 let message = if no_profile {
-                    "Saved the ad-hoc connection to the portalis config; Home reloaded it"
-                        .to_string()
+                    format!(
+                        "Saved profile '{name}' to the portalis config; Home still uses No profile"
+                    )
+                } else if active == name {
+                    format!("Saved profile '{name}' to the portalis config; Home reloaded it")
                 } else {
-                    format!("Saved profile '{profile}' to the portalis config; Home reloaded it")
+                    format!(
+                        "Saved profile '{name}' to the portalis config; Home still uses '{active}'"
+                    )
                 };
                 self.feedback = Some(Feedback::success(message));
                 cx.notify();
@@ -444,7 +554,9 @@ impl SettingsView {
             cx.notify();
         });
         self.syncing_store = false;
-        self.load_form_from_store(cx);
+        if let Some(name) = self.detail.clone() {
+            self.load_detail_form(&name, cx);
+        }
         self.pending = None;
         self.field_error = None;
         self.feedback = Some(Feedback::info(
@@ -529,17 +641,39 @@ impl SettingsView {
         }
     }
 
+    fn detail_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let options = ServerTab::ALL.map(|tab| (tab, tab.label()));
+        let tabs = ui::segmented("server-tab", &options, self.tab, cx, |this, tab, cx| {
+            this.select_tab(tab, cx);
+        });
+        let notice = self.servers.read(cx).current_notice_banner();
+        let content = match self.tab {
+            ServerTab::Connection => self.connection_page(window, cx),
+            ServerTab::Authentication => self.authentication_page(window, cx),
+            ServerTab::Hip => self.hip_page(window, cx),
+            ServerTab::Tls => self.tls_page(cx),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
+            .child(tabs)
+            .when_some(notice, |this, notice| this.child(notice))
+            .child(content)
+    }
+
     fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match self.section {
             Section::General => self.general_page(cx),
             Section::Servers => {
-                let servers = self.servers.clone();
-                servers.update(cx, |servers, cx| servers.body(cx))
+                if self.detail.is_some() {
+                    self.detail_page(window, cx)
+                } else {
+                    let servers = self.servers.clone();
+                    servers.update(cx, |servers, cx| servers.body(cx))
+                }
             }
-            Section::Connection => self.connection_page(window, cx),
-            Section::Authentication => self.authentication_page(window, cx),
-            Section::Hip => self.hip_page(window, cx),
-            Section::Tls => self.tls_page(cx),
             Section::Privileges => self.privileges_page(cx),
             Section::About => self.about_page(cx),
         }
@@ -569,14 +703,13 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .child(self.header())
+                    .child(self.header(cx))
                     .child(
                         div()
                             .id("settings-scroll")
                             .flex_1()
                             .min_w(px(0.0))
                             .min_h(px(0.0))
-                            .min_w(px(0.0))
                             .overflow_y_scroll()
                             .scrollbar_width(px(6.0))
                             .px(px(40.0))

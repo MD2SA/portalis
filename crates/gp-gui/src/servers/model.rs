@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct ServerEntry {
     pub(super) name: String,
     pub(super) portal: Option<String>,
+    pub(super) gateway: Option<String>,
     pub(super) mode: ConnectMode,
     pub(super) backend: String,
     pub(super) active: bool,
@@ -17,6 +18,7 @@ impl ServerEntry {
             .iter()
             .map(|profile| {
                 let portal = profile.portal.trim();
+                let gateway = profile.gateway.trim();
                 let backend = profile.backend.trim();
                 Self {
                     name: profile.name.clone(),
@@ -24,6 +26,11 @@ impl ServerEntry {
                         None
                     } else {
                         Some(portal.to_string())
+                    },
+                    gateway: if gateway.is_empty() {
+                        None
+                    } else {
+                        Some(gateway.to_string())
                     },
                     mode: profile.mode,
                     backend: if backend.is_empty() {
@@ -65,8 +72,8 @@ pub(super) fn footer_message(connected: bool) -> &'static str {
         "Tunnel connected · the new active server is used on the next connection; \
          disconnect to edit servers"
     } else {
-        "Activation saves to the Portalis config and updates Home · use Add, Rename or \
-         Delete to edit servers"
+        "Activation saves to the Portalis config and updates Home · open a server to edit its \
+         settings, or use Add to create one"
     }
 }
 

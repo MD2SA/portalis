@@ -6,7 +6,7 @@ use std::sync::Arc;
 use portalis_vpn::client::BackendPreference;
 use portalis_vpn::config::{
     normalize_server, AuthBrowser, AuthMethod, ClientOs, Config, ConnectMode, ConnectionOptions,
-    CscMode, KnownGateway, ManualConnection, OptionError, OptionField,
+    CscMode, KnownGateway, ManualConnection, OptionError, OptionField, Profile,
 };
 use portalis_vpn::options::{
     parse_optional_number, split_extra_args, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE,
@@ -68,6 +68,18 @@ pub(crate) struct OptionsDraft {
 
 fn number_text(value: Option<u32>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+fn connection_from_profile(profile: &Profile) -> ConnectionDraft {
+    ConnectionDraft {
+        portal: profile.portal.clone(),
+        username: profile.username.clone(),
+        gateway: profile.gateway.clone(),
+        mode: profile.mode,
+        client_os: profile.client_os,
+        backend: BackendPreference::parse(&profile.backend),
+        options: OptionsDraft::from_options(&profile.options),
+    }
 }
 
 impl OptionsDraft {
@@ -235,6 +247,15 @@ impl ConfigView {
         }
     }
 
+    /// Connection fields of a saved profile, ready for the Settings form.
+    pub fn connection_for(&self, name: &str) -> Option<ConnectionDraft> {
+        self.config
+            .profiles
+            .iter()
+            .find(|profile| profile.name == name)
+            .map(connection_from_profile)
+    }
+
     /// Gateways remembered for the current connection.
     pub fn known_gateways(&self) -> Vec<KnownGateway> {
         self.config.options().known_gateways
@@ -245,6 +266,7 @@ impl ConfigView {
         self.notice.as_deref()
     }
 
+    #[allow(dead_code)]
     pub fn profile_display(&self) -> &str {
         self.profile.as_deref().unwrap_or("No profile")
     }
@@ -356,6 +378,7 @@ impl ConfigStore {
         self.view.notice()
     }
 
+    #[allow(dead_code)]
     pub fn profile_display(&self) -> &str {
         self.view.profile_display()
     }
@@ -374,6 +397,11 @@ impl ConfigStore {
         self.view.connection()
     }
 
+    /// Connection fields of a named saved profile, whether or not it is active.
+    pub fn connection_for(&self, name: &str) -> Option<ConnectionDraft> {
+        self.view.connection_for(name)
+    }
+
     /// True when `draft` differs from the saved connection fields.
     #[cfg(test)]
     pub fn connection_is_dirty(&self, draft: &ConnectionDraft) -> bool {
@@ -383,9 +411,29 @@ impl ConfigStore {
     // Snapshot and revision change only after a successful save, so a failure leaves form and file
     // untouched.
     /// Apply `draft` to a copy of the active profile and write it to disk.
+    #[allow(dead_code)]
     pub fn save_connection(&mut self, draft: &ConnectionDraft) -> Result<(), String> {
         let mut next = self.view.config().clone();
         apply_connection(&mut next, draft)?;
+        self.commit(next)
+    }
+
+    /// Apply `draft` to the saved profile `name` and write it to disk.
+    pub fn save_connection_for(
+        &mut self,
+        name: &str,
+        draft: &ConnectionDraft,
+    ) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        let Some(profile) = next
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.name == name)
+        else {
+            return Err(format!("Server '{name}' not found."));
+        };
+        draft.validate().map_err(|error| error.message)?;
+        write_profile_connection(profile, draft);
         self.commit(next)
     }
 
@@ -517,6 +565,7 @@ impl ConfigStore {
 }
 
 // An empty portal is rejected because `Config::connect_target` cannot use it.
+#[allow(dead_code)]
 fn apply_connection(config: &mut Config, draft: &ConnectionDraft) -> Result<(), String> {
     draft.validate().map_err(|error| error.message)?;
     write_connection(config, draft);
@@ -541,6 +590,20 @@ fn write_connection(config: &mut Config, draft: &ConnectionDraft) {
     // a validated draft, so keep the stored options in that case.
     if let Ok(options) = draft.options.to_options(&config.options()) {
         config.set_options(options);
+    }
+}
+
+fn write_profile_connection(profile: &mut Profile, draft: &ConnectionDraft) {
+    let options = draft.options.to_options(&profile.options);
+    profile.portal = normalize_server(&draft.portal);
+    profile.gateway = normalize_server(&draft.gateway);
+    profile.username = draft.username.trim().to_string();
+    profile.mode = draft.mode;
+    profile.client_os = draft.client_os;
+    profile.backend = draft.backend.as_str().to_string();
+    // `validate` already parsed the options; keep the stored ones on failure.
+    if let Ok(options) = options {
+        profile.options = options;
     }
 }
 

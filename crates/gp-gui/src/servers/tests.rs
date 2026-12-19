@@ -80,7 +80,8 @@ fn footer_explains_activation_and_the_disconnect_rule() {
 
     let idle = footer_message(false);
     assert!(idle.contains("updates Home"), "{idle}");
-    assert!(idle.contains("Add, Rename or Delete"), "{idle}");
+    assert!(idle.contains("open a server to edit"), "{idle}");
+    assert!(idle.contains("Add"), "{idle}");
 }
 
 #[test]

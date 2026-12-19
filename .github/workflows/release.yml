@@ -25,7 +25,8 @@ jobs:
             bash /src/packaging/build-artifacts.sh /out
       - name: Test installs
         run: |
-          CONTAINER_RUNTIME=docker packaging/build.sh test --only deb:debian,rpm:fedora,tarball:debian
+          CONTAINER_RUNTIME=docker packaging/build.sh test \
+            --only deb:debian,deb:ubuntu-24.04,rpm:fedora,rpm:tumbleweed,tarball:arch
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -49,30 +49,157 @@ cargo build -p portalis
 `cargo test` uses `default-members = ["."]`, so it does not build GPUI
 automatically. Run the `-p portalis` commands explicitly.
 
-Run the installer checks from the repository root:
+The generic GUI installer syntax and privilege-helper checks are local:
 
 ```bash
 bash -n installers/gui/install-gui.sh
-bash -n installers/arch/gp_install_arch.sh
-bash -n installers/arch/tests/test_installer.sh
-bash installers/arch/tests/test_installer.sh
+bash packaging/test-privilege-setup.sh
 ```
 
-The Arch installer suite builds a synthetic package and uses mocks for system
-commands. It never installs on the host. There is no automation yet for a real
-system-mode GUI install; the syntax check is safe on any distribution.
+The shell scripts touched by packaging are checked with `shellcheck`
+(`packaging/build.sh`, `packaging/test-install.sh`,
+`packaging/tests/gui-smoke.sh`).
 
-To check a real vendor tarball without changing the system on Arch Linux:
+## Packaging install matrix
+
+`packaging/build.sh` builds the tarball, `.deb` and `.rpm` in the Debian stable
+builder image and then installs each artifact in a clean container per
+distribution. The same commands run locally with Podman or Docker and in CI.
+
+### Running locally
+
+Podman is the default runtime when present; set `CONTAINER_RUNTIME=docker` to
+use Docker instead. Nothing is installed on the host (containers are removed
+after each target).
 
 ```bash
-./installers/arch/gp_install_arch.sh --stage /tmp/gp-stage PanGPLinux-*.tgz
+packaging/build.sh --list                 # print the full test and smoke matrix
+packaging/build.sh build test             # build artifacts, then run every target
+packaging/build.sh --no-image build test  # reuse the existing builder image
+packaging/build.sh test --only deb:debian,rpm:fedora,tarball:arch
+packaging/build.sh smoke                  # optional GUI smoke step
+packaging/build.sh smoke --only deb:debian
+packaging/build.sh arch                   # build/test the Arch PKGBUILD
 ```
 
-CI currently runs formatting, Clippy, shared-library tests, a release build of
-the shared library and the Arch installer regression suite. GPUI is not built in
-CI because its system libraries and Vulkan stack are not installed there, so run
-the `-p portalis` checks locally. The generic GUI installer syntax check is also
-local unless CI is extended.
+Artifacts and results land under `target/`:
+
+- `target/packages/` — tarball, `.deb`, `.rpm`, `SHA256SUMS`,
+  `install-summary.txt`, `smoke-summary.txt` and smoke screenshots
+  (`smoke-<label>-wayland.png`).
+- `target/test-logs/<format>-<name>.log` — full output for each install target.
+- `target/smoke-logs/<format>-<name>.log` — full output for each smoke target.
+
+A `FAIL` line in the summary includes the target's glibc version and the
+first `FAIL` reason from the script. Targets marked `expected-unsupported`
+(for example the glibc binary on Alpine/musl) are reported as `XFAIL` when they
+fail as expected, and `XPASS` (a test failure) if they unexpectedly start
+working and the marker should be removed.
+
+### What `test-install.sh` checks
+
+Each target runs in a fresh container as root and performs these checks:
+
+1. **Install** — resolves dependencies from the distribution repositories
+   (`apt`, `dnf`, `zypper`, or the tarball's documented libraries plus
+   `install.sh`). Prints the distribution and glibc version first. A
+   non-glibc system (Alpine/musl) fails immediately with a clear C-library
+   message.
+2. **Files and safety** — the binary, desktop entry, SVG/PNG icons, both helpers
+   and the polkit policy (`io.github.md2sa.portalis.policy`, with both actions)
+   are installed. The helpers and policy must be owned by root and not group-
+   or world-writable; helper modes are 0755 and the policy is 0644. For the
+   tarball this covers the system install into `/usr/local` plus the fixed
+   `/usr/libexec/portalis` and `/usr/share/polkit-1/actions` paths.
+3. **Dynamic dependencies** — `ldd` (or the glibc loader when `ldd` itself
+   cannot run) reports no missing libraries and no missing `GLIBC_*` symbol
+   versions.
+4. **Runtime-loaded libraries** — `libvulkan.so.1` and
+   `libwayland-client.so.0` are present because GPUI loads them at runtime.
+5. **Helper refusal paths** — running `portalis-helper check` as root without
+   `PKEXEC_UID` exits non-zero from a normal exit (not a signal/crash), and
+   `PKEXEC_UID=0 portalis-helper check` exits 0.
+6. **pkexec** — `pkexec` should be installed by dependencies or at least
+   recommended by the package metadata. If it is missing the script prints
+   `WARN`, never `FAIL`.
+7. **Desktop entry** — `desktop-file-validate` passes; if
+   `desktop-file-utils` is not installable on the target, the check is skipped
+   (`SKIP`).
+8. **Headless start** — with no display, `portalis` reaches GPUI and exits
+   without a dynamic-loader error (it is expected to exit because no display
+   exists).
+9. **Removal** — uninstall/remove deletes the binary, desktop entry, both
+   helpers and the polkit policy.
+
+A target can legitimately `FAIL` when the distribution's glibc is older than
+the builder's (`GLIBC_2.39` is the highest symbol version used by the current
+binary). Those failures are reported as `FAIL` with the glibc version printed,
+not hidden.
+
+### What `gui-smoke.sh` checks (`build.sh smoke`)
+
+The optional smoke step installs the artifact plus `sway`, `grim` and Mesa's
+lavapipe software Vulkan driver (`mesa-vulkan-drivers`) and then:
+
+- starts `sway` with `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1`,
+  `WLR_RENDERER=pixman` and a private `XDG_RUNTIME_DIR`;
+- launches `portalis --settings` against the compositor's `WAYLAND_DISPLAY`
+  and waits up to 20 seconds for `swaymsg -t get_tree` to show windows titled
+  `portalis` and `portalis Settings`;
+- saves a Wayland screenshot with `grim` to
+  `target/packages/smoke-<label>-wayland.png` when `grim` is available;
+- kills the app and compositor and prints the app's stderr if the window check
+  fails;
+- also attempts an X11 launch under `Xvfb` with `DISPLAY` set. The X11 result
+  is informational: a failure prints `WARN` and does not fail the smoke step.
+
+### Current matrix status
+
+Filled from a local Podman run (`packaging/build.sh build test` and
+`packaging/build.sh smoke`) on 2026-12-19. `WARN pkexec` was printed on every
+package target because the package metadata does not currently pull in polkit;
+`desktop-file-validate` passed everywhere it was installable.
+
+| Format | Target | Image / base | glibc | Result | Notes |
+|---|---|---|---|---|---|
+| deb | debian | Debian 13 (stable-slim) | 2.41 | PASS | all install checks pass; WARN pkexec |
+| deb | debian-oldstable | Debian 12 (oldstable-slim) | 2.36 | FAIL | apt refuses: package requires `libc6 (>= 2.39)` |
+| deb | debian-testing | Debian testing-slim | 2.43 | PASS | all install checks pass; WARN pkexec |
+| deb | ubuntu-22.04 | Ubuntu 22.04 | 2.35 | FAIL | apt refuses: package requires `libc6 (>= 2.39)` |
+| deb | ubuntu-24.04 | Ubuntu 24.04 | 2.39 | PASS | all install checks pass; WARN pkexec |
+| deb | ubuntu-26.04 | Ubuntu 26.04 | 2.43 | PASS | all install checks pass; WARN pkexec |
+| deb | linuxmint-22 | `linuxmintd/mint22-amd64` (Ubuntu 24.04 base) | 2.39 | PASS | all install checks pass; WARN pkexec |
+| rpm | fedora | Fedora 45 (latest) | 2.44 | PASS | dnf install; WARN pkexec |
+| rpm | fedora-44 | Fedora 44 | 2.43 | PASS | dnf install; WARN pkexec |
+| rpm | tumbleweed | openSUSE Tumbleweed 20261214 | 2.44 | PASS | zypper install; WARN pkexec |
+| rpm | leap-16 | openSUSE Leap 16.0 | 2.40 | PASS | zypper install; WARN pkexec |
+| rpm | rocky-9 | Rocky Linux 9.9 | 2.34 | FAIL | dnf: nothing provides `libc.so.6(GLIBC_2.39)` and `libm.so.6(GLIBC_2.35)` |
+| rpm | rocky-10 | Rocky Linux 10.3 | 2.39 | PASS | dnf install; WARN pkexec |
+| tarball | debian | Debian 13 (stable-slim) | 2.41 | PASS | `install.sh` system install/uninstall; WARN pkexec |
+| tarball | fedora | Fedora 45 (latest) | 2.44 | PASS | `install.sh` system install/uninstall; WARN pkexec |
+| tarball | arch | Arch Linux latest | 2.44 | PASS | pacman runtime libs; WARN pkexec |
+| tarball | void-glibc | `ghcr.io/void-linux/void-glibc-full` | 2.41 | PASS | xbps runtime libs; WARN pkexec |
+| tarball | alpine | Alpine Linux 3.25 | musl | XFAIL | expected-unsupported: musl libc, prebuilt binary links against glibc |
+
+Smoke results (`packaging/build.sh smoke`):
+
+| Format | Target | Result | Notes |
+|---|---|---|---|
+| deb | debian | PASS | Wayland windows found, screenshot saved; X11 informational PASS |
+| rpm | fedora | PASS | Wayland windows found, screenshot saved; X11 informational PASS |
+| tarball | debian | PASS | Wayland windows found, screenshot saved; X11 informational PASS |
+
+### CI
+
+`.github/workflows/ci.yml` keeps the `portalis` job (fmt, Clippy, tests) on
+pushes and pull requests. The separate `packages` job runs on pushes to `main`,
+`workflow_dispatch` and the weekly schedule (not on pull requests): it builds
+the artifacts in the Debian stable builder image with Docker, runs
+`packaging/build.sh test` over the full matrix, runs `packaging/build.sh smoke`,
+and uploads the summaries, logs and screenshots as workflow artifacts even if a
+test step fails. The release workflow runs `build.sh test --only` on a
+representative subset: `deb:debian`, `deb:ubuntu-24.04`, `rpm:fedora`,
+`rpm:tumbleweed` and `tarball:arch`.
 
 ## Manual validation
 

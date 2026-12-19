@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly packaging matrix run (Monday 04:23 UTC).
+    - cron: '23 4 * * 1'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -32,17 +36,35 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
-  installer:
+  packages:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y libarchive-tools binutils shellcheck
-      - name: Shellcheck scripts
-        run: shellcheck installers/arch/gp_install_arch.sh installers/arch/tests/test_installer.sh
-      - name: Syntax check installer
-        run: bash -n installers/arch/gp_install_arch.sh
-      - name: Syntax check installer tests
-        run: bash -n installers/arch/tests/test_installer.sh
-      - name: Run installer regression tests
-        run: bash installers/arch/tests/test_installer.sh
+      - name: Build tarball, .deb, .rpm (Debian stable builder image)
+        id: build
+        run: |
+          mkdir -p target/packages
+          docker build -t localhost/gp-packaging-builder -f packaging/containers/Containerfile.builder packaging/containers
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/target/packages:/out" \
+            -e CARGO_TARGET_DIR=/tmp/target localhost/gp-packaging-builder \
+            bash /src/packaging/build-artifacts.sh /out
+      - name: Install tests across the distribution matrix
+        id: matrix
+        run: CONTAINER_RUNTIME=docker packaging/build.sh test
+      - name: GUI smoke test (headless sway + Mesa lavapipe)
+        if: always() && steps.build.outcome == 'success'
+        run: CONTAINER_RUNTIME=docker packaging/build.sh smoke
+      - name: Upload test summary, logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-test-results
+          path: |
+            target/packages/install-summary.txt
+            target/packages/smoke-summary.txt
+            target/packages/smoke-*.png
+            target/test-logs
+            target/smoke-logs
+          if-no-files-found: ignore

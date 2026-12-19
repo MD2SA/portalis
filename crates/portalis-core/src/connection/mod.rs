@@ -194,6 +194,10 @@ impl Connection {
         self.child.is_some()
     }
 
+    pub(crate) fn stop_control(&self) -> Option<Arc<dyn crate::platform::ChildStopper>> {
+        self.child.as_ref()?.stop_control()
+    }
+
     pub(crate) fn auth_started(&self) -> Option<Instant> {
         match self.phase {
             Phase::OfficialConnecting { started, .. } | Phase::Authenticating { started, .. } => {

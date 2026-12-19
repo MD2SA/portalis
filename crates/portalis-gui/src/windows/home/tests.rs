@@ -795,27 +795,3 @@ fn compact_backend_label_maps_known_backends() {
         "no backend"
     );
 }
-
-#[test]
-fn quit_pending_times_out_after_deadline() {
-    let pending = QuitPending::new();
-    let now = Instant::now();
-
-    assert_eq!(
-        quit_step(VpnState::Connected, false, &pending, now),
-        QuitStep::Disconnect
-    );
-    assert_eq!(
-        quit_step(VpnState::Connecting, false, &pending, now),
-        QuitStep::CancelAuth
-    );
-    let timed_out = now + QUIT_DISCONNECT_TIMEOUT;
-    assert_eq!(
-        quit_step(VpnState::Disconnecting, true, &pending, timed_out),
-        QuitStep::TimedOut
-    );
-    assert_eq!(
-        quit_step(VpnState::Disconnected, false, &pending, timed_out),
-        QuitStep::Finished
-    );
-}

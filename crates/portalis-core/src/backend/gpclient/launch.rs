@@ -296,7 +296,7 @@ pub(super) fn wait_for_early_exit(
     }
 }
 
-fn map_privilege_error(error: PrivilegeError) -> BackendError {
+pub(super) fn map_privilege_error(error: PrivilegeError) -> BackendError {
     let message = error.message().to_string();
     match error {
         PrivilegeError::CredentialsRequired { .. } => BackendError::credentials_required(message),

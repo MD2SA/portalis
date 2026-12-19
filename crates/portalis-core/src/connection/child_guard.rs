@@ -111,6 +111,10 @@ impl ChildGuard {
         self.child.take()
     }
 
+    pub(crate) fn stop_control(&self) -> Option<Arc<dyn crate::platform::ChildStopper>> {
+        self.child.as_ref()?.stop_control()
+    }
+
     // Close the child's control channel and finish stopping it off the worker thread.
     pub(crate) fn force_stop(mut self) {
         let Some(mut child) = self.child.take() else {

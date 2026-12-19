@@ -127,9 +127,9 @@ Home is a fixed 360x500 window and the normal entry point.
 - **Details** opens a scrollable sheet with the full error, recovery actions
   (retry, re-authenticate, clear credentials, switch gateway, stop reconnect),
   tunnel fields and buffered engine logs.
-- Closing the window or choosing Quit while connected or busy asks **Disconnect
-  and quit**, **Quit anyway** or **Stay**. With a tray host and the tray
-  preference enabled, closing Home hides it to the tray instead.
+- Closing the window or choosing Quit while connected or busy asks **Quit**
+  or **Stay**. **Quit** stops the tunnel and closes the app. With a tray host
+  and the tray preference enabled, closing Home hides it to the tray instead.
 
 #### Connect and disconnect
 

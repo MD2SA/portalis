@@ -6,7 +6,7 @@ use gpui::{
     Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
 };
 use portalis_core::config::{normalize_server, ConnectMode, KnownGateway};
-use portalis_core::engine::{Engine, EngineEvent, EngineSnapshot, SudoPurpose};
+use portalis_core::engine::{Engine, EngineEvent, EngineSnapshot, QuitStop, SudoPurpose};
 use portalis_core::vpn_state::VpnState;
 
 use crate::components::theme;
@@ -35,7 +35,6 @@ use menu::*;
 use notification_view::*;
 pub(crate) use presentation::format_report_context;
 use presentation::*;
-use quit::*;
 
 pub(crate) struct HomeView {
     notices: crate::desktop::notify::NoticeTracker,
@@ -63,9 +62,7 @@ pub(crate) struct HomeView {
     // Avoids reopening a dismissed notice on every poll of the same persistent error.
     last_engine_error: Option<String>,
     quit_prompt: bool,
-    quit_pending: Option<QuitPending>,
-    quit_error: Option<String>,
-    allow_quit: bool,
+    stop_on_quit: QuitStop,
     _config_subscription: Subscription,
     _logs_subscription: Subscription,
     _worker_task: Task<()>,
@@ -86,6 +83,7 @@ impl HomeView {
             )
         };
         let engine = Engine::new(config);
+        let stop_on_quit = engine.quit_stop_handle();
         let snapshot = engine.snapshot().clone();
         let worker = WorkerHandle::spawn(engine);
         let credential_clears = store.read(cx).credential_clears();
@@ -137,10 +135,6 @@ impl HomeView {
                     }
                 }
 
-                // The quit confirmation waits for a clean snapshot; its
-                // timeout also needs the timer, not just new worker messages.
-                let should_quit = this.advance_quit(cx);
-
                 if prompt_opened && this.events.prompt.is_some() {
                     this.close_overlays();
                     window.focus(&this.sudo_focus, cx);
@@ -151,9 +145,6 @@ impl HomeView {
                 }
                 if changed {
                     cx.notify();
-                }
-                if should_quit {
-                    cx.quit();
                 }
             });
             if updated.is_err() {
@@ -186,9 +177,7 @@ impl HomeView {
             clear_confirm: false,
             last_engine_error: None,
             quit_prompt: false,
-            quit_pending: None,
-            quit_error: None,
-            allow_quit: false,
+            stop_on_quit,
             _config_subscription: config_subscription,
             _logs_subscription: logs_subscription,
             _worker_task: worker_task,

@@ -197,6 +197,20 @@ impl OfficialBackend {
             .map(|text| lines(&text))
     }
 
+    pub fn disconnect_detached(&self) -> Result<(), BackendError> {
+        let binary = self.resolve_binary()?;
+        let spec = CommandSpec::new(binary)
+            .arg("disconnect")
+            .stdio(StdioConfig::Null)
+            .env("LC_ALL", "C");
+        self.platform
+            .commands
+            .spawn_detached(&spec)
+            .map_err(|error| {
+                BackendError::failed(format!("failed to start globalprotect disconnect: {error}"))
+            })
+    }
+
     pub fn gpa_active(&self) -> bool {
         matches!(
             self.platform.services.status(Service::Gpa),
@@ -273,6 +287,10 @@ impl VpnBackend for OfficialBackend {
 
     fn disconnect(&self) -> Result<Vec<String>, BackendError> {
         OfficialBackend::disconnect(self)
+    }
+
+    fn disconnect_detached(&self) -> Result<(), BackendError> {
+        OfficialBackend::disconnect_detached(self)
     }
 
     fn gpa_active(&self) -> bool {

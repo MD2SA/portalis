@@ -84,6 +84,7 @@ type FakeHandler = Box<dyn Fn(&CommandSpec) -> Result<CommandOutput, CommandErro
 pub struct FakeRunner {
     calls: Mutex<Vec<CommandSpec>>,
     spawn_calls: Mutex<Vec<(PathBuf, Vec<OsString>)>>,
+    detached_calls: Mutex<Vec<CommandSpec>>,
     handler: FakeHandler,
 }
 
@@ -95,6 +96,7 @@ impl FakeRunner {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
             spawn_calls: Mutex::new(Vec::new()),
+            detached_calls: Mutex::new(Vec::new()),
             handler: Box::new(handler),
         })
     }
@@ -108,6 +110,13 @@ impl FakeRunner {
 
     pub fn spawn_calls(&self) -> Vec<(PathBuf, Vec<OsString>)> {
         self.spawn_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn detached_calls(&self) -> Vec<CommandSpec> {
+        self.detached_calls
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
@@ -133,6 +142,14 @@ impl CommandRunner for FakeRunner {
             raw_os_error: None,
             detail: "fake runner does not spawn real children".to_string(),
         })
+    }
+
+    fn spawn_detached(&self, spec: &CommandSpec) -> Result<(), CommandError> {
+        self.detached_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(spec.clone());
+        Ok(())
     }
 }
 

@@ -396,3 +396,58 @@ fn spawn_spec_options_use_cwd_env_and_default_locale() {
     assert_eq!(parts[1], "v");
     assert_eq!(parts[2], "C");
 }
+
+#[test]
+fn spawn_detached_starts_a_new_session_with_null_stdio() {
+    let dir = TempDir::new("command-detached");
+    let pid_file = dir.join("info");
+    let script = dir.write_script(
+        "detached",
+        &format!(
+            "sid=$(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f4); \
+             echo \"$$ $sid $(readlink /proc/$$/fd/0) $(readlink /proc/$$/fd/1) $(readlink /proc/$$/fd/2)\" > {}; \
+             exec sleep 30",
+            pid_file.display()
+        ),
+    );
+    let runner = LinuxCommandRunner::new();
+    let started = Instant::now();
+    runner
+        .spawn_detached(&CommandSpec::new(&script))
+        .expect("detached spawn");
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let info = loop {
+        if let Ok(text) = fs::read_to_string(&pid_file) {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "detached script did not run");
+        thread::sleep(Duration::from_millis(10));
+    };
+    let fields: Vec<&str> = info.split_whitespace().collect();
+    assert_eq!(fields.len(), 5, "{info:?}");
+    let pid: u32 = fields[0].parse().expect("pid");
+    let sid: u32 = fields[1].parse().expect("session id");
+    assert_eq!(pid, sid, "detached child must lead its own session");
+    assert_eq!(&fields[2..], &["/dev/null", "/dev/null", "/dev/null"]);
+
+    // SAFETY: kill sends SIGKILL to a child pid created by this test.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while path_exists(pid) && Instant::now() < deadline {
+        // SAFETY: waitpid with WNOHANG reaps only this test's stopped child.
+        let reaped =
+            unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+        if reaped == pid as libc::pid_t {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !path_exists(pid),
+        "detached test child {pid} was not cleaned up"
+    );
+}

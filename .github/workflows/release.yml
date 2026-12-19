@@ -31,7 +31,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes="$(mktemp)"
+          awk -v heading="## [$version]" '
+            index($0, heading) == 1 { in_section = 1; next }
+            in_section && index($0, "## [") == 1 { exit }
+            in_section { print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "CHANGELOG.md is missing release notes for $version" >&2
+            exit 1
+          fi
           cd target/packages
           sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes 2>/dev/null || true
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists. Uploading assets."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file "$notes"
+          fi
           gh release upload "$GITHUB_REF_NAME" --clobber *.tar.gz *.deb *.rpm SHA256SUMS

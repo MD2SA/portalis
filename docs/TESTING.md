@@ -174,7 +174,7 @@ everywhere it was installable.
 | deb | linuxmint-22 | `linuxmintd/mint22-amd64` (Ubuntu 24.04 base) | 2.39 | PASS | all install checks pass; WARN pkexec |
 | rpm | fedora | Fedora 45 (latest) | 2.44 | PASS | dnf install; WARN pkexec |
 | rpm | fedora-44 | Fedora 44 | 2.43 | PASS | dnf install; WARN pkexec |
-| rpm | tumbleweed | openSUSE Tumbleweed 20261214 | 2.44 | PASS | zypper install; WARN pkexec |
+| rpm | tumbleweed | openSUSE Tumbleweed 20261216 | 2.44 | PASS | zypper install; WARN pkexec |
 | rpm | leap-16 | openSUSE Leap 16.0 | 2.40 | PASS | zypper install; WARN pkexec |
 | rpm | rocky-9 | Rocky Linux 9.9 | 2.34 | PASS | dnf install; WARN pkexec |
 | rpm | rocky-10 | Rocky Linux 10.3 | 2.39 | PASS | dnf install; WARN pkexec |

@@ -257,7 +257,7 @@ helper in the result.
       `--user`) and connect/disconnect from a clean session. On a system
       install, test both `sudo` and `doas` where available.
 - [ ] Close the window while connected and confirm the confirmation dialog
-      appears and `Disconnect and quit` cleans up `gpclient`.
+      appears and **Quit** cleans up `gpclient`.
 - [ ] Confirm failed connections keep their error visible through the floating
       notice and Connection Details.
 - [ ] Stop the backend service while the VPN is idle and connected; confirm it

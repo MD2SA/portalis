@@ -1355,6 +1355,56 @@ fn gpclient_disconnect_falls_back_across_lock_candidates() {
 }
 
 #[test]
+fn helperless_detached_disconnect_spawns_sudo_gpclient_disconnect() {
+    let dir = TempDir::new("gpclient-detached-disconnect");
+    let gpclient_path = write_fake_executable(dir.path(), "gpclient");
+    let sudo_path = dir.write_script("sudo", "exit 0");
+    let runner = FakeRunner::new(|_| Ok(ok_output()));
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let privileges: Arc<dyn PrivilegeBroker> = Arc::new(SudoPrivilegeBroker::new(
+        Arc::clone(&commands),
+        sudo_path.clone(),
+    ));
+    let platform = platform_with(
+        EnvSnapshot::new().with("PORTALIS_PRIVILEGE", "sudo"),
+        Arc::new(locator_for(dir.path())),
+        commands,
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(FakeNetworkProbe::none()),
+        privileges,
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(platform);
+
+    backend
+        .gpclient_disconnect_detached()
+        .expect("detached disconnect");
+
+    let calls = runner.detached_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].program, sudo_path);
+    let args: Vec<String> = calls[0]
+        .args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        args,
+        vec![
+            "-n".to_string(),
+            gpclient_path.display().to_string(),
+            "disconnect".to_string(),
+        ]
+    );
+    assert_eq!(calls[0].stdin, StdioConfig::Null);
+    assert_eq!(
+        calls[0].env.get(std::ffi::OsStr::new("LC_ALL")),
+        Some(&"C".into())
+    );
+    assert!(runner.calls().is_empty());
+}
+
+#[test]
 fn gpclient_disconnect_classifies_credentials_timeout_and_failure() {
     let dir = TempDir::new("gpclient-disconnect-errors");
     let lock = lock_file(&dir, "gpclient.lock", 4242);

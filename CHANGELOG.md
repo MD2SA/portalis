@@ -31,6 +31,7 @@ First release of the GPUI desktop app.
 
 ### Changed
 
+- Quit while connected stops the tunnel without blocking and closes the app immediately. Helper-owned tunnels receive stop and EOF on their control channel. Helper-less tunnels start a detached non-interactive disconnect command.
 - Replaced the sudoers-based passwordless setup with the polkit-launched VPN helper.
 - Hardened the helper with strict request validation, canonical path checks, an extra-arguments allowlist, a payload size limit and process lifecycle controls.
 - The helper now uses a verified run directory, stages certificates and keys in private root files, resets inherited signals and always passes a trusted vpnc-script.

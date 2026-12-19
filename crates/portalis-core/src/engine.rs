@@ -25,11 +25,13 @@ mod cancellation;
 mod connect;
 mod event;
 mod lifecycle;
+mod quit;
 mod snapshot;
 mod worker;
 
 pub use event::{EngineEvent, SudoPurpose};
 use lifecycle::*;
+pub use quit::QuitStop;
 pub use snapshot::{EngineSnapshot, ReconnectStatus};
 use worker::*;
 
@@ -57,6 +59,7 @@ pub struct Engine {
     worker_tx: Sender<WorkerMessage>,
     worker_rx: Receiver<WorkerMessage>,
     lifecycle: Lifecycle,
+    quit_stop: QuitStop,
 }
 
 impl fmt::Debug for Engine {
@@ -92,7 +95,7 @@ impl Engine {
         let snapshot = EngineSnapshot::from_config(&config, preference, backend);
         let connection = Connection::new(snapshot.state);
         let (worker_tx, worker_rx) = mpsc::channel();
-        Self {
+        let engine = Self {
             config,
             preference,
             backend,
@@ -106,7 +109,10 @@ impl Engine {
             worker_tx,
             worker_rx,
             lifecycle: Lifecycle::default(),
-        }
+            quit_stop: QuitStop::default(),
+        };
+        engine.sync_quit_target();
+        engine
     }
 
     pub fn redetect_backends(&mut self) {
@@ -116,6 +122,7 @@ impl Engine {
         self.backends = BackendSet::from_platform(backend::refresh_default_platform());
         self.preference = BackendPreference::parse(self.config.backend());
         self.backend = self.backends.detect(self.preference);
+        self.sync_quit_target();
         self.refresh();
     }
 
@@ -124,6 +131,7 @@ impl Engine {
         self.pump();
         let snapshot = self.backends.snapshot(self.preference);
         self.apply_client_snapshot(snapshot);
+        self.sync_quit_target();
         self.refresh_session_details();
     }
 
@@ -159,6 +167,7 @@ impl Engine {
         self.config = config;
         self.preference = BackendPreference::parse(self.config.backend());
         self.backend = self.backends.detect(self.preference);
+        self.sync_quit_target();
 
         let mut snapshot = EngineSnapshot::from_config(&self.config, self.preference, self.backend);
         if active {

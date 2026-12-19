@@ -123,7 +123,8 @@ The polkit-launched root helper binary. It executes only a validated
    `pkexec /usr/libexec/portalis/portalis-helper disconnect`. The helper checks
    the owner file, then runs `gpclient disconnect`. Without the helper the
    backend falls back to `sudo` or `doas`. Cancel and quit stop an owned helper
-   by its stdin control channel.
+   by its stdin control channel. Quit sends stop and closes the channel without
+   waiting, and starts a detached disconnect command for helper-less tunnels.
 
 ## Helper security model
 

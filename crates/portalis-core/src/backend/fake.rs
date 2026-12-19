@@ -22,6 +22,7 @@ pub enum FakeCall {
     GpclientAuth { host: String },
     GpclientStart { host: String },
     GpclientDisconnect,
+    DisconnectDetached,
     SudoAuthenticate { password_len: usize },
     SudoConnectReady,
     DescribeGpauth { host: String },
@@ -49,6 +50,7 @@ struct FakeState {
     gpclient_start: Option<Result<GpclientStart, BackendError>>,
     last_gpclient_stdin: Vec<u8>,
     gpclient_disconnect: Result<(), BackendError>,
+    disconnect_detached: Result<(), BackendError>,
     sudo_authenticate: Result<(), BackendError>,
     sudo_connect_ready: bool,
     log_path: Option<PathBuf>,
@@ -106,6 +108,7 @@ impl FakeBackend {
                 gpclient_start: None,
                 last_gpclient_stdin: Vec::new(),
                 gpclient_disconnect: Err(error.clone()),
+                disconnect_detached: Err(error.clone()),
                 sudo_authenticate: Err(error.clone()),
                 sudo_connect_ready: false,
                 log_path: None,
@@ -178,6 +181,10 @@ impl FakeBackend {
 
     pub fn set_gpclient_disconnect_result(&self, result: Result<(), BackendError>) {
         self.update(|state| state.gpclient_disconnect = result);
+    }
+
+    pub fn set_disconnect_detached_result(&self, result: Result<(), BackendError>) {
+        self.update(|state| state.disconnect_detached = result);
     }
 
     pub fn set_sudo_connect_ready(&self, ready: bool) {
@@ -322,6 +329,12 @@ impl VpnBackend for FakeBackend {
     fn gpclient_disconnect(&self) -> Result<(), BackendError> {
         self.record(FakeCall::GpclientDisconnect)
             .gpclient_disconnect
+            .clone()
+    }
+
+    fn disconnect_detached(&self) -> Result<(), BackendError> {
+        self.record(FakeCall::DisconnectDetached)
+            .disconnect_detached
             .clone()
     }
 

@@ -167,6 +167,26 @@ impl CommandRunner for LinuxCommandRunner {
             self.term_grace,
         )))
     }
+
+    fn spawn_detached(&self, spec: &CommandSpec) -> Result<(), CommandError> {
+        let mut command = build_command(&spec.program, &spec.args, spec.cwd.as_deref(), &spec.env);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: the pre-exec closure only calls the async-signal-safe setsid syscall.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        spawn_retrying_text_busy(&mut command)
+            .map_err(|error| map_spawn_error(&spec.program, error))?;
+        Ok(())
+    }
 }
 
 pub struct LinuxChild {

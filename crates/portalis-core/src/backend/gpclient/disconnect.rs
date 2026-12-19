@@ -7,6 +7,27 @@ impl GpclientBackend {
         self.gpclient_disconnect_with(&self.lock_candidates())
     }
 
+    pub fn gpclient_disconnect_detached(&self) -> Result<(), BackendError> {
+        if self.helper_path.is_some() {
+            return Err(BackendError::unsupported(
+                "the helper stops its owned tunnel through the control channel",
+            ));
+        }
+        let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient disconnect")?;
+        let args = vec!["disconnect".to_string()];
+        let spec = self
+            .platform
+            .privileges
+            .prepare_command(&binary, &args)
+            .map_err(super::launch::map_privilege_error)?;
+        self.platform
+            .commands
+            .spawn_detached(&spec)
+            .map_err(|error| {
+                BackendError::failed(format!("failed to start gpclient disconnect: {error}"))
+            })
+    }
+
     pub fn gpclient_disconnect_with(&self, candidates: &[PathBuf]) -> Result<(), BackendError> {
         let mut verified = false;
         let mut permission_denied = false;

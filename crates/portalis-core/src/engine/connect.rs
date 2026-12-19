@@ -19,6 +19,7 @@ impl Engine {
     }
 
     pub(super) fn begin_connect(&mut self) {
+        self.arm_quit_stop(None);
         match self.backend {
             Backend::Gpclient => self.start_gpclient_auth(),
             Backend::Official => self.start_official_connect(),
@@ -297,7 +298,9 @@ impl Engine {
         match started {
             Ok(GpclientStart::Running(child)) => {
                 zero_string(&mut cookie);
+                let stop_control = child.stop_control();
                 self.connection.start_gpclient(ChildGuard::new_group(child));
+                self.arm_quit_stop(stop_control);
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
                 self.push_log("gpclient started in the background");

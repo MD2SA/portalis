@@ -303,3 +303,22 @@ fn disconnect_failure_and_timeout_messages() {
         "globalprotect disconnect timed out after 60s"
     );
 }
+
+#[test]
+fn disconnect_detached_spawns_globalprotect_in_background() {
+    let dir = TempDir::new("official-disconnect-detached");
+    let gp_path = write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|_| Ok(fake_output(0, "", "")));
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let platform = platform_with_runner(&dir, commands, Arc::new(FakeServiceManager::new()));
+    let backend = OfficialBackend::new(platform);
+
+    backend.disconnect_detached().expect("detached disconnect");
+
+    let calls = runner.detached_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].program, gp_path);
+    assert_eq!(args_of(&calls[0]), vec!["disconnect"]);
+    assert_eq!(calls[0].env.get(OsStr::new("LC_ALL")), Some(&"C".into()));
+    assert!(runner.calls().is_empty());
+}

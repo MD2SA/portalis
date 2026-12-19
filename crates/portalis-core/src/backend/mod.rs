@@ -296,6 +296,10 @@ pub trait VpnBackend: Send + Sync {
         Err(unsupported_operation(self.kind(), "gpclient_disconnect"))
     }
 
+    fn disconnect_detached(&self) -> Result<(), BackendError> {
+        Err(unsupported_operation(self.kind(), "disconnect_detached"))
+    }
+
     fn sudo_authenticate(&self, password: &[u8]) -> Result<(), BackendError> {
         let _ = password;
         Err(unsupported_operation(self.kind(), "sudo_authenticate"))

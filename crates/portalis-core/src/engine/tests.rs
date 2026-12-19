@@ -1,12 +1,13 @@
 use super::*;
 use crate::backend::fake::FakeCall;
-use crate::backend::{BackendError, FakeBackend};
+use crate::backend::{BackendError, FakeBackend, VpnBackend};
 use crate::connection::{ChildGuard, ProcessIdentity, SudoAction};
 use crate::platform::{
-    CommandRunner, LinuxCommandRunner, LinuxProcessInspector, ManagedChild, ProcessInspector,
-    ProcessState, SpawnSpec,
+    ChildStopper, CommandRunner, LinuxCommandRunner, LinuxProcessInspector, ManagedChild,
+    ProcessInspector, ProcessState, SpawnSpec,
 };
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 fn spawn_child(spec: SpawnSpec) -> Box<dyn ManagedChild> {
     LinuxCommandRunner::new()
@@ -2022,4 +2023,209 @@ fn disconnect_without_confirmation_reaches_disconnected_after_deadline() {
 
     engine.handle_worker(WorkerMessage::GpclientDisconnected(epoch, Ok(())));
     assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+}
+
+struct BlockingDisconnectBackend {
+    snapshot: Mutex<Snapshot>,
+    entered: Arc<AtomicBool>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl VpnBackend for BlockingDisconnectBackend {
+    fn kind(&self) -> Backend {
+        Backend::Gpclient
+    }
+    fn is_installed(&self) -> bool {
+        true
+    }
+    fn snapshot(&self) -> Snapshot {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+    fn connect(
+        &self,
+        _portal: &str,
+        _username: &str,
+        _control: Arc<crate::connection::AuthControl>,
+    ) -> Result<Vec<String>, BackendError> {
+        Err(BackendError::unsupported("test backend"))
+    }
+    fn disconnect(&self) -> Result<Vec<String>, BackendError> {
+        Err(BackendError::unsupported("test backend"))
+    }
+    fn gpclient_disconnect(&self) -> Result<(), BackendError> {
+        self.entered.store(true, Ordering::SeqCst);
+        let (lock, ready) = &*self.release;
+        let mut released = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while !*released {
+            released = ready
+                .wait(released)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn blocking_backend_disconnect_does_not_freeze_the_timeout() {
+    let entered = Arc::new(AtomicBool::new(false));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let gpclient = Arc::new(BlockingDisconnectBackend {
+        snapshot: Mutex::new(client_snapshot("Connected", None)),
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    });
+    let official = Arc::new(FakeBackend::new(Backend::Official).with_installed(false));
+    let mut engine =
+        Engine::with_backends(config_with("gpclient"), BackendSet::new(official, gpclient));
+    engine.connection.reset(VpnState::Connected);
+    engine.snapshot.state = VpnState::Connected;
+    engine.take_events();
+
+    let started = Instant::now();
+    engine.disconnect();
+    assert!(started.elapsed() < Duration::from_millis(200));
+    assert_eq!(engine.snapshot().state, VpnState::Disconnecting);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !entered.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(entered.load(Ordering::SeqCst));
+
+    engine
+        .connection
+        .backdate_disconnect(DISCONNECT_TIMEOUT + Duration::from_millis(1));
+    engine.check_disconnect_timeout();
+    assert_eq!(engine.snapshot().state, VpnState::Disconnected);
+
+    {
+        let (lock, ready) = &*release;
+        *lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        ready.notify_all();
+    }
+}
+
+struct CountStopper(Arc<AtomicUsize>);
+
+impl ChildStopper for CountStopper {
+    fn request_stop(&self) -> bool {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+}
+
+struct StopControlledChild {
+    stop: Arc<CountStopper>,
+}
+
+impl ManagedChild for StopControlledChild {
+    fn pid(&self) -> u32 {
+        4242
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        None
+    }
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        Ok(None)
+    }
+    fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        Err(std::io::Error::other(
+            "stop-controlled test child has no exit status",
+        ))
+    }
+    fn terminate(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        Ok(None)
+    }
+    fn is_grouped(&self) -> bool {
+        true
+    }
+    fn stop_control(&self) -> Option<Arc<dyn ChildStopper>> {
+        Some(Arc::clone(&self.stop) as Arc<dyn ChildStopper>)
+    }
+}
+
+fn start_stop_controlled_child(
+    engine: &mut Engine,
+    gpclient: &Arc<FakeBackend>,
+) -> Arc<AtomicUsize> {
+    let stops = Arc::new(AtomicUsize::new(0));
+    let child = StopControlledChild {
+        stop: Arc::new(CountStopper(Arc::clone(&stops))),
+    };
+    let target = engine
+        .config
+        .connect_target(ConnectMode::Gateway, None)
+        .expect("connect target");
+    engine.pending_connect_target = Some(target);
+    gpclient.set_gpclient_start(Ok(GpclientStart::Running(Box::new(child))));
+    engine.start_gpclient("cookie".to_string());
+    stops
+}
+
+#[test]
+fn stop_for_quit_stops_helper_child_without_backend_disconnect() {
+    let (mut engine, official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    let stops = start_stop_controlled_child(&mut engine, &gpclient);
+
+    engine.stop_for_quit();
+    engine.stop_for_quit();
+
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+    assert!(!gpclient.calls().iter().any(|call| matches!(
+        call,
+        FakeCall::GpclientDisconnect | FakeCall::DisconnectDetached
+    )));
+    assert!(official.calls().is_empty());
+}
+
+#[test]
+fn stop_for_quit_spawns_detached_disconnect_without_the_helper() {
+    for backend in [Backend::Gpclient, Backend::Official] {
+        let (mut engine, official, gpclient) = test_engine_with_fakes(backend);
+        official.set_disconnect_detached_result(Ok(()));
+        gpclient.set_disconnect_detached_result(Ok(()));
+
+        engine.stop_for_quit();
+
+        let called = if backend == Backend::Gpclient {
+            gpclient.calls().contains(&FakeCall::DisconnectDetached)
+                && !official.calls().contains(&FakeCall::DisconnectDetached)
+        } else {
+            official.calls().contains(&FakeCall::DisconnectDetached)
+                && !gpclient.calls().contains(&FakeCall::DisconnectDetached)
+        };
+        assert!(called, "{backend:?}");
+        assert!(!gpclient.calls().contains(&FakeCall::GpclientDisconnect));
+        assert!(!gpclient.calls().contains(&FakeCall::Disconnect));
+        assert!(!official.calls().contains(&FakeCall::Disconnect));
+    }
+}
+
+#[test]
+fn quit_stop_handle_does_not_wait_for_the_engine() {
+    let (engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    gpclient.set_disconnect_detached_result(Ok(()));
+    let handle = engine.quit_stop_handle();
+    let (release_tx, release_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = release_rx.recv();
+        drop(engine);
+    });
+
+    let started = Instant::now();
+    handle.stop();
+    assert!(started.elapsed() < Duration::from_millis(200));
+    assert!(gpclient.calls().contains(&FakeCall::DisconnectDetached));
+
+    release_tx.send(()).expect("release engine thread");
+    worker.join().expect("engine thread");
 }

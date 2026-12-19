@@ -596,3 +596,25 @@ fn helper_child_keeps_stdin_for_initial_request_and_stop() {
         b"{\"request\":true}\nstop\n"
     );
 }
+
+#[test]
+fn helper_stop_control_is_shared_and_only_stops_once() {
+    let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let child = FakeManagedChild {
+        stdin: Some(Box::new(SharedStdin(Arc::clone(&written)))),
+        written: Arc::clone(&written),
+        stop_wait: None,
+    };
+    let mut child = HelperChild::new(Box::new(child));
+    child.write_initial(b"{\"request\":true}\n").unwrap();
+    let stop = child.stop_control().expect("helper exposes a stop control");
+    assert!(stop.request_stop());
+    assert!(!stop.request_stop());
+    assert!(!child.request_stop());
+    let status = child.terminate().unwrap().expect("stop exited");
+    assert!(status.success());
+    assert_eq!(
+        written.lock().unwrap().as_slice(),
+        b"{\"request\":true}\nstop\n"
+    );
+}

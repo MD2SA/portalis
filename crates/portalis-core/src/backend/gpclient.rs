@@ -165,6 +165,10 @@ impl VpnBackend for GpclientBackend {
         GpclientBackend::gpclient_disconnect(self)
     }
 
+    fn disconnect_detached(&self) -> Result<(), BackendError> {
+        GpclientBackend::gpclient_disconnect_detached(self)
+    }
+
     fn sudo_authenticate(&self, password: &[u8]) -> Result<(), BackendError> {
         GpclientBackend::sudo_authenticate(self, password)
     }

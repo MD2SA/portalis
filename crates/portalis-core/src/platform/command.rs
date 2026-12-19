@@ -376,6 +376,10 @@ impl fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
+pub trait ChildStopper: Send + Sync {
+    fn request_stop(&self) -> bool;
+}
+
 pub trait ManagedChild: Send {
     fn pid(&self) -> u32;
 
@@ -392,6 +396,10 @@ pub trait ManagedChild: Send {
     fn terminate(&mut self) -> io::Result<Option<ExitStatus>>;
 
     fn is_grouped(&self) -> bool;
+
+    fn stop_control(&self) -> Option<Arc<dyn ChildStopper>> {
+        None
+    }
 
     fn request_stop(&mut self) -> bool {
         false
@@ -426,4 +434,6 @@ pub trait CommandRunner: Send + Sync {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, CommandError>;
 
     fn spawn(&self, spec: &SpawnSpec) -> Result<Box<dyn ManagedChild>, CommandError>;
+
+    fn spawn_detached(&self, spec: &CommandSpec) -> Result<(), CommandError>;
 }

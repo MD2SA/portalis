@@ -66,6 +66,13 @@ Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpcl
 - No semicolons and no em dashes in UI text, errors or logs.
 - Name UI places the way the app shows them, e.g. "Settings › Servers".
 
+## Branches
+
+- Do daily work on `develop`. Base new branches and worktrees on `develop`.
+- CI runs only on `release/**` branches and manual runs, never on `develop`, `main` pushes or pull requests.
+- Create `release/X.Y.Z` from `develop` for a release, push it, and wait for CI to pass.
+- `main` holds release-ready code and only advances by fast-forward from a tested release branch or a hotfix. Create release tags on `main`.
+
 ## Commits
 
 - One logical change per commit. Message in imperative mood.

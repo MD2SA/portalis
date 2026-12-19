@@ -197,15 +197,18 @@ Smoke results (`packaging/build.sh smoke`):
 
 ### CI
 
-`.github/workflows/ci.yml` runs two jobs:
+Daily work goes on `develop`. Release candidates go on `release/X.Y.Z` branches
+and `main` holds release-ready code. `.github/workflows/ci.yml` runs two jobs:
 
 | Job | Runs on | What it does |
 |---|---|---|
-| `portalis` | every push and pull request | `cargo fmt`, Clippy and tests |
-| `packages` | pushes to `main`, a weekly schedule and manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+| `portalis` | pushes to `release/**` and manual runs | `cargo fmt`, Clippy and tests |
+| `packages` | pushes to `release/**` and manual runs | builds the artifacts in the Rocky Linux 9 image, runs the full install matrix and the smoke test, and uploads logs and screenshots |
 
-The release workflow only builds and publishes the packages. It relies on the
-`packages` job of the tagged commit for the install matrix.
+Neither job runs on pushes to `develop` or `main`, or on pull requests. The
+release workflow only builds and publishes the packages. Check the `packages`
+job on the release branch, or run the workflow manually, before fast-forwarding
+`main` and tagging.
 
 ## Manual validation
 

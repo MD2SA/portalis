@@ -2,12 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    branches: ['release/**']
   workflow_dispatch:
-  schedule:
-    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -36,7 +35,6 @@ jobs:
       - run: cargo test --workspace
 
   packages:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

@@ -49,29 +49,28 @@ fn legacy_rule_present(
     gpclient.is_some_and(probe)
 }
 
-fn legacy_rule_probe_args(gpclient: &Path) -> Vec<String> {
-    vec![
-        "-n".to_string(),
-        "-l".to_string(),
-        gpclient.display().to_string(),
-        "connect".to_string(),
-        "--help".to_string(),
-    ]
-}
-
-fn legacy_rule_probe_code(code: Option<i32>) -> bool {
-    code == Some(0)
+// `sudo -l <command>` succeeds for anyone with a password-protected `(ALL) ALL`
+// rule, so it cannot tell the retired rule apart. List the user's rules
+// instead and look for a NOPASSWD entry that covers `<gpclient> connect`.
+fn listing_has_legacy_rule(listing: &str, gpclient: &Path) -> bool {
+    let connect = format!("{} connect", gpclient.display());
+    listing
+        .lines()
+        .any(|line| line.contains("NOPASSWD:") && line.contains(&connect))
 }
 
 fn probe_legacy_rule(gpclient: &Path) -> bool {
-    Command::new("sudo")
-        .args(legacy_rule_probe_args(gpclient))
+    let Ok(output) = Command::new("sudo")
+        .args(["-n", "-l"])
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .ok()
-        .is_some_and(|status| legacy_rule_probe_code(status.code()))
+        .output()
+    else {
+        return false;
+    };
+    output.status.success()
+        && listing_has_legacy_rule(&String::from_utf8_lossy(&output.stdout), gpclient)
 }
 
 pub fn disable() -> Result<(), String> {
@@ -149,20 +148,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_rule_probe_uses_sudo_list_for_the_gpclient_command() {
-        assert_eq!(
-            legacy_rule_probe_args(Path::new("/opt/gpclient/gpclient")),
-            vec![
-                "-n".to_string(),
-                "-l".to_string(),
-                "/opt/gpclient/gpclient".to_string(),
-                "connect".to_string(),
-                "--help".to_string(),
-            ]
+    fn legacy_rule_needs_a_nopasswd_gpclient_connect_entry() {
+        let gpclient = Path::new("/usr/bin/gpclient");
+        let general = "User manas may run the following commands on host:\n    (ALL) ALL\n    (ALL) NOPASSWD: /usr/bin/reboot\n";
+        assert!(!listing_has_legacy_rule(general, gpclient));
+        let legacy = format!(
+            "{general}    (root) NOPASSWD: /usr/bin/gpclient connect *, /usr/bin/gpclient --fix-openssl connect *, /usr/bin/gpclient disconnect\n"
         );
-        assert!(legacy_rule_probe_code(Some(0)));
-        assert!(!legacy_rule_probe_code(Some(1)));
-        assert!(!legacy_rule_probe_code(None));
+        assert!(listing_has_legacy_rule(&legacy, gpclient));
+        assert!(!listing_has_legacy_rule(
+            &legacy,
+            Path::new("/usr/local/bin/gpclient")
+        ));
     }
 
     #[test]

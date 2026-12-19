@@ -93,7 +93,7 @@ impl HomeView {
                     self.quit_prompt = false;
                     self.logs.update(cx, |store, cx| {
                         store.mutate(cx, |logs| {
-                            logs.push_now("Disconnect needs sudo; finish the prompt, then quit");
+                            logs.push_now("Disconnect needs sudo. Finish the prompt, then quit.");
                         });
                     });
                     cx.notify();

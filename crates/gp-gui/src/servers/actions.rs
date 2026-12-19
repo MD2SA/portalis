@@ -25,11 +25,9 @@ impl ServersView {
 
         self.notice = Some(match result {
             Ok(()) if connected => Notice::success(format!(
-                "Activated '{name}' for the next connection. The live tunnel stays up."
+                "'{name}' will be used on the next connection. The current tunnel stays up."
             )),
-            Ok(()) => Notice::success(format!(
-                "Activated '{name}'. Home uses this server for the next connection."
-            )),
+            Ok(()) => Notice::success(format!("'{name}' is now active.")),
             Err(error) => Notice::error(error),
         });
         cx.notify();

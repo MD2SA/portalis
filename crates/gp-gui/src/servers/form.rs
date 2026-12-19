@@ -16,8 +16,8 @@ impl FormMode {
 
     pub(super) fn subtitle(self) -> &'static str {
         match self {
-            FormMode::Add => "The new profile becomes active and saves to the Portalis config.",
-            FormMode::Rename => "Only the profile name changes; its settings stay as they are.",
+            FormMode::Add => "The new server becomes active.",
+            FormMode::Rename => "Only the name changes. Its settings stay the same.",
         }
     }
 

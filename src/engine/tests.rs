@@ -301,8 +301,7 @@ fn password_mode_without_username_errors_without_spawning_gpauth() {
     engine.connect();
 
     let events = engine.take_events();
-    let message =
-        "Username and password sign-in needs a username; set it in Settings › Connection.";
+    let message = "Password sign-in needs a username. Set it in the server's Connection tab.";
     assert_eq!(engine.snapshot().state, VpnState::Disconnected);
     assert_eq!(engine.snapshot().error.as_deref(), Some(message));
     assert!(events.contains(&EngineEvent::Error(message.to_string())));
@@ -612,7 +611,7 @@ fn stalled_auth_cancellation_times_out_and_ignores_the_late_worker() {
     assert!(!engine.snapshot().auth_cancelling);
     assert!(engine.pending_connect_target.is_none());
     assert!(events.contains(&EngineEvent::Log(
-        "Cancellation timed out; connection reset".to_string()
+        "Cancellation timed out, connection reset".to_string()
     )));
     assert!(events.contains(&EngineEvent::Log("Authentication cancelled".to_string())));
     assert!(events.contains(&EngineEvent::StateChanged(VpnState::Disconnected)));

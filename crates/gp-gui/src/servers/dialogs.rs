@@ -227,7 +227,7 @@ impl ServersView {
                                 .text_size(px(10.5))
                                 .line_height(px(15.0))
                                 .text_color(theme::muted())
-                                .child("The profile is removed from the Portalis config."),
+                                .child("The server is removed from your config."),
                         ),
                 ),
         );

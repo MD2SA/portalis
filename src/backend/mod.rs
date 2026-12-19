@@ -122,7 +122,7 @@ impl Snapshot {
             details: Details::default(),
             gpa_active: false,
             error: Some(format!(
-                "no usable backend for '{}'; install the official client or globalprotect-openconnect",
+                "no usable backend for '{}'. Install the official client or globalprotect-openconnect",
                 preference.as_str()
             )),
             tunnel_process: None,

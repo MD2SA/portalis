@@ -13,8 +13,7 @@ use portalis_vpn::options::{
 };
 use portalis_vpn::session::SessionSettings;
 
-pub(crate) const LAST_PROFILE_ERROR: &str =
-    "At least one server is required; add another server before deleting this one.";
+pub(crate) const LAST_PROFILE_ERROR: &str = "Add another server before deleting the last one.";
 
 /// Owned snapshot of the active profile, refreshed after every successful save or reload.
 #[derive(Debug, Clone)]

@@ -302,7 +302,10 @@ pub fn parse_optional_number(
     let number: u32 = value.parse().map_err(|_| {
         OptionError::new(
             field,
-            format!("{label} must be a whole number of {}–{}.", range.0, range.1),
+            format!(
+                "{label} must be a whole number from {} to {}.",
+                range.0, range.1
+            ),
         )
     })?;
     check_range(number, range, field, label)?;
@@ -344,7 +347,7 @@ pub(crate) fn validate_extra_arg(arg: &str) -> Result<(), OptionError> {
     if !arg.starts_with('-') || arg == "-" || arg == "--" {
         return Err(OptionError::new(
             OptionField::ExtraArgs,
-            format!("'{arg}' is not an option. Each extra argument must start with '-'; pass values as --option=value."),
+            format!("'{arg}' is not an option. Extra arguments must start with '-'."),
         ));
     }
     if ALLOWED_EXTRA_ARGS.contains(&arg) {
@@ -544,7 +547,7 @@ impl ConnectionOptions {
             if !is_pem_path(self.certificate.trim()) {
                 return Err(OptionError::new(
                     OptionField::SslKey,
-                    "A PKCS#12 bundle already contains its key; leave the key empty.",
+                    "A PKCS#12 bundle already contains its key. Leave the key empty.",
                 ));
             }
         }

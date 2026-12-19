@@ -66,7 +66,7 @@ impl SettingsSection {
     fn subtitle(self) -> &'static str {
         match self {
             Section::General => "Appearance, launch behaviour and session recovery.",
-            Section::Servers => "Saved server profiles. Open a server to edit its settings.",
+            Section::Servers => "Your saved servers. Open one to edit it.",
             Section::Privileges => "Administrator access, logs and config file location.",
             Section::About => "Version, links and legal notices.",
         }
@@ -180,19 +180,19 @@ pub(super) struct HelpContent {
 const HELP_BACKEND_AUTO: HelpContent = HelpContent {
     id: "help-backend-auto",
     title: "Applies to the gpclient backend only",
-    body: "Auto prefers the official GlobalProtect CLI when it is installed. That backend does not support these options: they are ignored and Home logs a warning on connect.",
+    body: "Auto prefers the official GlobalProtect CLI when installed. That CLI ignores these options and Home logs a warning.",
 };
 
 const HELP_ENCRYPTED_KEYS: HelpContent = HelpContent {
     id: "help-encrypted-keys",
     title: "Password-protected keys are not supported",
-    body: "gpclient can only take a key password on its command line, where other local users could read it, so portalis never passes one. Use a key or PKCS#12 bundle without a password, readable only by you (chmod 600).",
+    body: "gpclient only takes a key password on its command line, where other users could read it. Use a key without a password, readable only by you (chmod 600).",
 };
 
 const HELP_CUSTOM_CA: HelpContent = HelpContent {
     id: "help-custom-ca",
     title: "Custom CA bundle",
-    body: "gpclient and gpauth have no option for a custom CA bundle. Add your organization's CA to the system trust store instead (for example with trust anchor or update-ca-certificates).",
+    body: "gpclient has no option for a custom CA. Add your organization's CA to the system trust store, for example with trust anchor or update-ca-certificates.",
 };
 
 fn toggle_help(current: Option<&'static str>, id: &'static str) -> Option<&'static str> {
@@ -423,7 +423,7 @@ impl SettingsView {
             self.field_error = None;
             if self.baseline != previous {
                 self.feedback = Some(Feedback::info(
-                    "Config changed in another window; the form was refreshed",
+                    "Config changed in another window. The form was refreshed.",
                 ));
             }
         }
@@ -562,15 +562,11 @@ impl SettingsView {
                 self.field_error = None;
                 self.pending = None;
                 let message = if no_profile {
-                    format!(
-                        "Saved profile '{name}' to the portalis config; Home still uses No profile"
-                    )
+                    format!("Saved '{name}'. Home still uses No profile.")
                 } else if active == name {
-                    format!("Saved profile '{name}' to the portalis config; Home reloaded it")
+                    format!("Saved '{name}'. Home is using it.")
                 } else {
-                    format!(
-                        "Saved profile '{name}' to the portalis config; Home still uses '{active}'"
-                    )
+                    format!("Saved '{name}'. Home still uses '{active}'.")
                 };
                 self.feedback = Some(Feedback::success(message));
                 cx.notify();
@@ -600,9 +596,7 @@ impl SettingsView {
         }
         self.pending = None;
         self.field_error = None;
-        self.feedback = Some(Feedback::info(
-            "Reloaded the config from disk; Home updated",
-        ));
+        self.feedback = Some(Feedback::info("Reloaded the config from disk."));
         cx.notify();
     }
 

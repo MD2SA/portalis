@@ -464,7 +464,7 @@ impl Engine {
                             .collect::<Vec<_>>()
                             .join(", ");
                         let message = format!(
-                            "gpclient process {pids} survived cancellation; stop it manually or retry"
+                            "gpclient process {pids} survived cancellation. Retry or stop it manually"
                         );
                         self.push_log(message.clone());
                         self.set_error(message);
@@ -569,7 +569,7 @@ impl Engine {
         let Some(target) = self.pending_connect_target.clone() else {
             password.fill(0);
             self.password_pending = None;
-            return Err("connection target expired; reconnect".to_string());
+            return Err("connection target expired. Reconnect".to_string());
         };
         let password = match String::from_utf8(password) {
             Ok(password) => password,
@@ -640,7 +640,7 @@ impl Engine {
             )
         {
             self.lifecycle.scheduled = None;
-            self.push_log("auto-reconnect turned off; pending attempt dropped");
+            self.push_log("auto-reconnect turned off, pending attempt dropped");
         }
         self.sync_lifecycle_fields();
     }
@@ -666,7 +666,7 @@ impl Engine {
         if target.options.auth_method == AuthMethod::Password {
             if target.username.trim().is_empty() {
                 self.set_error(
-                    "Username and password sign-in needs a username; set it in Settings › Connection.",
+                    "Password sign-in needs a username. Set it in the server's Connection tab.",
                 );
                 return;
             }
@@ -685,7 +685,7 @@ impl Engine {
             "> {}",
             self.backends.gpclient().describe_gpauth(&target)
         ));
-        self.push_log("browser will open; complete SSO/MFA");
+        self.push_log("browser will open. Complete SSO/MFA there");
         self.events.push_back(EngineEvent::AuthStarted);
         self.sync_state();
 
@@ -702,13 +702,13 @@ impl Engine {
 
     fn start_official_connect(&mut self) {
         if self.config.portal().trim().is_empty() {
-            let error = "portal is empty; configure it in settings".to_string();
+            let error = "portal is empty. Set it in Settings".to_string();
             self.push_log(error.clone());
             self.set_error(error);
             return;
         }
         if self.config.username().trim().is_empty() {
-            self.push_log("warning: username is empty; the client may ask for one");
+            self.push_log("warning: username is empty, the client may ask for one");
         }
         let unsupported = self.config.options().unsupported_by_official();
         if !unsupported.is_empty() {
@@ -785,7 +785,7 @@ impl Engine {
         self.connection
             .begin_waiting_sudo(SudoAction::Connect, Some(cookie));
         self.sudo_inflight = None;
-        self.push_log("sudo needs a password; enter it to continue");
+        self.push_log("sudo needs a password. Enter it to continue");
         self.events.push_back(EngineEvent::SudoRequired {
             purpose: SudoPurpose::Connect,
         });
@@ -795,7 +795,7 @@ impl Engine {
     fn start_gpclient(&mut self, mut cookie: String) {
         let Some(target) = self.pending_connect_target.clone() else {
             zero_string(&mut cookie);
-            let error = "connection target expired; reconnect".to_string();
+            let error = "connection target expired. Reconnect".to_string();
             self.connection.failed();
             self.sync_state();
             self.push_log(error.clone());
@@ -832,7 +832,7 @@ impl Engine {
                 if exit.needs_sudo {
                     // The cookie was consumed by the failed start, but this
                     // function still owns it. Keep it for the sudo retry.
-                    self.push_log("gpclient exited immediately; sudo needs a password again");
+                    self.push_log("gpclient exited immediately. sudo needs the password again");
                     self.sudo_inflight = None;
                     self.begin_sudo_connect(cookie);
                 } else {
@@ -879,7 +879,7 @@ impl Engine {
                     self.connection.disconnected();
                     self.pending_connect_target = None;
                     self.sync_state();
-                    self.push_log("authentication cookie expired; reconnect");
+                    self.push_log("authentication cookie expired. Reconnect");
                 }
             }
             SudoAction::Disconnect | SudoAction::Quit => self.start_gpclient_disconnect(),
@@ -970,7 +970,7 @@ impl Engine {
                         self.connection
                             .begin_waiting_sudo(SudoAction::Disconnect, None);
                         self.sudo_inflight = None;
-                        self.push_log("sudo credentials expired; enter the password again");
+                        self.push_log("sudo credentials expired. Enter the password again");
                         self.events.push_back(EngineEvent::SudoRequired {
                             purpose: SudoPurpose::Disconnect,
                         });
@@ -1079,7 +1079,7 @@ impl Engine {
         }
         if let ReconcileOutcome::PersistentStoppedTunnel(identity) = reconcile {
             let message = format!(
-                "gpclient process {} is still running after stop; retry or stop it manually",
+                "gpclient process {} is still running after stop. Retry or stop it manually",
                 identity.pid
             );
             self.push_log(message.clone());
@@ -1138,7 +1138,7 @@ impl Engine {
                 self.pending_connect_target = None;
                 self.sudo_inflight = None;
                 self.password_pending = None;
-                self.push_log("Cancellation timed out; connection reset");
+                self.push_log("Cancellation timed out, connection reset");
                 self.sync_state();
                 self.report_auth_cancelled(reason, false);
             }
@@ -1155,7 +1155,7 @@ impl Engine {
         let requested = self.connection.request_auth_cancel(true);
         if requested.is_some() || self.connection.auth_cancel_reason().is_some() {
             self.password_pending = None;
-            self.push_log("Authentication timed out; cancelling...");
+            self.push_log("Authentication timed out, cancelling...");
             self.sync_state();
         } else if self.connection.state() != previous {
             self.pending_connect_target = None;
@@ -1260,7 +1260,7 @@ impl Engine {
             Backend::Gpclient => self.backends.gpclient().clone(),
             Backend::Official => self.backends.official().clone(),
             Backend::None => {
-                let message = "no backend installed; nothing to clear".to_string();
+                let message = "no backend installed, nothing to clear".to_string();
                 self.push_log(message.clone());
                 return Err(message);
             }
@@ -1483,7 +1483,7 @@ impl Engine {
                 attempt: self.lifecycle.attempt,
                 gateway: self.lifecycle.gateway_override.clone(),
             };
-            self.push_log("tunnel dropped after resume; reconnecting");
+            self.push_log("tunnel dropped after resume, reconnecting");
             self.lifecycle.scheduled = Some((Instant::now(), planned));
         } else if self.config.session.auto_reconnect {
             self.schedule_auto_reconnect();
@@ -1502,7 +1502,7 @@ impl Engine {
                 };
                 self.lifecycle.scheduled = Some((Instant::now() + delay, planned));
                 self.push_log(format!(
-                    "Connection lost; reconnecting in {}s (attempt {attempt}/{MAX_RECONNECT_ATTEMPTS})",
+                    "Connection lost. Reconnecting in {}s (attempt {attempt}/{MAX_RECONNECT_ATTEMPTS})",
                     delay.as_secs()
                 ));
                 self.events.push_back(EngineEvent::ReconnectScheduled {

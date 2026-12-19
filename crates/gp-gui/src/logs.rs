@@ -176,7 +176,7 @@ impl LogsView {
         });
         self.selected = None;
         self.feedback = Some(Feedback::info(
-            "View cleared · new lines keep arriving; log files on disk are untouched",
+            "View cleared. New lines keep arriving and log files stay on disk.",
         ));
         cx.notify();
     }

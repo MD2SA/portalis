@@ -165,7 +165,7 @@ fn migration_is_persisted_once() {
 
     let (_, warning) = Config::load_from(&path);
     let warning = warning.expect("migration should be reported");
-    assert!(warning.contains("normalized config saved"));
+    assert!(warning.contains("normalized config was saved"));
     let normalized = std::fs::read_to_string(&path).unwrap();
     assert!(normalized.contains("[[profiles]]"));
     assert_eq!(
@@ -1448,7 +1448,7 @@ fn failed_backup_does_not_overwrite_the_original_config() {
     let (config, warning) = Config::load_from(&path);
     let warning = warning.expect("failed backup should warn");
     assert!(warning.contains("could not back up the file"));
-    assert!(warning.contains("normalized config not saved"));
+    assert!(warning.contains("Normalized config not saved"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
     assert_eq!(config.portal(), "vpn.example.com");
     assert!(temp_leftovers(&dir).is_empty());

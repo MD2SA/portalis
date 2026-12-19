@@ -437,14 +437,10 @@ impl SettingsView {
 
     fn confirm_footer(&self, action: PendingAction, cx: &mut Context<Self>) -> Div {
         let message = match action {
-            PendingAction::Close => {
-                "Unsaved connection changes. Save or discard them before closing Settings."
-            }
-            PendingAction::Reload => {
-                "Unsaved connection changes. Save or discard them before discarding the draft."
-            }
+            PendingAction::Close => "Save or discard your changes before closing Settings.",
+            PendingAction::Reload => "Save or discard your changes first.",
             PendingAction::Navigate(_) => {
-                "Unsaved connection changes. Save or discard them before leaving this server."
+                "Save or discard your changes before leaving this server."
             }
         };
 

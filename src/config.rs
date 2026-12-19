@@ -521,7 +521,7 @@ impl Config {
         let Some(path) = Self::path() else {
             return (
                 Self::default(),
-                Some("cannot determine config directory; using defaults".to_string()),
+                Some("cannot determine the config directory, using defaults".to_string()),
             );
         };
         Self::load_from(&path)
@@ -538,7 +538,7 @@ impl Config {
                 return (
                     Self::with_source(&path),
                     Some(format!(
-                        "could not read {}: {error}; using defaults",
+                        "could not read {}: {error}. Using defaults",
                         path.display()
                     )),
                 );
@@ -555,18 +555,18 @@ impl Config {
                 let save_note = match Self::backup(&path, contents.as_bytes()) {
                     Ok(backup) => match config.save_to(&path) {
                         Ok(()) => format!(
-                            "backup saved to {}; normalized config saved",
+                            "backup saved to {} and the normalized config was saved",
                             backup.display()
                         ),
                         Err(error) => format!(
-                            "backup saved to {}; could not save normalized config: {error}",
+                            "backup saved to {} but the normalized config could not be saved: {error}",
                             backup.display()
                         ),
                     },
                     // Never replace the user's config when we could not first
                     // preserve its original contents.
                     Err(error) => {
-                        format!("could not back up the file: {error}; normalized config not saved")
+                        format!("could not back up the file: {error}. Normalized config not saved")
                     }
                 };
                 (
@@ -587,7 +587,7 @@ impl Config {
                 (
                     Self::with_source(&path),
                     Some(format!(
-                        "could not parse {}: {error}; using defaults ({backup_note})",
+                        "could not parse {}: {error}. Using defaults ({backup_note})",
                         path.display()
                     )),
                 )
@@ -1050,9 +1050,9 @@ impl Config {
         };
         if host.is_empty() {
             return Err(match mode {
-                ConnectMode::Portal => "portal is empty; press 'p' to configure it".to_string(),
+                ConnectMode::Portal => "portal is empty. Press 'p' to configure it".to_string(),
                 ConnectMode::Gateway => {
-                    "gateway is empty; press 'g' to configure it or pass --gateway".to_string()
+                    "gateway is empty. Press 'g' to configure it or pass --gateway".to_string()
                 }
             });
         }

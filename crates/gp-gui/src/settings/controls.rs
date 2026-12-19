@@ -273,7 +273,7 @@ impl SettingsView {
             BackendPreference::Official => Some(self.note(
                 theme::error(),
                 "Not supported by this backend",
-                "This profile uses the official GlobalProtect CLI, which cannot apply these options. They are saved but ignored, and Home logs a warning on connect. Switch the backend to gpclient on the Connection page to use them.".to_string(),
+                "This server uses the official GlobalProtect CLI, which ignores these options. Switch the backend to gpclient in the Connection tab to use them.".to_string(),
             )),
             BackendPreference::Gpclient | BackendPreference::Auto => None,
         }

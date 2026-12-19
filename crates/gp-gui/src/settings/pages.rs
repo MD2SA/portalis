@@ -108,12 +108,12 @@ impl SettingsView {
                         .text_size(px(10.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::success())
-                        .child("Enabled — Portalis helper (polkit)"),
+                        .child("Enabled through the Portalis helper"),
                 )
             })
             .when(!status.helper, |this| {
                 this.child(ui::read_only_value(
-                    "Install the Portalis package to connect without a password",
+                    "Install the Portalis package to enable this",
                     360.0,
                 ))
             })
@@ -166,11 +166,11 @@ impl SettingsView {
                     .flex_col()
                     .child(ui::section_heading(
                         "Privileges",
-                        "How Portalis connects with administrator privileges.",
+                        "How Portalis gets administrator access.",
                     ))
                     .child(ui::card(vec![ui::setting_row(
                         "Connect without a password",
-                        "Connect through the Portalis helper instead of asking for a password.",
+                        "Uses the Portalis helper instead of asking for a password.",
                         self.passwordless_control(cx),
                         true,
                     )
@@ -187,7 +187,7 @@ impl SettingsView {
                     .child(ui::card(vec![
                         ui::setting_row(
                             "Logs",
-                            "View engine and backend output, search, copy or export with secrets redacted.",
+                            "Engine and backend output. Search, copy or export with secrets hidden.",
                             div()
                                 .id("diagnostics-open-logs")
                                 .h(px(28.0))
@@ -213,7 +213,7 @@ impl SettingsView {
                         .into_any_element(),
                         ui::setting_row(
                             "Config file",
-                            "Configuration file read and written by portalis.",
+                            "Where portalis keeps its settings.",
                             ui::read_only_value(config_path, 360.0),
                             true,
                         )
@@ -246,21 +246,21 @@ impl SettingsView {
                     .child(ui::card(vec![
                         ui::setting_row(
                             "Portal",
-                            "Portal host used in Portal mode.",
+                            "Portal address for Portal mode.",
                             self.field_control(Field::Portal, 360.0, window, cx),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "User",
-                            "Optional username used when connecting.",
+                            "Optional username for sign-in.",
                             self.text_input(Field::Username, 300.0, window, cx),
                             false,
                         )
                         .into_any_element(),
                         ui::setting_row(
                             "Mode",
-                            "Portal discovers gateways; Gateway connects directly.",
+                            "Portal finds gateways for you. Gateway connects directly.",
                             self.selector(
                                 "connection-mode",
                                 &[
@@ -277,7 +277,7 @@ impl SettingsView {
                         if mode == ConnectMode::Portal {
                             ui::setting_row(
                                 "Gateway",
-                                "Gateway used after portal sign-in. Gateways appear here once a connection has reported them; Auto tries them in priority order. Saving a different gateway while connected reconnects to it.",
+                                "Gateway to use after portal sign-in. The list fills after the first connection. Auto picks by priority. Changing it while connected reconnects.",
                                 self.gateway_picker(cx),
                                 false,
                             )
@@ -285,7 +285,7 @@ impl SettingsView {
                         } else {
                             ui::setting_row(
                                 "Gateway",
-                                "Direct-mode gateway. Empty means the portal host is used.",
+                                "Gateway for Gateway mode. Empty uses the portal address.",
                                 self.field_control(Field::Gateway, 360.0, window, cx),
                                 false,
                             )
@@ -310,7 +310,7 @@ impl SettingsView {
                         .into_any_element(),
                         ui::setting_row(
                             "Backend",
-                            "Which connection tool to use. Auto prefers the official CLI.",
+                            "Tool used to connect. Auto prefers the official CLI.",
                             self.selector(
                                 "connection-backend",
                                 &[
@@ -357,11 +357,11 @@ impl SettingsView {
 
     pub(super) fn hip_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         self.editable_page(
-            ("Host Information Profile", "Saved on the current profile."),
+            ("Host Information Profile", "Saved with this server."),
             vec![
                 ui::setting_row(
                     "Send HIP report",
-                    "Submit a device posture report when the gateway asks.",
+                    "Send a device posture report when the gateway asks.",
                     self.toggle(
                         "hip-enabled",
                         self.form.hip,
@@ -373,7 +373,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "HIP script",
-                    "Optional executable (absolute path). It runs as your user, not root.",
+                    "Optional script (absolute path). Runs as your user, not root.",
                     self.field_control(Field::HipScript, 320.0, window, cx),
                     true,
                 )
@@ -388,7 +388,7 @@ impl SettingsView {
         let auth_method = self.form.auth_method;
         let mut rows = vec![ui::setting_row(
             "Sign-in method",
-            "Sign in through your browser, or with a username and password.",
+            "Sign in with your browser, or with a username and password.",
             self.selector(
                 "auth-method",
                 &[
@@ -406,7 +406,7 @@ impl SettingsView {
             rows.push(
                 ui::setting_row(
                     "Browser",
-                    "Browser that opens for single sign-on.",
+                    "Browser used for single sign-on.",
                     self.selector(
                         "auth-browser",
                         &[
@@ -434,7 +434,7 @@ impl SettingsView {
             .into_any_element(),
             ui::setting_row(
                 "Private key",
-                "Separate PEM key for a PEM certificate. Leave empty for PKCS#12.",
+                "Key for a PEM certificate. Leave empty for PKCS#12.",
                 self.field_control(Field::SslKey, 320.0, window, cx),
                 false,
             )
@@ -462,7 +462,7 @@ impl SettingsView {
         self.editable_page(
             (
                 "Client identity",
-                "Used for sign-in and the VPN connection on this profile.",
+                "Certificate and identity used by this server.",
             ),
             rows,
             Some(HELP_ENCRYPTED_KEYS),
@@ -474,8 +474,7 @@ impl SettingsView {
                 this.child(self.note(
                     theme::warning(),
                     "Username required",
-                    "Username and password sign-in needs a username; set it on the Connection page."
-                        .to_string(),
+                    "Password sign-in needs a username. Set it in the Connection tab.".to_string(),
                 ))
             },
         )
@@ -507,7 +506,7 @@ impl SettingsView {
             this.child(self.note(
                 theme::error(),
                 "Certificate checks are disabled for this profile",
-                "Anyone between you and the server can impersonate the portal or gateway and capture your sign-in. Only use this to diagnose a known server, and turn it off afterwards. gpclient also needs this flag before its connect subcommand.".to_string(),
+                "Anyone on the network path can impersonate the server and capture your sign-in. Use this only to diagnose a server you trust, then turn it off.".to_string(),
             ))
         })
     }
@@ -592,12 +591,12 @@ impl SettingsView {
         let heading = match self.backend_scope_help() {
             Some(help) => ui::section_heading_with_help(
                 "Tunnel options",
-                "OpenConnect settings for this profile. Empty fields use the default.",
+                "OpenConnect settings. Empty fields use the default.",
                 self.help_control(vec![help], cx),
             ),
             None => ui::section_heading(
                 "Tunnel options",
-                "OpenConnect settings for this profile. Empty fields use the default.",
+                "OpenConnect settings. Empty fields use the default.",
             ),
         };
         div()
@@ -607,7 +606,7 @@ impl SettingsView {
             .child(ui::card(vec![
                 ui::setting_row(
                     "MTU",
-                    "Request this MTU from the server (576–9000).",
+                    "MTU to request from the server, 576 to 9000.",
                     self.field_control(Field::Mtu, 120.0, window, cx),
                     false,
                 )
@@ -673,7 +672,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "VPNC script",
-                    "Script that sets routes and DNS. Empty uses the default; must be executable.",
+                    "Script that sets routes and DNS. Must be executable and owned by root. Empty uses the default.",
                     self.field_control(Field::VpncScript, 320.0, window, cx),
                     false,
                 )
@@ -697,7 +696,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "Debug logging",
-                    "Write more detailed output to Logs.",
+                    "More detailed output in Logs.",
                     self.toggle(
                         "openconnect-verbose",
                         self.form.verbose,
@@ -709,7 +708,7 @@ impl SettingsView {
                 .into_any_element(),
                 ui::setting_row(
                     "Extra arguments",
-                    "Advanced: other gpclient options, separated by spaces. Each must start with '-'; write values as --option=value.",
+                    "Advanced. Extra flags separated by spaces. Allowed: -v, -vv, -vvv, -q, --hidpi, --clean.",
                     self.field_control(Field::ExtraArgs, 320.0, window, cx),
                     true,
                 )

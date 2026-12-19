@@ -147,11 +147,11 @@ impl LogStore {
                         .unwrap_or_default();
                     let marker = match notice {
                         TailNotice::Opened => None,
-                        TailNotice::Truncated => Some(format!(
-                            "— {file} was truncated; following from the start —"
-                        )),
+                        TailNotice::Truncated => {
+                            Some(format!("[{file} was truncated, reading from the start]"))
+                        }
                         TailNotice::Rotated => {
-                            Some(format!("— {file} was rotated; following the new file —"))
+                            Some(format!("[{file} was rotated, reading the new file]"))
                         }
                         TailNotice::Missing => None,
                     };
@@ -163,7 +163,7 @@ impl LogStore {
                     };
                     let marker = marker.or_else(|| {
                         (notice == TailNotice::Missing && had_file)
-                            .then(|| format!("— {file} was removed; waiting for it to return —"))
+                            .then(|| format!("[{file} was removed, waiting for it to return]"))
                     });
                     let label = source.label.clone();
                     if let Some(marker) = marker {

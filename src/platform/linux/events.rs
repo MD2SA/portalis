@@ -60,7 +60,8 @@ impl SystemEventSource for LinuxSystemEvents {
     fn watch(&self, sink: SystemEventSink) -> Result<SystemEventWatch, SystemEventsUnavailable> {
         if !command_exists(Path::new(GDBUS)) {
             return Err(SystemEventsUnavailable {
-                message: "gdbus not found; suspend/network reconnect is unavailable".to_string(),
+                message: "gdbus not found, so reconnect on resume or network change is unavailable"
+                    .to_string(),
             });
         }
         let mut children: Vec<Box<dyn ManagedChild>> = Vec::new();

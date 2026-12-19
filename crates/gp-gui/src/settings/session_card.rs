@@ -15,9 +15,9 @@ impl SettingsView {
         let gpclient = BackendSet::system().gpclient().clone();
         let locations = gpclient.credential_locations();
         let description = if self.clear_confirm {
-            "Deletes gpauth/gpclient cached sign-in data for this user. Your browser's SSO session is not touched."
+            "Deletes cached gpauth and gpclient sign-in data. Your browser's SSO session stays."
         } else {
-            "Remove cached sign-in data so the next connect asks again."
+            "Forget cached sign-in so the next connect asks again."
         };
 
         let clear: Div = if self.clear_confirm {
@@ -70,7 +70,7 @@ impl SettingsView {
             .child(ui::card(vec![
                 ui::setting_row(
                     "Auto-reconnect",
-                    "Retry after an unexpected drop. Never after you disconnect or cancel.",
+                    "Retry after an unexpected drop, never after you disconnect.",
                     self.on_off(
                         "session-auto",
                         settings.auto_reconnect,
@@ -81,8 +81,8 @@ impl SettingsView {
                 )
                 .into_any_element(),
                 ui::setting_row(
-                    "Reconnect on network change / resume",
-                    "Reconnect a dropped session when the network returns or the machine wakes.",
+                    "Reconnect on network change or resume",
+                    "Reconnect when the network returns or the machine wakes.",
                     self.on_off(
                         "session-network",
                         settings.reconnect_on_network_change,
@@ -104,7 +104,7 @@ impl SettingsView {
                         .text_color(theme::muted())
                         .children(locations.into_iter().map(|location| {
                             div().child(format!(
-                                "{} — {}",
+                                "{}: {}",
                                 location.path.display(),
                                 location.description
                             ))

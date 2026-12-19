@@ -321,7 +321,7 @@ impl VpnBackend for OfficialBackend {
 
     fn clear_credentials(&self) -> Result<CredentialClearReport, BackendError> {
         Err(BackendError::unsupported(
-            "the official GlobalProtect client keeps its saved sign-in itself; clear it from that client",
+            "the official GlobalProtect client keeps its own saved sign-in. Clear it from that client",
         ))
     }
 }

@@ -466,7 +466,7 @@ impl GpclientBackend {
         {
             if cookie.len() > MAX_PAYLOAD_BYTES {
                 return Err(BackendError::failed(format!(
-                        "credential is too large for portalis-helper ({} bytes; maximum {MAX_PAYLOAD_BYTES})",
+                        "credential is too large for portalis-helper ({} bytes, maximum {MAX_PAYLOAD_BYTES})",
                         cookie.len()
                     )));
             }
@@ -620,7 +620,7 @@ impl GpclientBackend {
             return match self.gpclient_running_for(candidates) {
                 RunningProbe::NotRunning => Ok(()),
                 RunningProbe::Running(identity) => Err(BackendError::failed(format!(
-                    "gpclient process {} is running without a valid lock file at {}; it may still be connecting",
+                    "gpclient process {} is running without a valid lock file at {}. It may still be connecting",
                     identity.pid, lock_display
                 ))),
                 RunningProbe::Unknown(error) => Err(BackendError::failed(format!(
@@ -749,7 +749,7 @@ impl GpclientBackend {
     pub fn clear_credentials(&self) -> CredentialClearReport {
         let mut report = clear_credential_locations(&self.credential_locations());
         report.notes.push(
-            "Your external browser keeps its own SSO session; sign out there to force a fresh login."
+            "Your browser keeps its own SSO session. Sign out there to force a fresh login."
                 .to_string(),
         );
         report

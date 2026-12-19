@@ -12,7 +12,7 @@ impl SettingsView {
                     .flex_col()
                     .child(ui::section_heading(
                         "Identity",
-                        "Version and build information for this desktop frontend.",
+                        "Version and build information.",
                     ))
                     .child(
                         ui::card(vec![
@@ -77,7 +77,7 @@ impl SettingsView {
                                 .into_any_element(),
                             ui::setting_row(
                                 "License",
-                                "The source is available under the MIT license.",
+                                "Source code under the MIT license.",
                                 div()
                                     .id("about-license")
                                     .h(px(28.0))
@@ -139,7 +139,7 @@ impl SettingsView {
                             .into_any_element(),
                             ui::setting_row(
                                 "Star on GitHub",
-                                "If portalis is useful, star the repository on GitHub.",
+                                "Like portalis? Star it on GitHub.",
                                 div()
                                     .id("about-star-github")
                                     .h(px(28.0))
@@ -179,7 +179,7 @@ impl SettingsView {
                     .flex_col()
                     .child(ui::section_heading(
                         "License",
-                        "Licensing and project affiliation.",
+                        "License and affiliation.",
                     ))
                     .child(ui::card(vec![
                         ui::setting_row(
@@ -198,7 +198,7 @@ impl SettingsView {
                         .into_any_element(),
                         ui::setting_row(
                             "Affiliation",
-                            "Unofficial community project; no commercial activation.",
+                            "Unofficial community project. No activation needed.",
                             ui::read_only_value("Community project", 140.0),
                             true,
                         )
@@ -222,7 +222,7 @@ impl SettingsView {
                             .line_height(px(16.0))
                             .text_color(theme::muted())
                             .child(
-                                "There is no licence key, trial or device activation in portalis.",
+                                "No licence key, trial or activation.",
                             ),
                     ),
             )
@@ -232,7 +232,7 @@ impl SettingsView {
                     .flex_col()
                     .child(ui::section_heading(
                         "Built with",
-                        "Open-source components used by the GPUI shell.",
+                        "Open-source components.",
                     ))
                     .child(ui::card(vec![
                         ui::setting_row(

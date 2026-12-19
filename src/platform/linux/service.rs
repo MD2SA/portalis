@@ -228,7 +228,7 @@ impl OpenRcServiceManager {
                 service: Some(service),
                 backend: ServiceBackendKind::OpenRc,
                 message: format!(
-                    "OpenRC does not manage user service {}; only system service gpd is supported",
+                    "OpenRC does not manage user service {}. Only the system service gpd is supported",
                     service.unit()
                 ),
             });
@@ -286,7 +286,7 @@ impl RunitServiceManager {
                 service: Some(service),
                 backend: ServiceBackendKind::Runit,
                 message: format!(
-                    "runit does not manage user service {}; only system service gpd is supported",
+                    "runit does not manage user service {}. Only the system service gpd is supported",
                     service.unit()
                 ),
             });

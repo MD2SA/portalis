@@ -87,6 +87,7 @@ passwordless connect is active.
 ## Documentation
 
 - [`docs/INSTALL.md`](docs/INSTALL.md): install and uninstall per distribution.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): crate layout, connect flow and helper security model.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md): common problems and logs.
 - [`docs/PACKAGING.md`](docs/PACKAGING.md): release artifacts and packaging.
 - [`docs/gpui.md`](docs/gpui.md): app guide and development notes.

@@ -1,0 +1,182 @@
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PromptKind {
+    Sudo,
+    VpnPassword,
+}
+
+// Deliberately not `Debug`: a derived formatter would print the password.
+#[derive(PartialEq, Eq)]
+pub(super) struct SudoPrompt {
+    pub(super) kind: PromptKind,
+    pub(super) purpose: SudoPurpose,
+    pub(super) password: String,
+    pub(super) busy: bool,
+    pub(super) error: Option<String>,
+}
+
+impl SudoPrompt {
+    pub(super) fn new(purpose: SudoPurpose) -> Self {
+        Self {
+            kind: PromptKind::Sudo,
+            purpose,
+            password: String::new(),
+            busy: false,
+            error: None,
+        }
+    }
+
+    fn vpn_password() -> Self {
+        Self {
+            kind: PromptKind::VpnPassword,
+            purpose: SudoPurpose::Connect,
+            password: String::new(),
+            busy: false,
+            error: None,
+        }
+    }
+}
+
+impl Drop for SudoPrompt {
+    fn drop(&mut self) {
+        // Overwrite the buffer before releasing it. Submit moves it into the worker, so this only
+        // covers cancellations, replacements and a closed window.
+        let mut bytes = std::mem::take(&mut self.password).into_bytes();
+        bytes.fill(0);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PromptChange {
+    None,
+    Opened,
+    Closed,
+}
+
+/// Engine events kept out of the immutable snapshot.
+#[derive(Default)]
+pub(super) struct HomeEvents {
+    pub(super) prompt: Option<SudoPrompt>,
+}
+
+impl HomeEvents {
+    pub(super) fn apply_update(
+        &mut self,
+        state: VpnState,
+        sudo_purpose: Option<SudoPurpose>,
+        events: &[EngineEvent],
+        logs: &mut LogBuffer,
+    ) -> PromptChange {
+        let was_open = self.prompt.is_some();
+        for event in events {
+            self.apply_event(event, logs);
+        }
+        self.sync_prompt(state, sudo_purpose);
+
+        match (was_open, self.prompt.is_some()) {
+            (false, true) => PromptChange::Opened,
+            (true, false) => PromptChange::Closed,
+            _ => PromptChange::None,
+        }
+    }
+
+    fn apply_event(&mut self, event: &EngineEvent, logs: &mut LogBuffer) {
+        match event {
+            EngineEvent::AuthStarted => {
+                logs.push_now("Browser sign-in started");
+            }
+            EngineEvent::SudoRequired { purpose } => {
+                let text = format!("sudo password required to {}", purpose.label());
+                self.prompt = Some(SudoPrompt::new(*purpose));
+                logs.push_now(text);
+            }
+            EngineEvent::PasswordRequired => {
+                self.prompt = Some(SudoPrompt::vpn_password());
+                logs.push_now("VPN password required");
+            }
+            EngineEvent::Connected => {
+                self.prompt = None;
+                logs.push_now("Tunnel connected");
+            }
+            EngineEvent::Disconnected => {
+                self.prompt = None;
+                logs.push_now("Disconnected");
+            }
+            EngineEvent::UserStop => {}
+            EngineEvent::Error(message) | EngineEvent::SudoAuthFailed(message) => {
+                if let Some(prompt) = self.prompt.as_mut() {
+                    prompt.busy = false;
+                    prompt.error = Some(message.clone());
+                }
+                logs.push_engine_now(LogLevel::Error, format!("Error: {message}"));
+            }
+            EngineEvent::Log(line) => logs.push_now(line.clone()),
+            EngineEvent::SessionExpiring { warning, .. } => {
+                logs.push_now(format!("Session expires in about {}", warning.label()));
+            }
+            EngineEvent::ReconnectScheduled { attempt, delay, .. } => {
+                logs.push_now(format!(
+                    "Auto-reconnect attempt {attempt} in {}s",
+                    delay.as_secs()
+                ));
+            }
+            EngineEvent::Reconnecting { reason, .. } => {
+                logs.push_now(format!("Reconnecting ({})", reason.label()));
+            }
+            EngineEvent::ReconnectGaveUp { attempts } => {
+                logs.push_now(format!("Auto-reconnect gave up after {attempts} attempts"));
+            }
+            EngineEvent::ReconnectCancelled => logs.push_now("Pending reconnect cancelled"),
+            EngineEvent::CredentialsCleared { removed, failed } => {
+                logs.push_now(format!(
+                    "Credentials cleared: {removed} removed, {failed} failed"
+                ));
+            }
+            EngineEvent::StateChanged(state) => {
+                let keep_vpn_password = *state == VpnState::WaitingBrowser
+                    && self
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
+                if *state != VpnState::WaitingSudo && !keep_vpn_password {
+                    self.prompt = None;
+                }
+                logs.push_engine_now(LogLevel::Info, format!("State → {}", state.label()));
+            }
+        }
+    }
+
+    // e.g. the GUI starts while the TUI is already waiting; use `sudo_purpose` to open the prompt.
+    fn sync_prompt(&mut self, state: VpnState, sudo_purpose: Option<SudoPurpose>) {
+        if state != VpnState::WaitingSudo {
+            let keep_vpn_password = state == VpnState::WaitingBrowser
+                && self
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
+            if !keep_vpn_password {
+                self.prompt = None;
+            }
+            return;
+        }
+        if let Some(purpose) = sudo_purpose {
+            let replace = match self.prompt.as_mut() {
+                Some(prompt) if prompt.kind == PromptKind::Sudo => {
+                    prompt.purpose = purpose;
+                    false
+                }
+                _ => true,
+            };
+            if replace {
+                self.prompt = Some(SudoPrompt::new(purpose));
+            }
+        } else if self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword)
+        {
+            self.prompt = None;
+        }
+    }
+}

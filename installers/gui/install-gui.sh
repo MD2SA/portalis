@@ -78,9 +78,13 @@ User install paths:
   ~/.local/share/icons/hicolor/scalable/apps/$APP_NAME.svg
   (the polkit policy and helpers need system paths and are skipped)
 
+System mode installs the polkit policy and helpers so an active local session
+can connect without a password through pkexec. Without pkexec/polkit, or in
+--user mode, Portalis falls back to sudo or doas and asks for a password.
+
 The installer never installs packages automatically. Install Rust and the
 GPUI/backend dependencies with your distribution's package manager; see
-installers/gui/README.md for per-distribution examples.
+installers/gui/README.md and docs/INSTALL.md for per-distribution examples.
 EOF
 }
 
@@ -262,8 +266,15 @@ check_backend() {
     if ! { command -v gpclient >/dev/null 2>&1 && command -v gpauth >/dev/null 2>&1; } &&
         ! command -v globalprotect >/dev/null 2>&1; then
         warn "no GlobalProtect backend found on PATH (free backend needs gpclient and gpauth; official backend needs globalprotect)"
-        warn "install globalprotect-openconnect with your distribution's package manager or from the upstream project,"
-        warn "or install the official GlobalProtect CLI; see installers/gui/README.md for platform notes"
+        warn "install globalprotect-openconnect from your distribution, the AUR or https://github.com/yuezk/GlobalProtect-openconnect/releases,"
+        warn "or install the official GlobalProtect CLI; see docs/INSTALL.md for platform notes"
+    fi
+}
+
+check_polkit_hint() {
+    if [ "$MODE" = system ] && ! command -v pkexec >/dev/null 2>&1; then
+        warn "pkexec not found; install polkit (or policykit-1 on older Debian/Ubuntu) to connect without a password"
+        warn "Portalis will fall back to sudo/doas, or the polkit helper will be unavailable"
     fi
 }
 
@@ -302,6 +313,7 @@ install_all() {
     check_rustc_version
     check_build_hints
     check_backend
+    check_polkit_hint
 
     [ -f "$DESKTOP_SRC" ] || die "missing desktop entry: $DESKTOP_SRC"
     [ -f "$ICON_SRC" ] || die "missing icon: $ICON_SRC"

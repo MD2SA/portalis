@@ -1,9 +1,14 @@
-# GPUI desktop installer
+# Desktop installer
 
-Source-build packaging for the GPUI desktop app in `crates/gp-gui`.
-This installs the binary, a desktop entry and an icon. It does not install the
-GlobalProtect backend, a Rust toolchain or GPU drivers, and there is no
-distribution package or prebuilt desktop binary yet.
+Source-build installer for the GPUI desktop app in `crates/gp-gui`. It installs
+the binary, a desktop entry, an icon and, in system mode, the polkit helper and
+policy. It does not install the GlobalProtect backend, a Rust toolchain or GPU
+drivers.
+
+Release packages (`.deb`, `.rpm`, tarball and AUR) are also available on the
+[GitHub Releases](https://github.com/MD2SA/portalis/releases) page. See
+[`docs/INSTALL.md`](../../docs/INSTALL.md) for per-distribution package
+instructions.
 
 The desktop app stores its configuration in `~/.config/portalis/config.toml`.
 Installing or removing it does not touch that file.
@@ -14,9 +19,11 @@ Installing or removing it does not touch that file.
 |---|---|
 | `install-gui.sh` | Build and install or uninstall the desktop app. |
 | `portalis.desktop` | Desktop entry (`Exec=portalis`, `StartupWMClass=portalis`). |
-| `portalis.svg` | Original shield + terminal icon; no GP Connect artwork. |
+| `portalis.svg` | Original shield and power icon, no GP Connect artwork. |
+| `portalis-privilege-setup` | Removes an old sudoers rule from previous versions. It cannot create one. |
+| `io.github.md2sa.portalis.policy` | Polkit actions for the VPN helper and the old-rule cleanup. |
 
-## Dependencies
+## Requirements
 
 Install a recent stable Rust toolchain (`rustup` if your distribution package
 is older), a C compiler, `pkg-config`, fontconfig and the Wayland/X11/Vulkan
@@ -28,39 +35,41 @@ development libraries. Package names vary:
 | Debian / Ubuntu | `build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
 | Fedora | `rust cargo gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
 | openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel libvulkan1` |
-| Alpine (musl; builds, not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
+| Alpine (musl, builds but not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
 
-Building `portalis` needs rustc 1.95 or newer. The distribution `rustc` packages
-are recent enough on Fedora, openSUSE, Arch and Alpine (1.99 to 1.100 in
-December 2026), but not on Debian stable (1.85) or Ubuntu LTS (24.04 ships
-1.75, 26.04 ships 1.93); use `rustup` there. The core library alone builds with Debian stable's 1.85 but not
-Ubuntu 24.04's 1.75 (it cannot read the version 4 `Cargo.lock`). Alpine is
-verified with `cargo test` and `cargo check` only, no release link or
-runtime test (see [`docs/PORTABILITY.md`](../../docs/PORTABILITY.md)); the installer needs
-`bash`, which Alpine does not ship by default.
+Building `portalis` needs rustc 1.95 or newer. The distribution `rustc`
+packages are recent enough on Fedora, openSUSE, Arch and Alpine, but not on
+Debian stable (1.85) or Ubuntu LTS (24.04 ships 1.75, 26.04 ships 1.93). Use
+`rustup` there. Alpine is verified with `cargo test` and `cargo check` only,
+with no release link or runtime test (see
+[`docs/PORTABILITY.md`](../../docs/PORTABILITY.md)). The installer needs `bash`,
+which Alpine does not ship by default.
 
-GPUI also needs a working Vulkan driver (Mesa `vulkan-radeon`/`vulkan-intel`,
-`mesa-vulkan-drivers`, or the NVIDIA driver), a Wayland or X11 session, a
-browser for SSO/MFA, and one supported backend:
+GPUI also needs a working Vulkan driver (Mesa `vulkan-radeon` or
+`vulkan-intel`, `mesa-vulkan-drivers`, or the NVIDIA driver), a Wayland or X11
+session, a browser for SSO/MFA, and one supported backend:
 
 - `globalprotect-openconnect` (free backend), providing `gpclient` and
-  `gpauth`, or
-- the official GlobalProtect CLI, providing `globalprotect`. On Arch Linux the
-  optional helper [`../arch/gp_install_arch.sh`](../arch/gp_install_arch.sh)
-  installs it from the vendor tarball; on Debian/Ubuntu, Fedora and openSUSE use
-  the vendor `.deb`/`.rpm` with your package manager.
+  `gpauth`. Install it from your distribution, the AUR or the
+  [upstream releases](https://github.com/yuezk/GlobalProtect-openconnect/releases).
+- the official GlobalProtect CLI, providing `globalprotect`, from your
+  organisation's vendor packages.
 
-The app runs as your user. Only the free backend's `gpclient` commands need
-elevation. The desktop app asks for a sudo password itself, or uses `doas -n`
-with a passwordless rule when `PORTALIS_PRIVILEGE=doas` is set.
+For the free backend, packaged and system installs connect without a password
+through the polkit-launched `/usr/libexec/portalis/portalis-helper`. The
+`io.github.md2sa.portalis.helper` action has `allow_active=yes`, so an active
+local desktop session needs no password. Without `pkexec` or polkit, or in a
+remote or inactive session, Portalis falls back to `sudo` or `doas` and asks
+for the password. `doas` must be configured for noninteractive use.
 
 The installer never installs packages. It stops if `cargo` is missing and only
-warns when `pkg-config`, a C compiler or `vulkaninfo` is missing from `PATH`;
-package and dependency names differ by distribution.
+warns when `pkg-config`, a C compiler, `vulkaninfo`, `pkexec`, or a backend is
+missing from `PATH`. Package and dependency names differ by distribution.
 
 ## Install
 
-The default is a system-wide install under `/usr/local`:
+The default is a system-wide install under `/usr/local` plus the polkit files
+under `/usr`:
 
 ```bash
 ./installers/gui/install-gui.sh
@@ -72,6 +81,9 @@ sudo is not installed, only for:
 
 ```text
 /usr/local/bin/portalis
+/usr/libexec/portalis/portalis-helper
+/usr/libexec/portalis/portalis-privilege-setup
+/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy
 /usr/local/share/applications/portalis.desktop
 /usr/local/share/icons/hicolor/scalable/apps/portalis.svg
 ```
@@ -101,14 +113,16 @@ This writes:
 ~/.local/share/icons/hicolor/scalable/apps/portalis.svg
 ```
 
-`--user` refuses to run as root and needs no privilege helper. If
+`--user` refuses to run as root and needs no privilege helper. It skips the
+polkit policy and helpers because polkit needs system paths. Without the
+helper Portalis falls back to asking for a sudo or doas password. If
 `~/.local/bin` is not in your PATH, add it before launching the app or the
 desktop entry's `Exec=portalis` may not resolve.
 
 To use a shared target directory:
 
 ```bash
-CARGO_TARGET_DIR=/path/to/gp-arch/target ./installers/gui/install-gui.sh
+CARGO_TARGET_DIR=/path/to/portalis/target ./installers/gui/install-gui.sh
 ```
 
 The copies are atomic: each file is staged as a temporary file in its
@@ -124,32 +138,30 @@ Use the same mode that was installed:
 ./installers/gui/install-gui.sh --uninstall --user
 ```
 
-Uninstall removes only the binary, desktop entry and icon. It leaves
-`~/.config/portalis/config.toml`, logs and the backend untouched. System-mode
-uninstall uses the same `sudo`/`doas` selection as install.
+Uninstall removes only the binary, desktop entry, icon and, in system mode, the
+polkit policy and helpers. It leaves `~/.config/portalis/config.toml`, logs and
+the backend untouched. System-mode uninstall uses the same `sudo`/`doas`
+selection as install. Remove an old sudoers rule from previous versions with
+**Remove old sudo rule** in Settings > Privileges & diagnostics.
 
 ## Limitations
 
-- **Source build only.** There is no prebuilt `portalis` release, distribution
-  package or automatic updater yet. Rebuild and reinstall after pulling
-  changes. GPUI is pinned to 0.3.0 and newer versions are not supported by this
-  code.
+- **Source build only for this script.** Release packages are available from
+  GitHub Releases, but there is no automatic updater. Rebuild and reinstall
+  after pulling changes. GPUI is pinned to 0.3.0 and newer versions are not
+  supported by this code.
 - **Linux on x86_64 is the current target.** The installer does not require
-  systemd; the shared platform layer probes systemd, OpenRC and runit, with
+  systemd. The shared platform layer probes systemd, OpenRC and runit, with
   best-effort service support where the backend provides it.
 - **GPU and display server required.** GPUI renders through Vulkan and needs a
-  Wayland or X11 session. It cannot start from a TTY or an SSH shell. A black
-  window usually means a missing or broken Vulkan driver; see
-  [`../../docs/gpui.md`](../../docs/gpui.md#troubleshooting).
-- **Incomplete desktop app.** Some features are not exposed yet, including
-  tray integration, notifications, a light theme and per-profile settings
-  beyond Connection; see [`../../docs/gpui-migration.md`](../../docs/gpui-migration.md).
-- **No desktop integration beyond the entry.** The installer does not register
-  a MIME handler, autostart entry, systemd user unit or package-manager
-  integration.
-- **Icon.** `portalis.svg` is an original geometric mark created for this
-  repository under the project's MIT licence. No GP Connect or Palo Alto
-  Networks artwork is copied, so no third-party icon attribution is needed.
+  Wayland or X11 session. It cannot start from a TTY or an SSH shell. A blank
+  window usually means a missing or broken Vulkan driver. See
+  [`docs/TROUBLESHOOTING.md`](../../docs/TROUBLESHOOTING.md).
+- **Desktop integration needs a session bus.** Tray, notifications and theme
+  following use the session D-Bus. A StatusNotifier host is needed for the tray
+  icon. Without one, closing the window quits the app.
+- **No file association.** The installer does not register a MIME handler or a
+  systemd user unit. Autostart is configured in Settings > General.
 
 ## Checks
 
@@ -158,6 +170,5 @@ bash -n installers/gui/install-gui.sh
 shellcheck installers/gui/install-gui.sh   # if installed
 ```
 
-See [`../../docs/gpui.md`](../../docs/gpui.md) for the app guide and
-[`../../docs/gpui-migration.md`](../../docs/gpui-migration.md) for the porting
-status.
+See [`docs/gpui.md`](../../docs/gpui.md) for the app guide and
+[`docs/INSTALL.md`](../../docs/INSTALL.md) for packaged installs.

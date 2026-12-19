@@ -7,7 +7,7 @@
 
 pkgname=portalis-git
 _pkgname=portalis
-pkgver=0.13.0.r0.g0000000
+pkgver=0.1.0.r0.g0000000
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect, git version)'
 arch=('x86_64')

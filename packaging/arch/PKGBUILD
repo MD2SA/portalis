@@ -5,7 +5,7 @@
 # release, bump pkgver, reset pkgrel=1 and run `updpkgsums`.
 
 pkgname=portalis
-pkgver=0.13.0
+pkgver=0.1.0
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)'
 arch=('x86_64')

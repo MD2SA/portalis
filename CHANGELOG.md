@@ -5,7 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - Unreleased
+
+First release of the GPUI desktop app.
 
 ### Added
 
@@ -23,11 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logs window with live backend log tailing, search, source and level filters, copy and secret-redacted export.
 - Session recovery with auto-reconnect, reconnect on network change or resume and credential clearing.
 - Built-in `gpclient` and official GlobalProtect CLI backend selection, with Auto preferring the official CLI.
+- Daily check for a newer release on GitHub, shown on Home and About. It can be turned off in Settings › General.
+- Install guide on Home when no GlobalProtect client is found, with steps for the detected distribution.
+- Packages for glibc 2.34 and newer: Debian 12+, Ubuntu 22.04+, RHEL/Rocky 9+, Fedora, openSUSE and Arch.
 
 ### Changed
 
 - Replaced the sudoers-based passwordless setup with the polkit-launched VPN helper.
 - Hardened the helper with strict request validation, canonical path checks, an extra-arguments allowlist, a payload size limit and process lifecycle controls.
+- The helper now uses a verified run directory, stages certificates and keys in private root files, resets inherited signals and always passes a trusted vpnc-script.
+- Split the code into `portalis-core`, `portalis-helper` and `portalis-gui` crates. See `docs/ARCHITECTURE.md`.
 - Retired `portalis-privilege-setup enable`. The script now only removes old sudoers rules.
 - Updated package dependencies to recommend polkit and `pkexec` for passwordless connect, with `sudo` and `doas` kept as fallback.
 

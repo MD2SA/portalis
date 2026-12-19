@@ -4,7 +4,7 @@
 # portable tarball, a .deb and an .rpm, plus SHA256SUMS.
 #
 # Runs inside the builder image (packaging/containers/Containerfile.builder) or
-# any Debian/Ubuntu host with rustup stable, cargo-deb and cargo-generate-rpm.
+# any Linux host with rustup stable, cargo-deb and cargo-generate-rpm.
 # packaging/build.sh and .github/workflows/release.yml both call it.
 #
 # Usage: packaging/build-artifacts.sh [OUT_DIR]   (default: <repo>/target/packages)
@@ -12,6 +12,7 @@
 # Environment:
 #   CARGO_TARGET_DIR   Cargo build directory (default: <repo>/target)
 #   FORMATS            Space-separated subset of "tarball deb rpm" (default: all)
+#   MAX_GLIBC          Highest allowed GLIBC symbol version (default: 2.34)
 #
 set -euo pipefail
 
@@ -55,8 +56,29 @@ log "building portalis-helper $VERSION (release, stripped) in $TARGET_DIR"
 HELPER_BIN="$TARGET_DIR/release/portalis-helper"
 [ -x "$HELPER_BIN" ] || die "build finished but $HELPER_BIN is missing"
 
-GLIBC_MAX="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)"
-log "highest glibc symbol version: ${GLIBC_MAX:-unknown}"
+MAX_GLIBC="${MAX_GLIBC:-2.34}"
+[[ "$MAX_GLIBC" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
+    die "MAX_GLIBC must be a version like 2.34 (got $MAX_GLIBC)"
+
+highest_glibc() {
+    local out
+    out="$(objdump -T "$1" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1 || true)"
+    printf '%s' "${out#GLIBC_}"
+}
+
+check_glibc() {
+    local label="$1" bin="$2" max
+    max="$(highest_glibc "$bin")"
+    [ -n "$max" ] || die "cannot find a GLIBC symbol version in $label"
+    log "$label highest glibc symbol version: $max"
+    if [ "$max" != "$MAX_GLIBC" ] &&
+        [ "$(printf '%s\n%s\n' "$max" "$MAX_GLIBC" | sort -V | tail -n1)" = "$max" ]; then
+        die "$label needs GLIBC_$max, above MAX_GLIBC $MAX_GLIBC"
+    fi
+}
+
+check_glibc "portalis" "$BIN"
+check_glibc "portalis-helper" "$HELPER_BIN"
 
 if want tarball; then
     name="portalis-$VERSION-$ARCH-linux-gnu"

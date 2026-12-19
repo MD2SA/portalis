@@ -42,9 +42,10 @@ or the official GlobalProtect CLI, which must be installed separately. \
 Not affiliated with Palo Alto Networks."""
 section = "net"
 priority = "optional"
-# $auto: libc6, libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0 (linked).
-# Vulkan and the Wayland client library are loaded at runtime by GPUI.
-depends = "$auto, libvulkan1, libwayland-client0"
+# Explicit Depends: the Rocky 9 builder has no dpkg-shlibdeps, so $auto is
+# unavailable. This covers the NEEDED libraries plus the runtime-loaded Vulkan
+# and Wayland client libraries. libc6 >= 2.34 matches the builder baseline.
+depends = "libc6 (>= 2.34), libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libwayland-client0"
 # pkexec/polkit is what makes passwordless connect work. Older Debian/Ubuntu
 # releases ship pkexec in policykit-1. sudo/doas is kept for the fallback.
 recommends = "pkexec | policykit-1, sudo | doas, mesa-vulkan-drivers | vulkan-icd, fontconfig"

@@ -16,7 +16,7 @@ jobs:
         run: |
           v="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' Cargo.toml | head -n1)"
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != Cargo.toml workspace version v$v"; exit 1; }
-      - name: Build tarball, .deb, .rpm (Debian stable builder image)
+      - name: Build tarball, .deb, .rpm (Rocky Linux 9 builder image)
         run: |
           mkdir -p target/packages
           docker build -t localhost/gp-packaging-builder -f packaging/containers/Containerfile.builder packaging/containers

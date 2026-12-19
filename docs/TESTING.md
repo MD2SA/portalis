@@ -62,7 +62,7 @@ The shell scripts touched by packaging are checked with `shellcheck`
 
 ## Packaging install matrix
 
-`packaging/build.sh` builds the tarball, `.deb` and `.rpm` in the Debian stable
+`packaging/build.sh` builds the tarball, `.deb` and `.rpm` in the Rocky Linux 9
 builder image and then installs each artifact in a clean container per
 distribution. The same commands run locally with Podman or Docker and in CI.
 
@@ -131,10 +131,10 @@ Each target runs in a fresh container as root and performs these checks:
 9. **Removal** — uninstall/remove deletes the binary, desktop entry, both
    helpers and the polkit policy.
 
-A target can legitimately `FAIL` when the distribution's glibc is older than
-the builder's (`GLIBC_2.39` is the highest symbol version used by the current
-binary). Those failures are reported as `FAIL` with the glibc version printed,
-not hidden.
+The artifacts are built against glibc 2.34 (Rocky Linux 9), so every glibc
+distribution in the matrix resolves the required symbols. `build-artifacts.sh`
+fails if either binary requires a GLIBC symbol above `MAX_GLIBC` (2.34 by
+default), rather than producing broken artifacts.
 
 ### What `gui-smoke.sh` checks (`build.sh smoke`)
 
@@ -156,16 +156,17 @@ lavapipe software Vulkan driver (`mesa-vulkan-drivers`) and then:
 ### Current matrix status
 
 Filled from a local Podman run (`packaging/build.sh build test` and
-`packaging/build.sh smoke`) on 2026-12-19. `WARN pkexec` was printed on every
-package target because the package metadata does not currently pull in polkit;
-`desktop-file-validate` passed everywhere it was installable.
+`packaging/build.sh smoke`) on 2026-12-19. Artifacts were built on Rocky Linux
+9 against glibc 2.34. `WARN pkexec` was printed on every package target because
+the package metadata only recommends polkit; `desktop-file-validate` passed
+everywhere it was installable.
 
 | Format | Target | Image / base | glibc | Result | Notes |
 |---|---|---|---|---|---|
 | deb | debian | Debian 13 (stable-slim) | 2.41 | PASS | all install checks pass; WARN pkexec |
-| deb | debian-oldstable | Debian 12 (oldstable-slim) | 2.36 | FAIL | apt refuses: package requires `libc6 (>= 2.39)` |
+| deb | debian-oldstable | Debian 12 (oldstable-slim) | 2.36 | PASS | all install checks pass; WARN pkexec |
 | deb | debian-testing | Debian testing-slim | 2.43 | PASS | all install checks pass; WARN pkexec |
-| deb | ubuntu-22.04 | Ubuntu 22.04 | 2.35 | FAIL | apt refuses: package requires `libc6 (>= 2.39)` |
+| deb | ubuntu-22.04 | Ubuntu 22.04 | 2.35 | PASS | all install checks pass; WARN pkexec |
 | deb | ubuntu-24.04 | Ubuntu 24.04 | 2.39 | PASS | all install checks pass; WARN pkexec |
 | deb | ubuntu-26.04 | Ubuntu 26.04 | 2.43 | PASS | all install checks pass; WARN pkexec |
 | deb | linuxmint-22 | `linuxmintd/mint22-amd64` (Ubuntu 24.04 base) | 2.39 | PASS | all install checks pass; WARN pkexec |
@@ -173,7 +174,7 @@ package target because the package metadata does not currently pull in polkit;
 | rpm | fedora-44 | Fedora 44 | 2.43 | PASS | dnf install; WARN pkexec |
 | rpm | tumbleweed | openSUSE Tumbleweed 20261214 | 2.44 | PASS | zypper install; WARN pkexec |
 | rpm | leap-16 | openSUSE Leap 16.0 | 2.40 | PASS | zypper install; WARN pkexec |
-| rpm | rocky-9 | Rocky Linux 9.9 | 2.34 | FAIL | dnf: nothing provides `libc.so.6(GLIBC_2.39)` and `libm.so.6(GLIBC_2.35)` |
+| rpm | rocky-9 | Rocky Linux 9.9 | 2.34 | PASS | dnf install; WARN pkexec |
 | rpm | rocky-10 | Rocky Linux 10.3 | 2.39 | PASS | dnf install; WARN pkexec |
 | tarball | debian | Debian 13 (stable-slim) | 2.41 | PASS | `install.sh` system install/uninstall; WARN pkexec |
 | tarball | fedora | Fedora 45 (latest) | 2.44 | PASS | `install.sh` system install/uninstall; WARN pkexec |
@@ -194,7 +195,7 @@ Smoke results (`packaging/build.sh smoke`):
 `.github/workflows/ci.yml` keeps the `portalis` job (fmt, Clippy, tests) on
 pushes and pull requests. The separate `packages` job runs on pushes to `main`,
 `workflow_dispatch` and the weekly schedule (not on pull requests): it builds
-the artifacts in the Debian stable builder image with Docker, runs
+the artifacts in the Rocky Linux 9 builder image with Docker, runs
 `packaging/build.sh test` over the full matrix, runs `packaging/build.sh smoke`,
 and uploads the summaries, logs and screenshots as workflow artifacts even if a
 test step fails. The release workflow runs `build.sh test --only` on a

@@ -58,7 +58,7 @@ impl SettingsSection {
         match self {
             Section::General => "Appearance, launch behaviour and session recovery.",
             Section::Servers => "Your saved servers. Open one to edit it.",
-            Section::Privileges => "Administrator access, logs and config file location.",
+            Section::Privileges => "Backend, administrator access, logs and config location.",
             Section::About => "Version, links and legal notices.",
         }
     }
@@ -214,6 +214,8 @@ pub(crate) struct SettingsView {
     passwordless_status: Option<crate::desktop::passwordless::Status>,
     passwordless_checking: bool,
     passwordless_waiting: bool,
+    backend_command_copied: bool,
+    _home_subscription: Option<Subscription>,
     root_focus: FocusHandle,
     open_help: Option<&'static str>,
 }
@@ -237,6 +239,10 @@ impl SettingsView {
             cx.new(|cx| crate::windows::servers::ServersView::new(store.clone(), settings, cx));
         let root_focus = cx.focus_handle();
         let servers_subscription = cx.observe(&servers, |_, _, cx| cx.notify());
+        let home = cx
+            .try_global::<crate::HomeHandle>()
+            .map(|handle| handle.0.clone());
+        let home_subscription = home.map(|home| cx.observe(&home, |_, _, cx| cx.notify()));
         let mut view = Self {
             section,
             detail: None,
@@ -256,6 +262,8 @@ impl SettingsView {
             passwordless_status: None,
             passwordless_checking: false,
             passwordless_waiting: false,
+            backend_command_copied: false,
+            _home_subscription: home_subscription,
             root_focus,
             open_help: None,
         };

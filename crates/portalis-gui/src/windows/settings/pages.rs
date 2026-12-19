@@ -2,6 +2,33 @@ use super::*;
 use crate::desktop::passwordless;
 
 impl SettingsView {
+    fn backend_status(&self, cx: &App) -> Option<(bool, &'static str)> {
+        cx.try_global::<crate::HomeHandle>().map(|handle| {
+            let home = handle.0.read(cx);
+            (home.backend_installed(), home.backend_label())
+        })
+    }
+
+    fn copy_backend_command(&mut self, cx: &mut Context<Self>) {
+        let Some(command) = crate::components::backend_help::install_guide().command else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.to_string()));
+        self.backend_command_copied = true;
+        cx.notify();
+    }
+
+    fn check_backend_again(&mut self, cx: &mut Context<Self>) {
+        let home = cx
+            .try_global::<crate::HomeHandle>()
+            .map(|handle| handle.0.clone());
+        if let Some(home) = home {
+            home.update(cx, |home, cx| home.check_backend_again(cx));
+        }
+        self.feedback = None;
+        cx.notify();
+    }
+
     pub(super) fn refresh_passwordless(&mut self, cx: &mut Context<Self>) {
         if self.passwordless_checking || self.passwordless_waiting {
             return;
@@ -155,11 +182,37 @@ impl SettingsView {
         let config_path = portalis_core::config::Config::path()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "Config directory unavailable".to_string());
+        let (backend_installed, backend_label) = self.backend_status(cx).unwrap_or((true, "none"));
+        let missing_card = (!backend_installed).then(|| {
+            crate::components::backend_help::missing_card(
+                "settings-backend",
+                crate::components::backend_help::install_guide(),
+                self.backend_command_copied,
+                cx,
+                |this, _, cx| this.copy_backend_command(cx),
+                |this, _, cx| this.check_backend_again(cx),
+            )
+        });
+        let backend_control = if backend_installed {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(ui::dot(5.0, theme::success()))
+                .child(ui::read_only_value(backend_label.to_string(), 240.0))
+        } else {
+            div()
+                .text_size(px(11.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme::warning())
+                .child("Not installed")
+        };
 
         div()
             .flex()
             .flex_col()
             .gap(px(ui::PAGE_GAP))
+            .when_some(missing_card, |this, card| this.child(card))
             .child(ui::section(
                 "Privileges",
                 "How Portalis gets administrator access.",
@@ -173,8 +226,15 @@ impl SettingsView {
             ))
             .child(ui::section(
                 "Diagnostics",
-                "Logs and configuration file location.",
+                "Backend, logs and configuration file location.",
                 vec![
+                    ui::setting_row(
+                        "VPN backend",
+                        "GlobalProtect client required for connections.",
+                        backend_control,
+                        false,
+                    )
+                    .into_any_element(),
                     ui::setting_row(
                         "Logs",
                         "Engine and backend output. Search, copy or export with secrets hidden.",

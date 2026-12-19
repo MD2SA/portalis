@@ -51,6 +51,7 @@ enum HomeCommand {
     System(SystemEvent),
     ReplaceConfig(Box<Config>),
     Refresh,
+    RedetectBackend,
     Stop,
 }
 
@@ -130,6 +131,10 @@ impl WorkerHandle {
 
     pub(crate) fn refresh(&self) {
         self.send(HomeCommand::Refresh);
+    }
+
+    pub(crate) fn redetect_backend(&self) {
+        self.send(HomeCommand::RedetectBackend);
     }
 
     pub(crate) fn retry(&self) {
@@ -303,6 +308,7 @@ fn handle_command(engine: &mut Engine, command: HomeCommand, messages: &Sender<W
             }
         }
         HomeCommand::Refresh => engine.refresh(),
+        HomeCommand::RedetectBackend => engine.redetect_backends(),
         HomeCommand::Retry => engine.retry(),
         HomeCommand::SwitchGateway(host) => engine.switch_gateway(&host),
         HomeCommand::ExtendSession => engine.extend_session(),

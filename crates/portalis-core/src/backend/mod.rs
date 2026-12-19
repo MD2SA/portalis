@@ -475,10 +475,11 @@ pub fn sudo_needs_password(message: &str) -> bool {
         .contains("password is required")
 }
 
+static DEFAULT_PLATFORM: Mutex<Option<(EnvSnapshot, Arc<Platform>)>> = Mutex::new(None);
+
 pub fn default_platform() -> Arc<Platform> {
-    static PLATFORM: Mutex<Option<(EnvSnapshot, Arc<Platform>)>> = Mutex::new(None);
     let env = EnvSnapshot::from_process();
-    let mut guard = PLATFORM
+    let mut guard = DEFAULT_PLATFORM
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((cached_env, platform)) = guard.as_ref() {
@@ -487,6 +488,16 @@ pub fn default_platform() -> Arc<Platform> {
         }
     }
     let platform = Arc::new(Platform::detect_linux_with_env(env.clone()));
+    *guard = Some((env, Arc::clone(&platform)));
+    Arc::clone(&platform)
+}
+
+pub fn refresh_default_platform() -> Arc<Platform> {
+    let env = EnvSnapshot::from_process();
+    let platform = Arc::new(Platform::detect_linux_with_env(env.clone()));
+    let mut guard = DEFAULT_PLATFORM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     *guard = Some((env, Arc::clone(&platform)));
     Arc::clone(&platform)
 }

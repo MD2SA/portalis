@@ -1,4 +1,5 @@
 pub mod command;
+pub mod distro;
 pub mod events;
 pub mod net;
 pub mod paths;

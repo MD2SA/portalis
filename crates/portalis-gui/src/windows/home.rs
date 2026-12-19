@@ -58,6 +58,7 @@ pub(crate) struct HomeView {
     profile_popover_error: Option<String>,
     notification: Option<HomeNotification>,
     notification_copied: bool,
+    backend_command_copied: bool,
     clear_confirm: bool,
     // Avoids reopening a dismissed notice on every poll of the same persistent error.
     last_engine_error: Option<String>,
@@ -181,6 +182,7 @@ impl HomeView {
             profile_popover_error: None,
             notification: None,
             notification_copied: false,
+            backend_command_copied: false,
             clear_confirm: false,
             last_engine_error: None,
             quit_prompt: false,
@@ -363,6 +365,22 @@ impl HomeView {
 
     pub(crate) fn vpn_active(&self) -> bool {
         self.state().is_active() || self.snapshot.has_child
+    }
+
+    pub(crate) fn backend_installed(&self) -> bool {
+        self.snapshot.installed
+    }
+
+    pub(crate) fn backend_label(&self) -> &'static str {
+        self.snapshot.backend_label
+    }
+
+    pub(crate) fn check_backend_again(&mut self, cx: &mut Context<Self>) {
+        self.worker.redetect_backend();
+        self.logs.update(cx, |store, cx| {
+            store.mutate(cx, |buffer| buffer.push_now("Checking for a VPN backend"));
+        });
+        cx.notify();
     }
 
     pub(crate) fn logs(&self) -> Entity<LogStore> {

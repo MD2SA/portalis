@@ -14,8 +14,7 @@ impl HomeView {
             return;
         }
 
-        // Move the buffer into the worker: no clone, and the engine zeroes the
-        // bytes after the worker finishes.
+        // Move the buffer into the worker so no copy lingers; the engine zeroes it after use.
         let kind = prompt.kind;
         let password = std::mem::take(&mut prompt.password);
         prompt.busy = true;
@@ -43,8 +42,7 @@ impl HomeView {
         let Some(prompt) = self.events.prompt.as_ref() else {
             return;
         };
-        // Once `sudo -S -v` owns the buffer, ignore further typing and editing
-        // until the worker resolves the prompt.
+        // Once `sudo -S -v` owns the buffer, ignore edits until the worker resolves the prompt.
         if prompt.busy {
             return;
         }
@@ -231,7 +229,7 @@ impl HomeView {
                                 .line_height(px(13.0))
                                 .text_color(theme::muted())
                                 .child(
-                                    "Tip: install the Portalis package to connect without a sudo password (Settings › General).",
+                                    "Tip: install the Portalis package to connect without a sudo password (Settings › Privileges & diagnostics).",
                                 ),
                         )
                     }),

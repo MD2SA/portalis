@@ -283,7 +283,10 @@ impl SettingsView {
         (self.form.backend == BackendPreference::Auto).then_some(HELP_BACKEND_AUTO)
     }
 
-    pub(super) fn help_control(&self, help: HelpContent, cx: &mut Context<Self>) -> Div {
+    /// One help icon; several entries share a single popover so a heading
+    /// never shows two icons side by side.
+    pub(super) fn help_control(&self, entries: Vec<HelpContent>, cx: &mut Context<Self>) -> Div {
+        let help = entries[0];
         let open = self.open_help == Some(help.id);
         let icon_color = if open { theme::text() } else { theme::muted() };
         let button_id = gpui::ElementId::Name(format!("{}-button", help.id).into());
@@ -323,14 +326,14 @@ impl SettingsView {
                 this.child(gpui::deferred(
                     gpui::anchored()
                         .offset(gpui::point(px(0.0), px(24.0)))
-                        .child(help_card(help, card_id)),
+                        .child(help_card(entries, card_id)),
                 ))
             })
     }
 }
 
-fn help_card(help: HelpContent, id: gpui::ElementId) -> Stateful<Div> {
-    div()
+fn help_card(entries: Vec<HelpContent>, id: gpui::ElementId) -> Stateful<Div> {
+    let mut card = div()
         .id(id)
         .occlude()
         .w(px(320.0))
@@ -338,7 +341,7 @@ fn help_card(help: HelpContent, id: gpui::ElementId) -> Stateful<Div> {
         .p(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(10.0))
         .rounded(px(10.0))
         .border_1()
         .border_color(theme::border())
@@ -347,19 +350,31 @@ fn help_card(help: HelpContent, id: gpui::ElementId) -> Stateful<Div> {
             BoxShadow::new(px(0.0), px(16.0), theme::shadow_soft()).blur_radius(px(32.0)),
             BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
         ])
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    for (index, help) in entries.into_iter().enumerate() {
+        if index > 0 {
+            card = card.child(div().h(px(1.0)).bg(theme::divider()));
+        }
+        card = card.child(
             div()
-                .text_size(px(11.5))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::text())
-                .child(help.title),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .line_height(px(16.0))
-                .text_color(theme::muted())
-                .child(help.body),
-        )
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::text())
+                        .child(help.title),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(16.0))
+                        .text_color(theme::muted())
+                        .child(help.body),
+                ),
+        );
+    }
+    card
 }

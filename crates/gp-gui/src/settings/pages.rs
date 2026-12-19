@@ -338,20 +338,14 @@ impl SettingsView {
         extra_help: Option<HelpContent>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut help = div().flex().items_center().gap(px(2.0));
-        let mut has_help = false;
-        if let Some(backend_help) = self.backend_scope_help() {
-            help = help.child(self.help_control(backend_help, cx));
-            has_help = true;
-        }
-        if let Some(extra_help) = extra_help {
-            help = help.child(self.help_control(extra_help, cx));
-            has_help = true;
-        }
-        let heading = if has_help {
-            ui::section_heading_with_help(heading.0, heading.1, help)
-        } else {
+        let entries: Vec<HelpContent> = [extra_help, self.backend_scope_help()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let heading = if entries.is_empty() {
             ui::section_heading(heading.0, heading.1)
+        } else {
+            ui::section_heading_with_help(heading.0, heading.1, self.help_control(entries, cx))
         };
         div()
             .flex()
@@ -604,7 +598,7 @@ impl SettingsView {
             Some(help) => ui::section_heading_with_help(
                 "Tunnel options",
                 "OpenConnect settings for this profile. Empty fields use the default.",
-                self.help_control(help, cx),
+                self.help_control(vec![help], cx),
             ),
             None => ui::section_heading(
                 "Tunnel options",

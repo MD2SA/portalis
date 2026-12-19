@@ -53,9 +53,8 @@ impl SettingsView {
         let input_handle = input.focus_handle();
         let placeholder = field.placeholder();
 
-        // Keep the caret inside the fixed-width field: shape the value with the
-        // same text style the row paints, then shift the line left by the
-        // amount that keeps the caret visible. Unfocused fields show their start.
+        // Shape the value with the row's text style and shift the line so the caret stays visible.
+        // Unfocused fields show their start.
         let viewport_width = (width - FIELD_PAD_X * 2.0).max(1.0);
         let scroll = if focused {
             caret_scroll(
@@ -275,8 +274,7 @@ impl SettingsView {
         (self.form.backend == BackendPreference::Auto).then_some(HELP_BACKEND_AUTO)
     }
 
-    /// One help icon; several entries share a single popover so a heading
-    /// never shows two icons side by side.
+    /// Shared popover for several help entries so a heading shows one icon.
     pub(super) fn help_control(&self, entries: Vec<HelpContent>, cx: &mut Context<Self>) -> Div {
         let help = entries[0];
         let open = self.open_help == Some(help.id);

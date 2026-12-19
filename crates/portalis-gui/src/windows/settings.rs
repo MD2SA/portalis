@@ -1,6 +1,3 @@
-//! Settings window: visual sidebar plus the real config page.
-//!
-
 use gpui::prelude::*;
 use gpui::{
     div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,

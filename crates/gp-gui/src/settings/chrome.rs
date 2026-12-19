@@ -1,8 +1,117 @@
+use gpui::AnyElement;
+
 use super::*;
 
 impl SettingsView {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let access = self.section.access();
+        let profile = {
+            let store = self.store.read(cx);
+            if store.is_no_profile() {
+                "No profile".to_string()
+            } else {
+                store.profile_display().to_string()
+            }
+        };
+
+        let mut groups: Vec<AnyElement> = Vec::new();
+        for group in &SIDEBAR_GROUPS {
+            let label = if group.profile_scoped {
+                format!("PROFILE · {profile}")
+            } else {
+                group.label.to_string()
+            };
+            let mut items: Vec<AnyElement> = Vec::new();
+            for &section in group.sections {
+                let active = section == self.section;
+                let listener = cx.listener(move |this, _, _, cx| {
+                    this.show_section(section, cx);
+                });
+                items.push(
+                    div()
+                        .id(section.id())
+                        .relative()
+                        .h(px(34.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(9.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(if active {
+                            theme::border()
+                        } else {
+                            theme::transparent()
+                        })
+                        .bg(if active {
+                            theme::surface_raised()
+                        } else {
+                            theme::transparent()
+                        })
+                        .cursor_pointer()
+                        .when(!active, |this| this.hover(|this| this.bg(theme::surface())))
+                        .child(ui::icon(
+                            section.icon(),
+                            15.0,
+                            if active {
+                                theme::accent()
+                            } else {
+                                theme::muted()
+                            },
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .text_size(px(12.0))
+                                .font_weight(if active {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if active {
+                                    theme::text()
+                                } else {
+                                    theme::muted()
+                                })
+                                .child(section.label()),
+                        )
+                        .when(active, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .top(px(7.0))
+                                    .h(px(20.0))
+                                    .w(px(2.0))
+                                    .rounded_full()
+                                    .bg(theme::accent()),
+                            )
+                        })
+                        .on_click(listener)
+                        .into_any_element(),
+                );
+            }
+            let mut block = div().flex().flex_col().gap(px(2.0));
+            if label.is_empty() {
+                block = block.pt(px(14.0));
+            } else {
+                block = block.child(
+                    div()
+                        .mt(px(14.0))
+                        .mb(px(4.0))
+                        .px(px(8.0))
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(9.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::muted())
+                        .child(label),
+                );
+            }
+            groups.push(block.children(items).into_any_element());
+        }
+
         div()
             .w(px(236.0))
             .h_full()
@@ -10,8 +119,8 @@ impl SettingsView {
             .flex_col()
             .flex_none()
             .px(px(14.0))
-            .pt(px(20.0))
-            .pb(px(16.0))
+            .pt(px(18.0))
+            .pb(px(14.0))
             .border_r_1()
             .border_color(theme::divider())
             .bg(theme::bg())
@@ -55,200 +164,44 @@ impl SettingsView {
             )
             .child(
                 div()
-                    .mt(px(20.0))
+                    .mt(px(18.0))
                     .mx(px(6.0))
                     .h(px(1.0))
                     .bg(theme::divider()),
             )
-            .child(
-                div()
-                    .mt(px(18.0))
-                    .mb(px(6.0))
-                    .px(px(8.0))
-                    .text_size(px(9.5))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme::muted())
-                    .child("PREFERENCES"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .children(Section::ALL.into_iter().map(|section| {
-                        let active = section == self.section;
-                        div()
-                            .id(section.id())
-                            .relative()
-                            .h(px(36.0))
-                            .px(px(10.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(9.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(if active {
-                                theme::border()
-                            } else {
-                                theme::transparent()
-                            })
-                            .bg(if active {
-                                theme::surface_raised()
-                            } else {
-                                theme::transparent()
-                            })
-                            .cursor_pointer()
-                            .when(!active, |this| this.hover(|this| this.bg(theme::surface())))
-                            .child(ui::icon(
-                                section.icon(),
-                                15.0,
-                                if active {
-                                    theme::accent()
-                                } else {
-                                    theme::muted()
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(12.0))
-                                    .font_weight(if active {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(if active {
-                                        theme::text()
-                                    } else {
-                                        theme::muted()
-                                    })
-                                    .child(section.label()),
-                            )
-                            .when(active, |this| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .left(px(0.0))
-                                        .top(px(8.0))
-                                        .h(px(20.0))
-                                        .w(px(2.0))
-                                        .rounded_full()
-                                        .bg(theme::accent()),
-                                )
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.section = section;
-                                this.pending = None;
-                                this.feedback = None;
-                                this.field_error = None;
-                                cx.notify();
-                            }))
-                            .into_any_element()
-                    })),
-            )
+            .child(div().flex().flex_col().children(groups))
             .child(div().flex_1())
             .child(div().mx(px(6.0)).h(px(1.0)).bg(theme::divider()))
             .child(
                 div()
                     .mt(px(12.0))
                     .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(10.0))
-                    .text_color(theme::muted())
-                    .child(ui::dot(5.0, access.tone()))
-                    .child(access.sidebar_label()),
-            )
-            .child(
-                div()
-                    .mt(px(7.0))
-                    .px(px(8.0))
                     .text_size(px(9.5))
                     .text_color(theme::muted())
-                    .child(format!("portalis {} · MIT", portalis_vpn::VERSION)),
+                    .child(format!("portalis {}", portalis_vpn::VERSION)),
             )
-    }
-
-    fn status_badge(&self) -> Div {
-        match self.section {
-            Section::Connection | Section::Hip | Section::Authentication | Section::Tls => div()
-                .mt(px(5.0))
-                .h(px(25.0))
-                .px(px(9.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme::accent_line())
-                .bg(theme::accent_soft())
-                .text_size(px(10.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::accent())
-                .child(ui::icon(
-                    "icons/sliders-horizontal.svg",
-                    11.0,
-                    theme::accent(),
-                ))
-                .child("Editable config"),
-            Section::About => div()
-                .mt(px(5.0))
-                .h(px(25.0))
-                .px(px(9.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme::success().alpha(0.28))
-                .bg(theme::success_soft())
-                .text_size(px(10.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::success())
-                .child(ui::icon("icons/check.svg", 11.0, theme::success()))
-                .child("MIT licensed"),
-            Section::General | Section::License => div()
-                .mt(px(5.0))
-                .h(px(25.0))
-                .px(px(9.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface())
-                .text_size(px(10.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::muted())
-                .child(ui::icon("icons/info.svg", 11.0, theme::muted()))
-                .child("Read-only"),
-        }
     }
 
     pub(super) fn header(&self) -> Div {
         div()
             .flex_none()
             .px(px(40.0))
-            .pt(px(26.0))
-            .pb(px(18.0))
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(px(16.0))
+            .pt(px(24.0))
+            .pb(px(16.0))
             .border_b_1()
             .border_color(theme::divider())
             .bg(theme::bg())
             .child(
                 div()
+                    .w_full()
+                    .max_w(px(760.0))
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
                     .gap(px(3.0))
                     .child(
                         div()
+                            .flex_none()
+                            .whitespace_nowrap()
                             .text_size(px(22.0))
                             .line_height(px(28.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -263,56 +216,64 @@ impl SettingsView {
                             .child(self.section.subtitle()),
                     ),
             )
-            .child(div().flex_none().child(self.status_badge()))
     }
 
-    pub(super) fn footer(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn footer(&self, cx: &mut Context<Self>) -> Option<Div> {
         if let Some(action) = self.pending {
-            return self.confirm_footer(action, cx);
+            return Some(self.confirm_footer(action, cx));
+        }
+        if self.section.access() != SectionAccess::Editable || !self.is_dirty() {
+            return None;
         }
 
-        let (tone, message) = self.footer_status(cx);
-        let mut actions = div().flex().flex_none().items_center().gap(px(8.0));
-
-        let editable = self.section.access() == SectionAccess::Editable;
-        if editable {
-            actions = actions
-                .child(self.reload_button(cx))
-                .child(self.save_button(cx));
-        }
-        actions = actions.child(self.back_button(!editable, cx));
-
-        div()
-            .flex_none()
-            .h(px(62.0))
-            .px(px(40.0))
+        let actions = div()
             .flex()
+            .flex_none()
             .items_center()
-            .justify_between()
-            .gap(px(24.0))
-            .border_t_1()
-            .border_color(theme::divider())
-            .bg(theme::bg())
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(ui::dot(5.0, tone))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(10.0))
-                            .line_height(px(15.0))
-                            .line_clamp(2)
-                            .text_color(tone)
-                            .child(message),
-                    ),
-            )
-            .child(actions)
+            .gap(px(8.0))
+            .child(self.discard_button(cx))
+            .child(self.save_button(cx));
+
+        Some(
+            div()
+                .flex_none()
+                .h(px(62.0))
+                .px(px(40.0))
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(theme::divider())
+                .bg(theme::bg())
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(760.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(24.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(ui::dot(5.0, theme::warning()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_size(px(11.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(theme::warning())
+                                        .whitespace_nowrap()
+                                        .child("Unsaved changes"),
+                                ),
+                        )
+                        .child(actions),
+                ),
+        )
     }
 
     fn confirm_footer(&self, action: PendingAction, cx: &mut Context<Self>) -> Div {
@@ -321,7 +282,7 @@ impl SettingsView {
                 "Unsaved connection changes. Save or discard them before closing Settings."
             }
             PendingAction::Reload => {
-                "Unsaved connection changes. Save or discard them before reloading from disk."
+                "Unsaved connection changes. Save or discard them before discarding the draft."
             }
         };
 
@@ -360,39 +321,46 @@ impl SettingsView {
             .px(px(40.0))
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(24.0))
             .border_t_1()
             .border_color(theme::divider())
             .bg(theme::bg())
             .child(
                 div()
+                    .w_full()
+                    .max_w(px(760.0))
                     .flex()
-                    .flex_1()
-                    .min_w(px(0.0))
                     .items_center()
-                    .gap(px(8.0))
-                    .child(ui::dot(5.0, theme::warning()))
+                    .justify_between()
+                    .gap(px(24.0))
                     .child(
                         div()
+                            .flex()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_size(px(10.0))
-                            .line_height(px(15.0))
-                            .line_clamp(2)
-                            .text_color(theme::warning())
-                            .child(message),
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(ui::dot(5.0, theme::warning()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(10.5))
+                                    .line_height(px(15.0))
+                                    .line_clamp(2)
+                                    .text_color(theme::warning())
+                                    .child(message),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(stay)
+                            .child(discard)
+                            .child(save),
                     ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(stay)
-                    .child(discard)
-                    .child(save),
             )
     }
 
@@ -418,43 +386,6 @@ impl SettingsView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.resolve_confirmation(choice, window, cx);
             }))
-    }
-
-    fn footer_status(&self, cx: &Context<Self>) -> (Hsla, String) {
-        if let Some(feedback) = &self.feedback {
-            return (feedback.tone(), feedback.message.clone());
-        }
-
-        if self.section.access() == SectionAccess::Editable {
-            if self.is_stale(cx) {
-                return (
-                    theme::error(),
-                    "Config changed in another window · Reload before saving".to_string(),
-                );
-            }
-            if self.is_dirty() {
-                return (
-                    theme::warning(),
-                    "Unsaved changes · Save to write them or Reload to discard".to_string(),
-                );
-            }
-
-            let store = self.store.read(cx);
-            if let Some(notice) = store.notice() {
-                return (theme::warning(), format!("Loaded with a warning: {notice}"));
-            }
-            let message = if store.is_no_profile() {
-                "No saved profile active; fields save to the ad-hoc connection"
-            } else {
-                "Profile fields save to the portalis config file"
-            };
-            return (theme::muted(), message.to_string());
-        }
-
-        (
-            theme::muted(),
-            self.section.access().footer_message().to_string(),
-        )
     }
 
     fn save_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -484,9 +415,9 @@ impl SettingsView {
             }))
     }
 
-    fn reload_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn discard_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
-            .id("settings-reload")
+            .id("settings-discard-draft")
             .h(px(32.0))
             .px(px(12.0))
             .flex()
@@ -501,44 +432,7 @@ impl SettingsView {
             .cursor_pointer()
             .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
             .child(ui::icon("icons/rotate-ccw.svg", 12.0, theme::muted()))
-            .child("Reload")
+            .child("Discard")
             .on_click(cx.listener(|this, _, _, cx| this.request_reload(cx)))
-    }
-
-    fn back_button(&self, primary: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id("settings-close")
-            .h(px(32.0))
-            .px(px(18.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(7.0))
-            .border_1()
-            .text_size(px(11.5))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .when(primary, |this| {
-                this.border_color(theme::transparent())
-                    .bg(theme::accent())
-                    .text_color(theme::white())
-                    .shadow(vec![BoxShadow::new(
-                        px(0.0),
-                        px(4.0),
-                        theme::accent().alpha(0.22),
-                    )
-                    .blur_radius(px(14.0))])
-                    .hover(|this| this.bg(theme::accent_hover()))
-            })
-            .when(!primary, |this| {
-                this.border_color(theme::border())
-                    .bg(theme::surface())
-                    .text_color(theme::text())
-                    .hover(|this| this.bg(theme::surface_raised()))
-            })
-            .child("Back to Home")
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.request_close(window, cx);
-            }))
     }
 }

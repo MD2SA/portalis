@@ -4,7 +4,6 @@
 use gpui::prelude::*;
 use gpui::{div, px, Context, Div, Stateful};
 use portalis_vpn::backend::BackendSet;
-use portalis_vpn::session::SessionSettings;
 
 use super::{Feedback, SettingsView};
 use crate::theme;
@@ -18,7 +17,7 @@ impl SettingsView {
         let description = if self.clear_confirm {
             "Deletes gpauth/gpclient cached sign-in data for this user. Your browser's SSO session is not touched."
         } else {
-            "Remove cached gpauth/gpclient sign-in data so the next connect asks again."
+            "Remove cached sign-in data so the next connect asks again."
         };
 
         let clear: Div = if self.clear_confirm {
@@ -66,32 +65,36 @@ impl SettingsView {
             .flex_col()
             .child(ui::section_heading(
                 "Session",
-                "Recovery after drops. Both reconnect options are off by default.",
+                "Recover automatically after an unexpected drop.",
             ))
             .child(ui::card(vec![
                 ui::setting_row(
                     "Auto-reconnect",
-                    "Reconnect with backoff (5s to 60s, 5 attempts) after an unexpected drop. Never after you disconnect or cancel.",
-                    self.session_toggle("session-auto", settings.auto_reconnect, cx, |s, on| {
-                        s.auto_reconnect = on
-                    }),
+                    "Retry after an unexpected drop. Never after you disconnect or cancel.",
+                    self.on_off(
+                        "session-auto",
+                        settings.auto_reconnect,
+                        cx,
+                        |this, on, cx| this.save_session_setting(cx, |s| s.auto_reconnect = on),
+                    ),
                     false,
                 )
                 .into_any_element(),
                 ui::setting_row(
                     "Reconnect on network change / resume",
-                    "Reconnect a dropped session when the network returns or the machine wakes (needs gdbus).",
-                    self.session_toggle(
+                    "Reconnect a dropped session when the network returns or the machine wakes.",
+                    self.on_off(
                         "session-network",
                         settings.reconnect_on_network_change,
                         cx,
-                        |s, on| s.reconnect_on_network_change = on,
+                        |this, on, cx| {
+                            this.save_session_setting(cx, |s| s.reconnect_on_network_change = on)
+                        },
                     ),
                     false,
                 )
                 .into_any_element(),
-                ui::setting_row("Clear credentials", description, clear, true)
-                    .into_any_element(),
+                ui::setting_row("Clear credentials", description, clear, true).into_any_element(),
             ]))
             .when(self.clear_confirm, |this| {
                 this.child(
@@ -110,45 +113,22 @@ impl SettingsView {
             })
     }
 
-    fn session_toggle(
-        &self,
-        id: &'static str,
-        on: bool,
+    fn save_session_setting(
+        &mut self,
         cx: &mut Context<Self>,
-        apply: fn(&mut SessionSettings, bool),
-    ) -> Stateful<Div> {
-        div()
-            .id(id)
-            .h(px(24.0))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(if on { theme::accent() } else { theme::border() })
-            .bg(if on {
-                theme::accent_soft()
-            } else {
-                theme::bg()
-            })
-            .text_size(px(10.5))
-            .text_color(if on { theme::accent() } else { theme::muted() })
-            .cursor_pointer()
-            .child(if on { "On" } else { "Off" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let mut next = this.store.read(cx).config().session;
-                apply(&mut next, !on);
-                let result = this.store.update(cx, |store, cx| {
-                    let result = store.save_session(next);
-                    cx.notify();
-                    result
-                });
-                this.feedback = Some(match result {
-                    Ok(()) => Feedback::success("Session preference saved"),
-                    Err(error) => Feedback::error(error),
-                });
-                cx.notify();
-            }))
+        apply: impl FnOnce(&mut portalis_vpn::session::SessionSettings),
+    ) {
+        let mut next = self.store.read(cx).config().session;
+        apply(&mut next);
+        let result = self.store.update(cx, |store, cx| {
+            let result = store.save_session(next);
+            cx.notify();
+            result
+        });
+        self.feedback = Some(match result {
+            Ok(()) => Feedback::success("Session preference saved"),
+            Err(error) => Feedback::error(error),
+        });
     }
 
     fn session_button(

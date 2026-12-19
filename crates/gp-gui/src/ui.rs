@@ -1,8 +1,12 @@
 //! Small shared visual primitives.
 //!
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{div, px, svg, App, ClickEvent, Div, Hsla, SharedString, Stateful, Window};
+use gpui::{
+    div, px, svg, App, ClickEvent, Context, Div, ElementId, Hsla, SharedString, Stateful, Window,
+};
 
 use crate::theme;
 
@@ -118,6 +122,63 @@ pub fn setting_row(
                 ),
         )
         .child(div().flex_none().child(control))
+}
+
+/// The one segmented selector used for every choice and boolean toggle.
+pub fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
+    id: &'static str,
+    options: &[(T, &'static str)],
+    selected: T,
+    cx: &mut Context<V>,
+    apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
+) -> Div {
+    let apply = Rc::new(apply);
+    let mut children = Vec::with_capacity(options.len());
+    for (index, (value, label)) in options.iter().enumerate() {
+        let value = *value;
+        let label = *label;
+        let active = value == selected;
+        let apply = apply.clone();
+        let listener = cx.listener(move |view, _, window, cx| {
+            window.blur(cx);
+            apply(view, value, cx);
+            cx.notify();
+        });
+        children.push(
+            div()
+                .id(ElementId::named_usize(id, index))
+                .h(px(24.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .text_size(px(10.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .when(active, |this| {
+                    this.bg(theme::accent_soft()).text_color(theme::accent())
+                })
+                .when(!active, |this| {
+                    this.text_color(theme::muted())
+                        .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+                })
+                .child(label)
+                .on_click(listener)
+                .into_any_element(),
+        );
+    }
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::bg())
+        .children(children)
 }
 
 /// A value shown in place of an editable control.

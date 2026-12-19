@@ -14,7 +14,7 @@ impl ServersView {
             return;
         }
 
-        let connected = self.home.read(cx).is_connected();
+        let connected = self.connected(cx);
         let result = self.store.update(cx, |store, cx| {
             let result = store.select_profile(name);
             if result.is_ok() {
@@ -55,7 +55,7 @@ impl ServersView {
     }
 
     pub(super) fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(message) = edit_block_message(self.home.read(cx).is_connected()) {
+        if let Some(message) = edit_block_message(self.connected(cx)) {
             self.refuse_edit(message, cx);
             return;
         }
@@ -69,7 +69,7 @@ impl ServersView {
     }
 
     pub(super) fn open_rename(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(message) = edit_block_message(self.home.read(cx).is_connected()) {
+        if let Some(message) = edit_block_message(self.connected(cx)) {
             self.refuse_edit(message, cx);
             return;
         }
@@ -84,9 +84,7 @@ impl ServersView {
 
     pub(super) fn open_delete(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let profile_count = self.store.read(cx).config().profiles.len();
-        if let Some(message) =
-            delete_block_message(self.home.read(cx).is_connected(), profile_count)
-        {
+        if let Some(message) = delete_block_message(self.connected(cx), profile_count) {
             self.refuse_edit(message, cx);
             return;
         }
@@ -113,7 +111,7 @@ impl ServersView {
         };
         let draft = form.draft();
 
-        if let Some(message) = edit_block_message(self.home.read(cx).is_connected()) {
+        if let Some(message) = edit_block_message(self.connected(cx)) {
             if let Some(form) = self.editor_mut() {
                 form.error = Some(message.to_string());
             }
@@ -170,7 +168,7 @@ impl ServersView {
         };
         let name = dialog.name.clone();
 
-        if let Some(message) = edit_block_message(self.home.read(cx).is_connected()) {
+        if let Some(message) = edit_block_message(self.connected(cx)) {
             if let Some(Dialog::Delete(dialog)) = self.dialog.as_mut() {
                 dialog.error = Some(message.to_string());
             }

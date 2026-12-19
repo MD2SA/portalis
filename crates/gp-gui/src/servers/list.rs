@@ -1,63 +1,7 @@
 use super::*;
 
 impl ServersView {
-    pub(super) fn header(&self, connected: bool, cx: &mut Context<Self>) -> Div {
-        let count = self.store.read(cx).config().profiles.len();
-        let subtitle = match count {
-            0 => "No saved server profiles".to_string(),
-            1 => "1 saved server profile".to_string(),
-            count => format!("{count} saved server profiles"),
-        };
-
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .size(px(38.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(theme::accent_line())
-                    .bg(theme::accent_soft())
-                    .child(ui::icon("icons/server.svg", 19.0, theme::accent())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .line_height(px(22.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child("Servers"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(theme::muted())
-                            .child(subtitle),
-                    ),
-            )
-            .child(self.add_button("servers-add", connected, cx))
-            .child(ui::icon_button(
-                "servers-close",
-                "icons/x.svg",
-                false,
-                |_, window, _| window.remove_window(),
-            ))
-    }
-
-    fn add_button(
+    pub(super) fn add_button(
         &self,
         id: &'static str,
         connected: bool,
@@ -98,7 +42,6 @@ impl ServersView {
     pub(super) fn notice_banner(notice: &Notice) -> Div {
         let tone = notice.tone.color();
         div()
-            .mt(px(12.0))
             .px(px(10.0))
             .py(px(8.0))
             .flex()
@@ -275,13 +218,18 @@ impl ServersView {
 
     pub(super) fn empty_state(&self, connected: bool, cx: &mut Context<Self>) -> Div {
         div()
+            .w_full()
             .flex()
             .flex_col()
-            .flex_1()
             .items_center()
             .justify_center()
             .gap(px(9.0))
             .px(px(46.0))
+            .py(px(28.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
             .text_center()
             .child(
                 div()
@@ -322,7 +270,7 @@ impl ServersView {
             )
     }
 
-    pub(super) fn footer(&self, connected: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn status_line(&self, connected: bool) -> Div {
         let tone = if connected {
             theme::success()
         } else {
@@ -330,7 +278,6 @@ impl ServersView {
         };
 
         div()
-            .mt(px(12.0))
             .pt(px(12.0))
             .border_t_1()
             .border_color(theme::divider())
@@ -346,27 +293,6 @@ impl ServersView {
                     .line_height(px(14.0))
                     .text_color(tone)
                     .child(footer_message(connected)),
-            )
-            .child(
-                div()
-                    .id("servers-back")
-                    .h(px(30.0))
-                    .px(px(12.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.0))
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::surface())
-                    .text_size(px(10.5))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(theme::text())
-                    .cursor_pointer()
-                    .hover(|this| this.bg(theme::surface_raised()))
-                    .on_click(cx.listener(|_, _, window, _| window.remove_window()))
-                    .child("Back to Home"),
             )
     }
 }

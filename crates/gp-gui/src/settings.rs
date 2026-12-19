@@ -26,36 +26,42 @@ mod text_field;
 use form::*;
 use text_field::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsSection {
     General,
+    Servers,
     Connection,
-    Hip,
     Authentication,
+    Hip,
     Tls,
-    License,
+    Privileges,
     About,
 }
 
-impl Section {
-    const ALL: [Section; 7] = [
+type Section = SettingsSection;
+
+impl SettingsSection {
+    #[allow(dead_code)]
+    const ALL: [Section; 8] = [
         Section::General,
+        Section::Servers,
         Section::Connection,
-        Section::Hip,
         Section::Authentication,
+        Section::Hip,
         Section::Tls,
-        Section::License,
+        Section::Privileges,
         Section::About,
     ];
 
     fn label(self) -> &'static str {
         match self {
             Section::General => "General",
+            Section::Servers => "Servers",
             Section::Connection => "Connection",
-            Section::Hip => "Host Profile (HIP)",
             Section::Authentication => "Authentication",
+            Section::Hip => "Host Profile (HIP)",
             Section::Tls => "SSL/TLS",
-            Section::License => "License",
+            Section::Privileges => "Privileges & diagnostics",
             Section::About => "About",
         }
     }
@@ -63,27 +69,25 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Section::General => "icons/settings.svg",
+            Section::Servers => "icons/server.svg",
             Section::Connection => "icons/sliders-horizontal.svg",
-            Section::Hip => "icons/shield-check.svg",
             Section::Authentication => "icons/key-round.svg",
+            Section::Hip => "icons/shield-check.svg",
             Section::Tls => "icons/lock-keyhole.svg",
-            Section::License => "icons/scale.svg",
+            Section::Privileges => "icons/activity.svg",
             Section::About => "icons/info.svg",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
-            Section::General => "Appearance, launch behaviour and diagnostics.",
-            Section::Connection => {
-                "Edit the current connection. Saves go to the portalis config file."
-            }
-            Section::Hip => "Device posture reported to gateways that require it (per profile).",
-            Section::Authentication => {
-                "Client certificate and reported client version (per profile)."
-            }
+            Section::General => "Appearance, launch behaviour and session recovery.",
+            Section::Servers => "Saved server profiles and which one Home connects with.",
+            Section::Connection => "Portal, gateway and tunnel options for this profile.",
+            Section::Authentication => "Sign-in method and client identity for this profile.",
+            Section::Hip => "Device posture reported to gateways that require it.",
             Section::Tls => "Certificate validation policy for this profile.",
-            Section::License => "Licensing and project affiliation.",
+            Section::Privileges => "Administrator access, logs and config file location.",
             Section::About => "Version, links and legal notices.",
         }
     }
@@ -91,52 +95,66 @@ impl Section {
     fn id(self) -> &'static str {
         match self {
             Section::General => "nav-general",
+            Section::Servers => "nav-servers",
             Section::Connection => "nav-connection",
-            Section::Hip => "nav-hip",
             Section::Authentication => "nav-authentication",
+            Section::Hip => "nav-hip",
             Section::Tls => "nav-tls",
-            Section::License => "nav-license",
+            Section::Privileges => "nav-privileges",
             Section::About => "nav-about",
         }
     }
 
     fn access(self) -> SectionAccess {
         match self {
-            Section::Connection | Section::Hip | Section::Authentication | Section::Tls => {
+            Section::Connection | Section::Authentication | Section::Hip | Section::Tls => {
                 SectionAccess::Editable
             }
-            Section::General | Section::License | Section::About => SectionAccess::ReadOnly,
+            Section::General | Section::Servers | Section::Privileges | Section::About => {
+                SectionAccess::ReadOnly
+            }
         }
     }
 }
+
+struct SidebarGroup {
+    label: &'static str,
+    profile_scoped: bool,
+    sections: &'static [Section],
+}
+
+const SIDEBAR_GROUPS: [SidebarGroup; 4] = [
+    SidebarGroup {
+        label: "APP",
+        profile_scoped: false,
+        sections: &[Section::General, Section::Servers],
+    },
+    SidebarGroup {
+        label: "PROFILE",
+        profile_scoped: true,
+        sections: &[
+            Section::Connection,
+            Section::Authentication,
+            Section::Hip,
+            Section::Tls,
+        ],
+    },
+    SidebarGroup {
+        label: "SYSTEM",
+        profile_scoped: false,
+        sections: &[Section::Privileges],
+    },
+    SidebarGroup {
+        label: "",
+        profile_scoped: false,
+        sections: &[Section::About],
+    },
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SectionAccess {
     Editable,
     ReadOnly,
-}
-
-impl SectionAccess {
-    fn sidebar_label(self) -> &'static str {
-        match self {
-            SectionAccess::Editable => "Real config · editable",
-            SectionAccess::ReadOnly => "No profile edits",
-        }
-    }
-
-    fn footer_message(self) -> &'static str {
-        match self {
-            SectionAccess::Editable => "Profile fields save to the portalis config file",
-            SectionAccess::ReadOnly => "This page does not edit the active connection profile",
-        }
-    }
-
-    fn tone(self) -> Hsla {
-        match self {
-            SectionAccess::Editable => theme::success(),
-            SectionAccess::ReadOnly => theme::muted(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -155,12 +173,15 @@ enum ConfirmChoice {
 pub struct SettingsView {
     section: Section,
     store: Entity<ConfigStore>,
+    servers: Entity<crate::servers::ServersView>,
     form: ConnectionForm,
     baseline: ConnectionDraft,
     form_revision: u64,
+    loaded_profile: String,
     // So its own observer does not mistake the change for an external edit.
     syncing_store: bool,
     _store_subscription: Subscription,
+    _servers_subscription: Subscription,
     feedback: Option<Feedback>,
     pending: Option<PendingAction>,
     field_error: Option<Field>,
@@ -170,24 +191,45 @@ pub struct SettingsView {
     passwordless_waiting: bool,
 }
 
+fn profile_identity(store: &ConfigStore) -> String {
+    if store.is_no_profile() {
+        "no-profile".to_string()
+    } else {
+        format!("profile:{}", store.profile_display())
+    }
+}
+
 impl SettingsView {
-    pub fn new(store: Entity<ConfigStore>, cx: &mut Context<Self>) -> Self {
-        let (baseline, form_revision) = {
+    pub fn new(
+        store: Entity<ConfigStore>,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (baseline, form_revision, loaded_profile) = {
             let store = store.read(cx);
-            (store.connection(), store.revision())
+            (
+                store.connection(),
+                store.revision(),
+                profile_identity(store),
+            )
         };
         let form = ConnectionForm::from_draft(baseline.clone());
         let store_subscription = cx.observe(&store, |this, store, cx| {
             this.on_store_change(&store, cx);
         });
+        let servers = cx.new(|cx| crate::servers::ServersView::new(store.clone(), cx));
+        let servers_subscription = cx.observe(&servers, |_, _, cx| cx.notify());
         let mut view = Self {
-            section: Section::General,
+            section,
             store,
+            servers,
             form,
             baseline,
             form_revision,
+            loaded_profile,
             syncing_store: false,
             _store_subscription: store_subscription,
+            _servers_subscription: servers_subscription,
             feedback: None,
             pending: None,
             field_error: None,
@@ -200,37 +242,68 @@ impl SettingsView {
         view
     }
 
+    pub(crate) fn show_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        if self.section == section {
+            return;
+        }
+        self.section = section;
+        self.pending = None;
+        self.feedback = None;
+        self.field_error = None;
+        cx.notify();
+    }
+
     fn load_form_from_store(&mut self, cx: &App) {
-        let (draft, revision) = {
+        let (draft, revision, profile) = {
             let store = self.store.read(cx);
-            (store.connection(), store.revision())
+            (
+                store.connection(),
+                store.revision(),
+                profile_identity(store),
+            )
         };
         self.form.apply_draft(draft.clone());
         self.baseline = draft;
         self.form_revision = revision;
+        self.loaded_profile = profile;
     }
 
-    // A dirty form keeps the draft but blocks Save until Reload.
+    // A dirty form keeps the draft but blocks Save until Reload. Switching
+    // profiles in Servers replaces the draft with the newly active profile.
     fn on_store_change(&mut self, store: &Entity<ConfigStore>, cx: &mut Context<Self>) {
         if self.syncing_store {
             return;
         }
-        let revision = store.read(cx).revision();
+        let (revision, profile) = {
+            let store = store.read(cx);
+            (store.revision(), profile_identity(store))
+        };
+        if profile != self.loaded_profile {
+            self.load_form_from_store(cx);
+            self.pending = None;
+            self.field_error = None;
+            self.feedback = None;
+            cx.notify();
+            return;
+        }
         if revision == self.form_revision {
             return;
         }
         if self.is_dirty() {
             self.pending = None;
             self.feedback = Some(Feedback::error(
-                "Config changed in another window. Reload before saving.",
+                "Config changed in another window. Discard before saving.",
             ));
         } else {
+            let previous = self.baseline.clone();
             self.load_form_from_store(cx);
             self.pending = None;
             self.field_error = None;
-            self.feedback = Some(Feedback::info(
-                "Config changed in another window; the form was refreshed",
-            ));
+            if self.baseline != previous {
+                self.feedback = Some(Feedback::info(
+                    "Config changed in another window; the form was refreshed",
+                ));
+            }
         }
         cx.notify();
     }
@@ -241,12 +314,6 @@ impl SettingsView {
 
     fn is_dirty(&self) -> bool {
         self.form.draft() != self.baseline
-    }
-
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.allow_close(cx) {
-            window.remove_window();
-        }
     }
 
     pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -464,14 +531,16 @@ impl SettingsView {
 
     fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match self.section {
-            Section::General => crate::desktop::settings_ui::card(cx)
-                .child(self.session_card(cx))
-                .child(self.general_page(cx)),
+            Section::General => self.general_page(cx),
+            Section::Servers => {
+                let servers = self.servers.clone();
+                servers.update(cx, |servers, cx| servers.body(cx))
+            }
             Section::Connection => self.connection_page(window, cx),
-            Section::Hip => self.hip_page(window, cx),
             Section::Authentication => self.authentication_page(window, cx),
+            Section::Hip => self.hip_page(window, cx),
             Section::Tls => self.tls_page(cx),
-            Section::License => self.license_page(),
+            Section::Privileges => self.privileges_page(cx),
             Section::About => self.about_page(cx),
         }
     }
@@ -480,8 +549,11 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.form.ensure_focus(cx);
+        let servers = self.servers.clone();
+        let overlay = servers.update(cx, |servers, cx| servers.overlay(window, cx));
 
         div()
+            .relative()
             .flex()
             .size_full()
             .overflow_hidden()
@@ -509,10 +581,21 @@ impl Render for SettingsView {
                             .px(px(40.0))
                             .pt(px(22.0))
                             .pb(px(26.0))
-                            .child(self.page(window, cx)),
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(760.0))
+                                    .flex()
+                                    .flex_col()
+                                    .when_some(self.feedback_banner(), |this, banner| {
+                                        this.child(banner)
+                                    })
+                                    .child(self.page(window, cx)),
+                            ),
                     )
-                    .child(self.footer(cx)),
+                    .when_some(self.footer(cx), |this, footer| this.child(footer)),
             )
+            .when_some(overlay, |this, overlay| this.child(overlay))
     }
 }
 

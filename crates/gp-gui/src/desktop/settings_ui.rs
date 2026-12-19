@@ -1,11 +1,11 @@
 //! The "Desktop" card on Settings > General.
 
 use gpui::prelude::*;
-use gpui::{div, px, Context, Div, ElementId};
+use gpui::{div, Context, Div};
 
 use super::{autostart, prefs, tray_available, update_prefs};
 use crate::settings::SettingsView;
-use crate::theme::{self, ThemeMode};
+use crate::theme::ThemeMode;
 use crate::ui;
 
 fn segmented<T: Copy + PartialEq + 'static>(
@@ -15,44 +15,9 @@ fn segmented<T: Copy + PartialEq + 'static>(
     apply: fn(&mut gpui::App, T),
     cx: &mut Context<SettingsView>,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .p(px(3.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(theme::border())
-        .bg(theme::bg())
-        .children(options.iter().enumerate().map(|(index, (value, label))| {
-            let value = *value;
-            let active = value == selected;
-            div()
-                .id(ElementId::named_usize(id, index))
-                .h(px(24.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .text_size(px(10.5))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .when(active, |this| {
-                    this.bg(theme::accent_soft()).text_color(theme::accent())
-                })
-                .when(!active, |this| {
-                    this.text_color(theme::muted())
-                        .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
-                })
-                .child(*label)
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    window.blur(cx);
-                    apply(cx, value);
-                    cx.notify();
-                }))
-                .into_any_element()
-        }))
+    ui::segmented(id, options, selected, cx, move |_, value, cx| {
+        apply(cx, value);
+    })
 }
 
 fn on_off(
@@ -156,7 +121,7 @@ pub fn card(cx: &mut Context<SettingsView>) -> Div {
             .into_any_element(),
             ui::setting_row(
                 "Start at login",
-                "Adds an autostart entry for this session's user.",
+                "Start portalis automatically when you log in.",
                 on_off(
                     "desk-autostart",
                     autostart_on,

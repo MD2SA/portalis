@@ -69,4 +69,4 @@ Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpcl
 ## Commits
 
 - One logical change per commit. Message in imperative mood.
-- End with the co-author line given by the session, if any.
+- Never add `Co-Authored-By` or other AI attribution lines.

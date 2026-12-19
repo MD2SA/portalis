@@ -29,6 +29,8 @@ Runtime requirements (not installed by this script)
     sudo or doas and asks for a password
   - a GlobalProtect backend: globalprotect-openconnect (gpclient + gpauth) or
     the official GlobalProtect CLI (globalprotect)
+  - optional: curl to check for new releases, and gdbus (from glib) to
+    reconnect after sleep and resume
 
 Distribution packages (.deb, .rpm, Arch PKGBUILD) pull the libraries in
 automatically. Documentation: https://github.com/MD2SA/portalis

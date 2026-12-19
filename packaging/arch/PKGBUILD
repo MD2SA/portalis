@@ -31,6 +31,8 @@ optdepends=(
   'vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)'
   'sudo: fallback elevation when the polkit helper is unavailable'
   'doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)'
+  'curl: check for new releases'
+  'glib2: detect sleep and resume (gdbus)'
 )
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

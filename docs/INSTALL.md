@@ -11,6 +11,26 @@ packages are published at
 [GlobalProtect-openconnect releases](https://github.com/yuezk/GlobalProtect-openconnect/releases).
 Use the package names below and do not mix different upstream versions.
 
+## Requirements
+
+The `.deb`, `.rpm` and AUR packages pull in the required libraries and
+recommend the optional tools. The tarball installs none of them.
+
+| Requirement | Used for | Needed |
+|---|---|---|
+| x86_64 Linux with glibc 2.34 or newer | the app binary | yes |
+| Wayland or X11 session, `libxcb`, `libxkbcommon` | windows and input | yes |
+| Vulkan loader and a Vulkan driver, `fontconfig` | drawing the interface | yes |
+| `gpclient` and `gpauth`, or the official `globalprotect` CLI | the VPN connection | yes, one backend |
+| a web browser | SSO sign-in | for SSO portals |
+| polkit and `pkexec` | connecting without a password | recommended |
+| `sudo` or `doas` | fallback when polkit is missing | optional |
+| `curl` | checking for new releases | optional |
+| `gdbus`, from glib | reconnecting after sleep and resume | optional |
+
+The backend is never installed for you. The sections below show how to get it
+on each distribution.
+
 ## Debian, Ubuntu and Mint
 
 Install Portalis from the release `.deb`:

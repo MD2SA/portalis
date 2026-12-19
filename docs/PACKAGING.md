@@ -33,15 +33,18 @@ optional rather than required.
 - Debian and Ubuntu (`crates/portalis-gui/Cargo.toml` `[package.metadata.deb]`):
   depends on `libc6 (>= 2.34)`, `libgcc-s1`, `libxcb1`, `libxkbcommon0`,
   `libxkbcommon-x11-0`, `libvulkan1` and `libwayland-client0`, recommends
-  `pkexec | policykit-1`, `sudo | doas`, a Vulkan driver and fontconfig, and
+  `pkexec | policykit-1`, `sudo | doas`, a Vulkan driver, fontconfig, `curl` and
+  `libglib2.0-bin` (for `gdbus`), and
   suggests `globalprotect-openconnect` and `libegl1`. The explicit list
   replaces `$auto` because the RPM-based builder has no `dpkg-shlibdeps`.
 - RPM (`[package.metadata.generate-rpm.requires]` and `.recommends`): requires
-  the Vulkan and Wayland client sonames, recommends `polkit`, `sudo`, `doas`
-  and `fontconfig`.
+  the Vulkan and Wayland client sonames, recommends `polkit`, `sudo`, `doas`,
+  `fontconfig`, `curl` and the file `/usr/bin/gdbus`, which resolves to the
+  right glib package on Fedora, RHEL and openSUSE.
 - Arch (`packaging/arch/PKGBUILD` and `PKGBUILD-git`): depends on `polkit` in
   addition to the GPUI libraries. `optdepends` list the AUR
-  `globalprotect-openconnect` backend, a Vulkan driver, `sudo` and `doas`.
+  `globalprotect-openconnect` backend, a Vulkan driver, `sudo`, `doas`, `curl`
+  and `glib2`.
 - Tarball (`packaging/tarball/install.sh`): never installs packages. It warns
   when `pkexec`, a GlobalProtect backend or a shared library is missing.
 

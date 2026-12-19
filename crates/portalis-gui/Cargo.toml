@@ -49,7 +49,7 @@ priority = "optional"
 depends = "libc6 (>= 2.34), libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libwayland-client0"
 # pkexec/polkit is what makes passwordless connect work. Older Debian/Ubuntu
 # releases ship pkexec in policykit-1. sudo/doas is kept for the fallback.
-recommends = "pkexec | policykit-1, sudo | doas, mesa-vulkan-drivers | vulkan-icd, fontconfig"
+recommends = "pkexec | policykit-1, sudo | doas, mesa-vulkan-drivers | vulkan-icd, fontconfig, curl, libglib2.0-bin"
 suggests = "globalprotect-openconnect, libegl1"
 assets = [
     ["target/release/portalis", "usr/bin/", "755"],
@@ -109,6 +109,8 @@ polkit = "*"
 sudo = "*"
 doas = "*"
 fontconfig = "*"
+curl = "*"
+"/usr/bin/gdbus" = "*"
 
 [lints]
 workspace = true

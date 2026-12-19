@@ -50,6 +50,11 @@ GlobalProtect client you already have and is not a VPN implementation itself.
 
 ## Install
 
+Portalis needs x86_64 Linux with glibc 2.34 or newer, a Vulkan driver and one
+GlobalProtect backend. Packages pull in everything else. The
+[full list](docs/INSTALL.md#requirements) covers optional tools such as polkit
+for passwordless connect.
+
 **1. Install Portalis** from the
 [latest release](https://github.com/MD2SA/portalis/releases/latest).
 

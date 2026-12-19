@@ -1,0 +1,222 @@
+# Install
+
+Portalis is an unofficial GlobalProtect desktop client. It is not affiliated
+with Palo Alto Networks. You need one backend installed separately: the free
+`globalprotect-openconnect` tools (`gpclient` and `gpauth`) or the official
+GlobalProtect CLI (`globalprotect`).
+
+Download Portalis packages from
+[GitHub Releases](https://github.com/MD2SA/portalis/releases). The free backend
+packages are published at
+[GlobalProtect-openconnect releases](https://github.com/yuezk/GlobalProtect-openconnect/releases).
+Use the package names below and do not mix different upstream versions.
+
+## Debian, Ubuntu and Mint
+
+Install Portalis from the release `.deb`:
+
+```bash
+sudo apt install ./portalis_*_amd64.deb
+```
+
+Install `gpclient` and `gpauth` with the package name
+`globalprotect-openconnect`. Use the upstream `.deb` release asset with that
+name:
+
+```bash
+sudo apt install ./globalprotect-openconnect_*_amd64.deb
+```
+
+The upstream Ubuntu PPA also provides the `globalprotect-openconnect` package:
+
+```bash
+sudo add-apt-repository ppa:yuezk/globalprotect-openconnect
+sudo apt update
+sudo apt install globalprotect-openconnect
+```
+
+Confirm both tools are on `PATH`:
+
+```bash
+command -v gpclient gpauth
+```
+
+Install the official CLI instead if your organisation provides the vendor
+`.deb`. Uninstall Portalis with:
+
+```bash
+sudo apt remove portalis
+```
+
+Remove `globalprotect-openconnect` with `sudo apt remove globalprotect-openconnect`
+if you no longer need the backend.
+
+## Fedora, RHEL and Rocky
+
+Install Portalis from the release `.rpm`:
+
+```bash
+sudo dnf install ./portalis-*.x86_64.rpm
+```
+
+Install `gpclient` and `gpauth` with the package name
+`globalprotect-openconnect`. Use the upstream `.rpm` release asset:
+
+```bash
+sudo dnf install ./globalprotect-openconnect-*.x86_64.rpm
+```
+
+On Fedora, the upstream COPR also provides the `globalprotect-openconnect`
+package:
+
+```bash
+sudo dnf copr enable yuezk/globalprotect-openconnect
+sudo dnf install globalprotect-openconnect
+```
+
+Confirm both tools are on `PATH`:
+
+```bash
+command -v gpclient gpauth
+```
+
+Install the official CLI instead if your organisation provides the vendor
+`.rpm`. Uninstall Portalis with:
+
+```bash
+sudo dnf remove portalis
+```
+
+Remove `globalprotect-openconnect` with `sudo dnf remove globalprotect-openconnect`
+if you no longer need the backend.
+
+## openSUSE
+
+Install Portalis from the release `.rpm`:
+
+```bash
+sudo zypper install ./portalis-*.x86_64.rpm
+```
+
+Install `gpclient` and `gpauth` with the package name
+`globalprotect-openconnect`. Use the upstream `.rpm` release asset or the
+upstream openSUSE Build Service project `home:yuezk`:
+
+```bash
+sudo zypper install ./globalprotect-openconnect-*.x86_64.rpm
+```
+
+Confirm both tools are on `PATH`:
+
+```bash
+command -v gpclient gpauth
+```
+
+Install the official CLI instead if your organisation provides the vendor
+`.rpm`. Uninstall Portalis with:
+
+```bash
+sudo zypper remove portalis
+```
+
+Remove `globalprotect-openconnect` with
+`sudo zypper remove globalprotect-openconnect` if you no longer need the backend.
+
+## Arch, Manjaro and EndeavourOS
+
+Portalis is available from the AUR as `portalis` and `portalis-git`. Build and
+install either one with an AUR helper:
+
+```bash
+yay -S portalis
+```
+
+Install `gpclient` and `gpauth` with the package name
+`globalprotect-openconnect` from the AUR, a configured repository, or the
+upstream Arch package from the releases page:
+
+```bash
+yay -S globalprotect-openconnect
+```
+
+Confirm both tools are on `PATH`:
+
+```bash
+command -v gpclient gpauth
+```
+
+Install the official CLI instead if your organisation provides the vendor
+package. Uninstall Portalis with:
+
+```bash
+sudo pacman -R portalis
+```
+
+Use `portalis-git` in place of `portalis` if you installed that package. Remove
+`globalprotect-openconnect` with `sudo pacman -R globalprotect-openconnect` if
+you no longer need the backend.
+
+## Other glibc distributions
+
+Download the portable tarball from GitHub Releases, extract it and run the
+installer as root:
+
+```bash
+tar -xzf portalis-*-linux-gnu.tar.gz
+cd portalis-*-linux-gnu
+sudo ./install.sh
+```
+
+The tarball does not install packages. Make sure your system has a Wayland or
+X11 session, the Vulkan loader and a working Vulkan driver, `pkexec` and polkit
+for passwordless connect, and the runtime libraries named in the tarball's
+`README.txt`.
+
+For the backend, use the upstream binary tarball named
+`globalprotect-openconnect_*_x86_64.bin.tar.xz` from the releases page. It
+contains an installer for the `gpclient` and `gpauth` tools:
+
+```bash
+tar -xJf globalprotect-openconnect_*_x86_64.bin.tar.xz
+cd globalprotect-openconnect_*
+sudo make install
+```
+
+Confirm both tools are on `PATH`:
+
+```bash
+command -v gpclient gpauth
+```
+
+You can also install the official GlobalProtect CLI from your organisation if
+it supports your distribution. Uninstall Portalis from the extracted tarball:
+
+```bash
+sudo ./install.sh --uninstall
+```
+
+Use `./install.sh --uninstall --user` or `--prefix DIR` if that was the install
+mode. The tarball installer leaves `~/.config/portalis` and logs in
+`~/.cache/portalis` alone.
+
+## Verify passwordless connect
+
+Open Portalis and go to **Settings > Privileges & diagnostics**. The
+**Connect without a password** row shows **Enabled through the Portalis helper**
+when the packaged helper and polkit action are active.
+
+This needs a system install, not a `--user` or `--prefix` tarball install. It
+also needs `pkexec` and polkit. On Debian and Ubuntu the package name is
+`pkexec` on recent releases and `policykit-1` on older releases. On Fedora,
+RHEL, Rocky, openSUSE and Arch it is `polkit`.
+
+If an old sudoers rule from a previous Portalis version is still present,
+Settings > Privileges & diagnostics shows a warning and a **Remove old sudo
+rule** button. The old rule is no longer needed. The helper action
+`io.github.md2sa.portalis.helper` has `allow_active=yes`, so an active local
+desktop session connects without a password. Without polkit or `pkexec`, or
+outside an active local session such as SSH, Portalis falls back to `sudo` or
+`doas` and asks for a password.
+
+See [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) if the status does not show
+**Enabled through the Portalis helper**.

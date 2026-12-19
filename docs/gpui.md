@@ -1,37 +1,36 @@
 # Portalis desktop app (GPUI)
 
 User guide for the native desktop app in `crates/gp-gui`. It uses the shared
-core library for backends and configuration and is not a separate VPN
-implementation.
-
-The desktop app is still being ported. Home, Settings › Connection, Servers,
-Connection Details and Logs are usable. Tray integration, a light theme and
-per-profile settings beyond Connection are not implemented yet. The former
-terminal UI has been removed; features that are not exposed in the desktop app
-are not available yet.
+core library for backends, configuration and platform integration and is not a
+separate VPN implementation. Portalis is an unofficial project, not affiliated
+with Palo Alto Networks.
 
 ## Requirements
 
-- Linux on x86_64 with a working Wayland or X11 desktop session and a working
-  Vulkan driver.
-- A recent stable Rust toolchain to build from source.
+- Linux on x86_64 with a Wayland or X11 desktop session and a working Vulkan
+  driver.
 - A desktop browser for SSO/MFA.
 - One supported backend:
   - the free
     [`globalprotect-openconnect`](https://github.com/yuezk/GlobalProtect-openconnect)
-    package or upstream build, providing `gpclient` and `gpauth`, or
-  - the official GlobalProtect CLI from the vendor tarball, providing
-    `globalprotect` (vendor `.deb`/`.rpm` packages exist for common
-    distributions).
-- For the free backend, `sudo` or `doas`. `doas` must be configured for
-  noninteractive use; the app cannot validate a `doas` password.
+    package, providing `gpclient` and `gpauth`, or
+  - the official GlobalProtect CLI, providing `globalprotect`.
+- For passwordless connect with the free backend, a system install with
+  `pkexec` and polkit. Without them the app falls back to `sudo` or `doas` and
+  asks for a password. `doas` must be configured for noninteractive use.
 - No particular init system. The platform layer probes systemd, OpenRC and
   runit at runtime.
 
-### Distribution packages
+Supported distributions are listed in [`TESTING.md`](TESTING.md). Install
+instructions are in [`INSTALL.md`](INSTALL.md) and common problems are covered
+in [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
 
-Package names vary. Install a recent Rust toolchain (`rustup` if your
-distribution package is older) plus the GPUI build and runtime libraries:
+## Build and run
+
+Release packages are built from the repository (see [`PACKAGING.md`](PACKAGING.md)).
+To build from source, install a recent stable Rust toolchain (`rustup` if your
+distribution package is older), a C compiler, `pkg-config`, fontconfig and the
+Wayland/X11/Vulkan development libraries. Package names vary:
 
 | Distribution | Example packages |
 |---|---|
@@ -39,25 +38,19 @@ distribution package is older) plus the GPUI build and runtime libraries:
 | Debian / Ubuntu | `build-essential pkg-config rustc cargo libfontconfig1-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
 | Fedora | `rust cargo gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader` |
 | openSUSE | `rust cargo gcc pkg-config fontconfig-devel wayland-devel libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel libvulkan1` |
-| Alpine (musl; builds, not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
+| Alpine (musl, builds but not runtime-tested) | `bash build-base pkgconf rust cargo fontconfig-dev wayland-dev libxkbcommon-dev libxcb-dev libxkbcommon-x11 vulkan-loader` |
 
-Building `portalis` needs rustc 1.95 or newer. The distribution `rustc` packages
-are recent enough on Fedora, openSUSE, Arch and Alpine (1.99 to 1.100 in
-December 2026), but not on Debian stable (1.85) or Ubuntu LTS (24.04 ships
-1.75, 26.04 ships 1.93); use `rustup` there. The core library alone builds with Debian stable's 1.85 but not
-Ubuntu 24.04's 1.75 (it cannot read the version 4 `Cargo.lock`). Alpine is
-verified with `cargo test` and `cargo check` only, no release link or
-runtime test (see [`docs/PORTABILITY.md`](PORTABILITY.md)); the installer needs
-`bash`, which Alpine does not ship by default.
+Building `portalis` needs rustc 1.95 or newer. The distribution `rustc`
+packages are recent enough on Fedora, openSUSE, Arch and Alpine, but not on
+Debian stable (1.85) or Ubuntu LTS (24.04 ships 1.75, 26.04 ships 1.93). Use
+`rustup` there. Alpine is verified with `cargo test` and `cargo check` only, with
+no release link or runtime test (see [`PORTABILITY.md`](PORTABILITY.md)).
 
 Install the Vulkan driver for your GPU separately (Mesa
 `vulkan-radeon`/`vulkan-intel`, `mesa-vulkan-drivers`, or the NVIDIA driver).
-`vulkaninfo` from `vulkan-tools` helps confirm the runtime. On Arch Linux, the
-free backend is in the `extra` repository; on other distributions install it
-from your distribution's repositories, a user repository/PPA/COPR where
-available, or the upstream project.
-
-## Build and run
+`vulkaninfo` from `vulkan-tools` helps confirm the runtime. GPUI is pinned to
+0.3.0 in `crates/gp-gui/Cargo.toml`, and newer GPUI versions are not supported
+by this code.
 
 From the repository root:
 
@@ -78,256 +71,195 @@ cargo build --release -p portalis
 ./target/release/portalis
 ```
 
-To install the binary, desktop entry and icon:
+To build and install the binary, desktop entry, icon and, in system mode, the
+polkit helper and policy:
 
 ```bash
-./installers/gui/install-gui.sh          # /usr/local
-./installers/gui/install-gui.sh --user   # ~/.local
+./installers/gui/install-gui.sh          # /usr/local plus /usr polkit files
+./installers/gui/install-gui.sh --user   # ~/.local, no passwordless helper
 ```
 
-There is no prebuilt desktop binary or distribution package yet; the installer
-builds from source. The system install uses `sudo` or `doas` only for the final
-copy; set `SUDO=/path/to/sudo` or `DOAS=/path/to/doas` to choose a helper
-explicitly. GPUI is pinned to 0.3.0 in `crates/gp-gui/Cargo.toml`; newer GPUI
-versions are not supported by this code.
+The system install uses `sudo` or `doas` only for the final copy. Set
+`SUDO=/path/to/sudo` or `DOAS=/path/to/doas` to choose a helper explicitly. See
+[`../installers/gui/README.md`](../installers/gui/README.md) for details.
 
-## Linux platform layer
+GPUI and its dependency tree are large. When building in several worktrees, use
+one shared target directory:
 
-The shared core includes a Linux platform layer under `src/platform/**`. It
-keeps distribution details out of the client and engine and probes capabilities
-at runtime instead of detecting a distribution or package manager.
+```bash
+export CARGO_TARGET_DIR=/path/to/portalis/target
+cargo build -p portalis
+```
 
-- Backend operations are routed through `src/backend/**` (`official`,
-  `gpclient`, `fake`) and the `src/client.rs` compatibility facade, both backed
-  by `src/platform/**`.
-- Connection lifecycle signalling/inspection uses platform process control and
-  inspection (`src/connection.rs`), with a small procfs stat helper retained for
-  PID-reuse-safe descendant identity tracking. The engine still consumes the
-  `client` facade rather than holding `Arc<dyn VpnBackend>` directly.
-- Process inspection reads `/proc`, network probing uses `getifaddrs` and native
-  `libc` signals replace external `kill`; commands run with Rust-enforced
-  deadlines and process-group cleanup.
-- Lock candidates are `PORTALIS_GPCLIENT_LOCK` (when set),
-  `/run/gpclient.lock`, then `/var/run/gpclient.lock`, deduplicated. On systems
-  where `/var/run` is a symlink to `/run`, only one path is effectively used.
-- Paths follow XDG: `$XDG_CONFIG_HOME/portalis` or `~/.config/portalis` for config,
-  and `$XDG_CACHE_HOME/portalis` or `~/.cache/portalis` for the client log and
-  `diagnostics.txt`.
-- Procfs inspection, `getifaddrs`, `libc` signals and command deadlines are
-  native. The backend programs, `sudo`/`doas` and service-manager commands are
-  external by nature. `ip` and `pgrep` remain in the tool resolver for
-  compatibility, but process inspection and tunnel probing do not shell out.
+## Windows and dialogs
 
-### Tool and adapter overrides
+The app has a Home window, a Settings window and a separate Logs window.
+Connection details and quit confirmation are sheets over Home.
 
-External tools resolve from an explicit absolute-path override, then `PATH`,
-then common system directories. `globalprotect` also searches
-`/opt/paloaltonetworks/globalprotect`. An invalid tool override is reported as
-unavailable rather than silently falling back.
+### Home
 
-| Tool | Override | Tool | Override |
-|---|---|---|---|
-| `gpclient` | `PORTALIS_TOOL_GPCLIENT` | `gpauth` | `PORTALIS_TOOL_GPAUTH` |
-| `globalprotect` | `PORTALIS_TOOL_GLOBALPROTECT` | `sudo` | `PORTALIS_TOOL_SUDO` |
-| `doas` | `PORTALIS_TOOL_DOAS` | `systemctl` | `PORTALIS_TOOL_SYSTEMCTL` |
-| `rc-service` | `PORTALIS_TOOL_RC_SERVICE` | `sv` | `PORTALIS_TOOL_SV` |
-| `ip` | `PORTALIS_TOOL_IP` | `pgrep` | `PORTALIS_TOOL_PGREP` |
+Home is a fixed 360x500 window and the normal entry point.
 
-Use these when a backend is installed outside `PATH` or when a test needs a
-specific executable. They must be absolute paths to executable files.
+- The header has a gear button that opens Settings and a star button that opens
+  the GitHub repository.
+- The status orb, title and primary button follow the live backend state: not
+  connected, connecting, waiting for the browser, waiting for the password,
+  waiting for sudo, connected, disconnecting or error.
+- The status orb triggers the same primary action as the main button.
+- The primary button shows **Connect**, **Disconnect**, **Cancel sign-in**,
+  **Cancel**, **Retry** or a disabled state depending on the connection and
+  whether a tunnel child is still tracked.
+- While connected, the server card shows the gateway and server. IP, protocol,
+  uptime and session details are in **Details**.
+- While disconnected or idle, the server address is editable inline. `Enter`
+  commits, `Escape` reverts pending edits and **Connect** commits pending edits
+  first.
+- The mode pill switches between **Portal** and **Gateway**.
+- The profile pill in the footer opens the profile picker with **No profile**,
+  saved profiles, **Save as profile** when No profile is shown, and **Manage
+  profiles** which opens Settings > Servers.
+- **No profile** is the default for a fresh config and needs no saved profile.
+  Editing the address or mode while a saved profile is active detaches to No
+  profile without changing the saved profile.
+- The footer shows the detected backend and the app version.
+- A floating notice shows connection failures with **Copy error**, **Details**,
+  **Retry** and, for errors, **View logs**.
+- **Details** opens a scrollable sheet with the full error, recovery actions
+  (retry, re-authenticate, clear credentials, switch gateway, stop reconnect),
+  tunnel fields and buffered engine logs.
+- Closing the window or choosing Quit while connected or busy asks **Disconnect
+  and quit**, **Quit anyway** or **Stay**. With a tray host and the tray
+  preference enabled, closing Home hides it to the tray instead.
 
-Privilege selection uses `PORTALIS_PRIVILEGE=sudo|doas|none`; without it, a
-resolved `sudo` is preferred and `doas` is the fallback. `none` disables
-elevation. `sudo` validates a password with `sudo -S -p "" -v` and then runs
-commands noninteractively with `sudo -n` against the resolved absolute target
-path, so narrow sudoers rules work even when sudo's secure `PATH` differs.
-`doas` only runs `doas -n`; it has no in-app password validation, so configure a
-passwordless rule or use `sudo`.
+#### Connect and disconnect
 
-Service selection uses `PORTALIS_SERVICE_MANAGER=systemd|openrc|runit|none`.
-Systemd uses `systemctl --user` for `gpa.service` and the system manager for
-`gpd.service`; it must be able to reach the user bus. OpenRC and runit are
-best-effort adapters for the system `gpd` service only. An unsupported service
-is reported as unavailable, and a missing or ambiguous status is never reported
-as Active. Without a usable manager, start/stop returns explicit guidance.
+1. Press **Connect**. With the free backend, `gpauth` opens the browser for
+   SSO/MFA. With username and password sign-in, a modal asks for the VPN
+   password instead.
+2. Finish sign-in in the browser or enter the password.
+3. If `pkexec` and the Portalis helper are available in an active local
+   session, the helper starts `gpclient` without a password. Otherwise a modal
+   asks for the sudo password. The password is passed from memory only and is
+   never written to disk or the application log.
+4. Once the tunnel is up, the state changes to Connected.
+5. Press **Disconnect** to stop the tunnel. If the sudo timestamp expired and
+   no helper is available, the password prompt appears for the disconnect
+   command.
 
-The platform facade also builds a cached capability report
-(`Platform::detect_linux().capabilities()` /
-`capability_report()`). Its rendered form lists every resolved tool and source,
-the privilege adapter and whether password authentication is supported, the
-service backend, native adapters, lock candidates and config/cache/log paths.
-It is intended for diagnostics and error reports (the report exists in code; the
-GUI does not yet expose a dedicated diagnostics export button).
+While Waiting for browser, **Cancel sign-in** asks the auth worker to exit. While
+Connecting, **Cancel** stops an owned tunnel startup and returns to
+Disconnected. With the official CLI the flow is the same except that it does
+not need sudo or the `gpclient`/`gpauth` pair.
 
-## Home window
+With `PORTALIS_PRIVILEGE=doas`, the free backend runs `doas -n` for `gpclient`
+and never opens a password prompt. Configure a passwordless doas rule, or use
+sudo. With `PORTALIS_PRIVILEGE=sudo`, `doas` or `none`, the polkit helper is
+disabled.
 
-Home is a fixed 360×500 window and is the normal entry point.
+### Settings
 
-- The status orb, title and primary action follow the live backend state: not
-  connected, connecting, waiting for the browser, waiting for sudo, connected,
-  disconnecting or error. The orb itself triggers the same primary action as the
-  main button (Connect/Disconnect/Cancel). A discreet star icon in the header
-  opens the GitHub repository.
-- While connected, the card shows the gateway and server. IP, protocol and the
-  full tunnel fields live in **Connection details**.
-- While disconnected or idle, the server card is editable:
-  - The profile pill opens **Choose profile** with **No profile**, the saved
-    profiles and **Manage profiles** (which opens Servers).
-  - The mode pill opens **Connect as** with **Portal Server** and **Gateway
-    Server**.
-  - The server address is edited inline. `Enter` commits, `Escape` reverts
-    pending edits, and **Connect** commits pending edits before connecting.
-  - The card and pills are disabled while connected, busy or a tracked tunnel
-    child is still running.
-- **No profile** is the default for a fresh config, and no saved profile is
-  required to connect. Selecting a saved profile restores it. Selecting **No
-  profile** preserves existing manual settings and seeds them from the active
-  saved profile only when none exist yet.
-- Editing the address or mode while a saved profile is active automatically
-  detaches to **No profile**, seeded from that profile, and leaves the saved
-  profile unchanged.
-- The primary button changes with the state:
-  - **Connect** starts a connection and commits a pending address edit first.
-  - **Disconnect** tears down an active tunnel; it is also offered when a
-    tracked tunnel child remains after an error or stale status.
-  - **Cancel sign-in** stops a browser sign-in that is still waiting.
-  - **Cancel** appears while Connecting and cancels tunnel startup (or starts
-    the backend disconnect for a poll-derived Connecting state without a
-    tracked child).
-  - While a sign-in cancellation waits for the auth worker, the button is
-    disabled and shows **Cancelling…** with **Stopping sign-in**; the title
-    also shows **Cancelling…**. Waiting for sudo and Disconnecting also disable
-    the button.
-- The footer shows the detected backend and preference, and the app version.
-- The overflow menu (`...`, top left) has **Refresh status**, **Connection
-  details**, **Logs**, **Servers**, **Settings**, **About Portalis** and
-  **Quit**.
-- Connection Details opens a scrollable sheet with the full error, live tunnel
-  fields and the buffered engine logs. **Copy error** sits in the sheet header
-  above the scrollable sections and copies a plain-text report with the full
-  error, the connection/tunnel context and the recent engine log tail.
-  **Copy logs** stays in the Engine log section. It is also reachable from the
-  floating failure notice.
-- Engine failures show a floating notice (no inline status chip). It offers
-  **Copy error** (copies the same contextual report and briefly shows
-  **Copied**) next to **Details** and a dismiss button.
-- The help button (top right) opens the About card with the project link and
-  the MIT/no-affiliation notice.
-- Closing the window or choosing Quit while connected/busy asks
-  **Disconnect and quit / Quit anyway / Stay**; an accidental close does not
-  silently drop the tunnel.
+Open Settings with the gear on Home. The window is resizable, with a minimum
+size of 820x560, and has a left sidebar.
 
-### Connect and disconnect
-
-1. Press **Connect**. The free backend opens your browser for SSO/MFA.
-2. Finish sign-in in the browser. The window shows a waiting state until the
-   callback completes.
-3. If sudo is not cached, a modal asks for your password. Type it and press
-   `Enter`, or press `Esc` to cancel. The password is passed to `sudo -v` from
-   memory only; it is never written to disk or to the application log.
-4. Once the tunnel is up, the state changes to Connected and the duration
-   starts counting.
-5. Press **Disconnect** to stop the tunnel. If the sudo timestamp expired, the
-   same password prompt appears for the disconnect command.
-
-While Waiting for browser, **Cancel sign-in** asks the auth worker to exit and
-keeps the button disabled as **Cancelling…** until the worker confirms that
-the sign-in process is gone. While Connecting, **Cancel** stops an owned tunnel
-startup and returns to Disconnected; for a Connecting state reported by the
-backend without a tracked child it runs the normal disconnect path.
-
-With the official CLI the flow is the same except that it does not need sudo
-and does not use the free backend's `gpauth`/`gpclient` pair.
-
-With `PORTALIS_PRIVILEGE=doas`, the free backend runs `doas -n` for `gpclient` and
-never opens a password prompt. Configure a passwordless doas rule for the
-resolved `gpclient` executable, or switch to sudo.
-
-## Settings window
-
-Open **Settings** from the Home overflow menu. The window is resizable, with a
-1000×700 minimum, and has a left sidebar.
-
-| Category | State |
+| Section | Contents |
 |---|---|
-| General | Read-only shell; global preferences are planned. |
-| Connection | Editable; writes the active profile or No profile settings. |
-| Host Profile (HIP) | Planned; marked in the window. |
-| Authentication | Planned; the external-browser SSO flow stays in the backend. |
-| SSL/TLS | Planned; certificate validation stays with the backend. |
-| License | Planned; no commercial licence, trial or activation. |
-| About | Implemented; version, links, licences and affiliation. |
+| General | Desktop preferences and session recovery. |
+| Servers | Saved servers and per-server editing. |
+| Privileges & diagnostics | Passwordless status, old sudo rule removal, logs and config path. |
+| About | Version, links, licences and affiliation. |
 
-### Connection
+#### General
 
-The Connection page edits whichever connection is current: the active saved
-profile, or the ad-hoc **No profile** connection when No profile is selected.
-Saving in No profile mode updates `[manual]` in the config file and leaves
-saved profiles unchanged.
+- **Desktop**: Theme (**System**, **Light**, **Dark**), Notifications, Keep
+  running in tray, Start minimized, Connect on launch and Start at login.
+- **Session**: Auto-reconnect, Reconnect on network change or resume and Clear
+  credentials. Clearing credentials deletes cached `gpauth` and `gpclient`
+  sign-in data, not your browser's SSO session.
 
-- **Portal** — portal host; required in Portal mode.
-- **User** — optional username passed to the backend.
-- **Mode** — `Portal` (discover gateways) or `Gateway` (connect directly).
-- **Gateway** — direct-mode gateway; empty falls back to the portal host, and
-  a Gateway-only connection only needs one of the two addresses.
-- **Client OS** — `Linux`, `Windows` or `Mac`, reported to the gateway.
-- **Backend** — `auto`, `official` or `gpclient`.
+Tray, notifications and theme following use the session D-Bus. A StatusNotifier
+host is needed for the tray icon. Without one, closing the window quits the app.
 
-**Save changes** validates and writes the config atomically, then Home reloads
-the new values. An active tunnel keeps running. **Reload** re-reads the file
-from disk; if the form has unsaved edits, Stay / Discard / Save is shown first.
-Use Reload after changing the config in an editor. If Home or
-Servers changes the config while Settings is open, a clean form refreshes
-automatically and a dirty form blocks Save until Reload. **Back to Home** also
-guards unsaved edits and closes the Settings window; Home keeps running if it
-is open.
+#### Servers
 
-## Servers window
+The Servers list shows saved profiles with the active marker, name, address,
+mode and backend. You can add, rename, delete and activate a server. The last
+remaining profile is protected. Add, rename and delete are refused while a
+tunnel is connected. Click a server to open its editor with four tabs:
 
-Open **Servers** from the Home overflow menu or **Manage profiles** in **Choose
-profile**. The 520×620 window lists the saved profiles with the active marker,
-name, portal, mode and backend. No saved profile is marked active while **No
-profile** is selected.
+- **Connection**: Portal, User, Mode (Portal or Gateway), Gateway (a picker of
+  remembered gateways in Portal mode, or a direct gateway field in Gateway
+  mode), Client OS, Backend (`auto`, `official` or `gpclient`) and **Tunnel
+  options**. Tunnel options include MTU, DPD interval, Reconnect timeout,
+  Disable DTLS, Disable IPv6, Legacy login (no XML POST), Local hostname, Tunnel
+  interface, VPNC script, Client-side checks (CSC), Debug logging and Extra
+  arguments.
+- **Authentication**: Sign-in method (Browser SSO or Username and password),
+  Browser (Automatic, System default, Chrome or Firefox), Client certificate,
+  Private key, Client version and Fix OpenSSL renegotiation. Password sign-in
+  needs a username set on the Connection tab. Encrypted client keys are not
+  supported.
+- **Host Profile (HIP)**: Send HIP report and optional HIP script. A HIP script
+  runs as your normal user, not root.
+- **SSL/TLS**: Ignore TLS errors, with a warning that accepting invalid
+  certificates is unsafe. Add a private CA to the system trust store instead.
 
-- Click a profile to make it active (leaving No profile). The config is saved
-  atomically and Home reloads the new active profile immediately.
-- An active tunnel keeps running; the newly selected profile applies to the
-  next connection. The footer says this explicitly.
-- **Add server** opens a name + optional portal form.
-- **Rename** edits the selected name; **Delete** asks for confirmation and
-  refuses to remove the last saved profile.
-- Add/rename/delete are refused while a tunnel is connected; the window
-  re-checks at submit time.
-- No profile is managed from Home's **Choose profile** modal, not from this
-  window. The list is scrollable and has an empty state. Per-profile settings
-  beyond Connection are not editable yet.
+Saving validates the form and writes the config atomically. **Save changes**
+applies the new values to Home, and **Discard** reverts unsaved edits. If the
+config changed in another window, a dirty form blocks saving until it is
+reloaded. The backend scope note explains that most options apply only to the
+`gpclient` backend. The official CLI ignores them and Home logs a warning.
 
-## Logs window
+Extra arguments are an allowlist. Only `-v`, `-vv`, `-vvv`, `-q`, `--hidpi` and
+`--clean` are accepted. Flags managed by Portalis, positional arguments and
+other options are rejected. The VPNC script must be a system `vpnc-script` or
+live in `/etc/vpnc/`, be executable, be owned by root and not be writable by
+group or other users.
 
-Open **Logs** from the Home overflow menu. The 900×600 window reads a shared
-log buffer that Home fills from the engine and local notices.
+#### Privileges & diagnostics
 
-- Lines carry the local receipt time, not the timestamp inside the backend log.
-- **Pause/Follow** controls auto-scroll; **Clear** empties the shared buffer;
-  **Copy all** copies the visible timestamped text.
-- **Load gpclient tail** appends the last 40 lines of
-  `~/.cache/portalis/gpclient.log` as a one-shot load. There is no live file tail,
-  search or persistence yet.
-- Connection Details reads the same buffer and keeps the full error; its
-  **Copy error** action copies a contextual report including the recent log
-  tail, while **Copy logs** copies the full buffered log.
+- **Connect without a password** shows **Enabled through the Portalis helper**
+  when `/usr/libexec/portalis/portalis-helper`, the polkit policy and `pkexec`
+  are present. If an old sudoers rule from a previous version exists, it shows
+  a warning and a **Remove old sudo rule** button.
+- **Logs** opens the separate Logs window.
+- **Config file** shows the path to `~/.config/portalis/config.toml`.
+
+#### About
+
+Shows the app version, MIT licence, GitHub links, affiliation notice and
+third-party components (GPUI, Inter and Lucide).
+
+### Logs window
+
+The Logs window is a resizable 900x600 window. It reads a shared buffer owned by
+Home and follows the backend log files live, including
+`~/.cache/portalis/gpclient.log` and `~/.GlobalProtect/PanGPA.log`.
+
+- Lines show the local receipt time, source and level.
+- Search text, source filter and minimum level filter narrow the list.
+- **Pause** and **Resume** control auto-scroll. **Clear view** empties the
+  in-memory view and leaves log files on disk.
+- **Copy all** copies the filtered view with connection context. Clicking a line
+  shows a detail row with **Copy line**.
+- **Export...** asks for a save path and writes an owner-only file. If no save
+  dialog is available, it saves to the XDG Downloads directory instead.
+- Copy and export always redact cookies, passwords, tokens and similar secrets.
+  Host names and user names are kept, so review the file before sharing it.
+
+The official GlobalProtect service log lives in a root-owned directory and is
+not followed live. Use `globalprotect collect-log` when you need it.
 
 ## Configuration
 
 The desktop app loads its configuration from:
 
-```
+```text
 ~/.config/portalis/config.toml
 ```
 
 `XDG_CONFIG_HOME` is respected through the platform config directory, with
-`~/.config/portalis` as the fallback. Existing configs with saved profiles remain
-compatible:
+`~/.config/portalis` as the fallback. Existing configs with saved profiles
+remain compatible:
 
 ```toml
 active = "work"
@@ -344,10 +276,9 @@ client_os = "linux"   # "linux" (default), "windows" or "mac"
 ```
 
 `backend` accepts `auto`, `official` or `gpclient`. `mode`, `gateway` and
-`client_os` only affect the free backend. The username is optional: the
-official backend passes it as `--username`, and the free backend passes it as
-`--user` to `gpclient`. Old single-server configs migrate automatically to a
-server named `default`.
+`client_os` affect the free backend. The username is optional. The official
+backend passes it as `--username` and the free backend passes it as `--user`.
+Old single-server configs migrate automatically to a server named `default`.
 
 No profile uses an ad-hoc connection stored alongside saved profiles:
 
@@ -363,157 +294,177 @@ gateway = "gw.example.com"
 client_os = "linux"
 ```
 
-- `no_profile = true` selects the ad-hoc connection; the GUI omits it for
-  normal saved-profile configs. `[manual]` holds the same connection fields as
-  a profile without a name, and saved `[[profiles]]` remain unchanged.
-- Editing the address or mode in Home while a saved profile is active detaches
-  to No profile, seeded from that profile, and leaves the saved profile
-  untouched. Servers still manages saved profiles; the last-profile guard is
-  unchanged.
-- The GUI edits the current connection: the active saved profile, or the No
-  profile `[manual]` settings. It can add, rename or delete profiles in Servers.
-  Per-profile settings beyond Connection are not editable yet.
+- `no_profile = true` selects the ad-hoc connection. `[manual]` holds the same
+  connection fields as a profile without a name, and saved `[[profiles]]`
+  remain unchanged.
 - A missing config file starts with defaults and No profile, so no saved
-  profile is required to connect. Saving in No profile mode writes
-  `no_profile = true` and `[manual]` without creating a saved profile; adding
-  and selecting a saved profile switches back to it.
-- Old single-server configs still migrate to a server named `default`.
-- Writes are atomic; a new config file is created at mode `0600`, and an
+  profile is required to connect.
+- Writes are atomic. A new config file is created with mode `0600`, and an
   existing file keeps its permissions.
 - If the file cannot be parsed, the app starts with defaults, saves a backup as
-  `config.toml.bak` and shows a warning banner in Settings.
+  `config.toml.bak` and shows a warning in Settings.
+- Per-server options are stored under `options` in a profile or in `[manual]`.
+  Session preferences are stored under `[session]`.
 - Passwords, session cookies and client certificates are never stored in this
   file. The sudo password exists only in memory while sudo validates it.
-- The desktop app reads the file at startup and on **Settings › Reload**, so
-  after editing the config externally use Reload (or restart the app) to see
-  the change.
+- The app reads the file at startup and when you save in Settings. Changes made
+  in an editor are picked up on the next save or app restart.
 
-## Troubleshooting
+Logs and the client log are stored under `$XDG_CACHE_HOME/portalis` or
+`~/.cache/portalis`. Desktop preferences are stored separately from the shared
+config.
 
-### The build cannot find a system library
+## Passwordless connect and the helper
 
-Install the packages for your distribution from
-[Distribution packages](#distribution-packages), then rebuild. GPUI needs
-`pkg-config` and a C compiler at build time and Wayland/X11, xkbcommon and
-fontconfig at runtime. Check the error for the missing `-sys` crate, for
-example `wayland-sys` or `xcb`.
+Packaged installs (`.deb`, `.rpm`, Arch packages and the tarball system install)
+include:
 
-### The window does not open or graphics initialization fails
+- `/usr/libexec/portalis/portalis-helper` (mode 0755), launched by `pkexec`
+  through the `io.github.md2sa.portalis.helper` polkit action.
+- `/usr/libexec/portalis/portalis-privilege-setup` (mode 0755), launched by
+  `pkexec` through the `io.github.md2sa.portalis.privilege-setup` action. It
+  only removes an old `/etc/sudoers.d/portalis-<user>` rule and cannot create
+  rules.
+- `/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy` (mode 0644),
+  which defines both actions. The helper action has `allow_active=yes`.
 
-- Run the app inside the graphical session, not from a TTY or an SSH shell.
-  Verify that `WAYLAND_DISPLAY` or `DISPLAY` is set.
-- GPUI renders through Vulkan. Install the Vulkan loader and the driver for your
-  GPU (Mesa `vulkan-radeon`/`vulkan-intel`, `mesa-vulkan-drivers`, or the
-  NVIDIA driver). `vulkaninfo` from `vulkan-tools` helps confirm the driver
-  works.
-- On a compositor-specific Wayland problem, log into an X11/XWayland session
-  and try again. Report the session type, GPU, distribution and driver with any
-  bug.
-- A black or empty window usually indicates a driver or compositor problem;
-  updating the GPU driver or switching session type is the first check.
+In an active local session polkit lets the helper start and stop the VPN with no
+password prompt. The helper only runs the `gpclient` command line built and
+validated by the app. It validates the request JSON, requires an absolute
+target and safe paths, caps the payload size, canonicalizes certificate, key,
+HIP script and VPNC script paths, rejects a VPNC script that is not root-owned
+and not writable by group or others, and runs a custom HIP script with
+`--hip-user` as your normal user rather than root. A control channel on stdin
+stops the tunnel child when the app exits or disconnects.
 
-The application does not load assets from the current directory. Fonts and
-icons are compiled into the binary, so a missing `assets/` folder after copying
-the executable is not the cause.
+Without polkit or `pkexec`, or outside an active local session such as SSH,
+polkit refuses the helper and the app falls back to `sudo` or `doas`. The older
+sudoers rule approach is retired because a `NOPASSWD` rule for `gpclient` let
+any process running as your user pass arbitrary flags such as `--script` to
+`gpclient` as root.
 
-### Connect is disabled with "Install globalprotect or globalprotect-openconnect"
+If an old rule is still installed, Settings > Privileges & diagnostics shows a
+warning and a **Remove old sudo rule** button. It runs
+`pkexec portalis-privilege-setup disable <user>`. Without the packaged helper the
+app prompts for the sudo password once per sudo timestamp.
 
-The engine did not find a backend on `PATH`. Install the free
-`globalprotect-openconnect` package or upstream build, or the official CLI,
-using your distribution's package manager or the vendor package. Confirm the
-expected executables resolve:
+### Tool and adapter overrides
+
+External tools resolve from an explicit absolute-path override, then `PATH`,
+then common system directories. `globalprotect` also searches
+`/opt/paloaltonetworks/globalprotect`. An invalid tool override is reported as
+unavailable rather than silently falling back.
+
+| Tool | Override | Tool | Override |
+|---|---|---|---|
+| `gpclient` | `PORTALIS_TOOL_GPCLIENT` | `gpauth` | `PORTALIS_TOOL_GPAUTH` |
+| `globalprotect` | `PORTALIS_TOOL_GLOBALPROTECT` | `sudo` | `PORTALIS_TOOL_SUDO` |
+| `doas` | `PORTALIS_TOOL_DOAS` | `pkexec` | `PORTALIS_TOOL_PKEXEC` |
+| `systemctl` | `PORTALIS_TOOL_SYSTEMCTL` | `rc-service` | `PORTALIS_TOOL_RC_SERVICE` |
+| `sv` | `PORTALIS_TOOL_SV` | `ip` | `PORTALIS_TOOL_IP` |
+| `pgrep` | `PORTALIS_TOOL_PGREP` | | |
+
+Overrides must be absolute paths to executable files.
+
+Privilege selection uses `PORTALIS_PRIVILEGE=helper|sudo|doas|none`. Without
+it, an installed helper and policy plus `pkexec` are preferred, then a resolved
+`sudo`, then `doas`. `none` disables elevation. `sudo` validates a password with
+`sudo -S -p "" -v` and then runs commands noninteractively with `sudo -n`
+against the resolved absolute target path. `doas` only runs `doas -n` and has
+no in-app password validation.
+
+Service selection uses `PORTALIS_SERVICE_MANAGER=systemd|openrc|runit|none`.
+Systemd uses `systemctl --user` for `gpa.service` and the system manager for
+`gpd.service`. It must reach the user bus. OpenRC and runit are best-effort
+adapters for the system `gpd` service only. An unsupported service is reported
+as unavailable, and a missing or ambiguous status is never reported as Active.
+
+### Linux platform layer
+
+The shared core includes a Linux platform layer under `src/platform/**`. It
+keeps distribution details out of the client and engine and probes capabilities
+at runtime instead of detecting a distribution or package manager.
+
+- Backend operations route through `src/backend/**` (`official`, `gpclient`,
+  `fake`) and the `src/client.rs` compatibility facade, both backed by
+  `src/platform/**`.
+- Connection lifecycle signalling and inspection use platform process control
+  and inspection, with a small procfs stat helper retained for PID-reuse-safe
+  descendant identity tracking.
+- Process inspection reads `/proc`, network probing uses `getifaddrs` and native
+  `libc` signals replace external `kill`. Commands run with Rust-enforced
+  deadlines and process-group cleanup.
+- Lock candidates are `PORTALIS_GPCLIENT_LOCK` when set, `/run/gpclient.lock`,
+  then `/var/run/gpclient.lock`, deduplicated.
+- The capability report (`Platform::capabilities()` and
+  `capability_report()`) lists resolved tools, privilege adapter, service
+  backend, native adapters, lock candidates and config/cache paths.
+
+## Architecture and development
+
+The root package is the shared core library (`portalis-vpn`) and the GPUI
+frontend lives in `crates/gp-gui`.
+
+```text
+Cargo.toml                 # workspace, default-members = ["."]
+src/lib.rs                 # shared modules
+src/config.rs              # profiles, manual connection and config file
+src/engine.rs              # frontend-neutral connection engine
+src/backend/               # official, gpclient and fake backends
+src/connection/            # auth cancellation and child lifecycle
+src/helper/                # root helper protocol and validation
+src/platform/              # Linux adapters for tools, privilege, processes and services
+crates/gp-gui/             # GPUI desktop binary
+  assets/fonts/            # Inter weights and SIL OFL licence
+  assets/icons/            # Lucide SVGs and ISC licence
+  src/main.rs              # window setup, assets, --settings
+  src/home*                # Home, modals, details and connection actions
+  src/settings*            # Settings shell and pages
+  src/servers*             # saved-server list, CRUD and editor
+  src/logs*                # shared log buffer, filters, export and Logs window
+  src/desktop/             # tray, notifications, theme, autostart and passwordless
+  src/worker.rs            # off-thread engine owner
+```
+
+- `default-members = ["."]` keeps `cargo test` from building GPUI unless
+  requested. Check and test the GUI with `cargo check -p portalis` and
+  `cargo test -p portalis`.
+- `ConfigStore` is one GPUI entity shared by Home and Settings. It owns the
+  loaded config, a revision counter and the load notice. Saving goes through
+  the shared `Config::save` with validation before the write.
+- The engine runs on a dedicated `portalis-engine` thread. Views send commands
+  over a channel and receive snapshots and events. The engine never depends on
+  GPUI types.
+- Fonts and icons are embedded with `include_bytes!`, so the binary does not
+  need an asset directory at runtime. Inter is under SIL OFL, Lucide under ISC
+  and GPUI under Apache-2.0.
+- No GP Connect icon, image, font or string is copied into this repository.
+
+Run the checks from the repository root:
 
 ```bash
-command -v gpclient gpauth globalprotect
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-The footer shows which backend and preference are active. If a tool is installed
-outside `PATH` (for example the vendor CLI under
-`/opt/paloaltonetworks/globalprotect`), set its `PORTALIS_TOOL_*` override from
-[Tool and adapter overrides](#tool-and-adapter-overrides), then restart the app.
+## Known notes
 
-### The sudo prompt rejects the password
-
-The prompt validates the password with `sudo`; the account must be allowed to
-run the resolved `gpclient` path for connect/disconnect through sudo. The
-password is not stored, so a wrong entry can simply be retried. Find the path
-first because it can differ by distribution and install method:
-
-```bash
-command -v gpclient
-```
-
-### Connect without a password
-
-Packaged installs (`deb`, `rpm`, Arch packages and the system tarball install)
-include `/usr/libexec/portalis/portalis-helper`, launched through the
-`io.github.md2sa.portalis.helper` polkit action. In an active local session
-polkit lets that helper start and stop the VPN with no password prompt at all.
-The helper only runs the `gpclient` command line that Portalis builds and
-validates; it rejects a VPNC `--script` that is not root-owned and not writable
-by group or others, and it runs HIP scripts as your normal user rather than as
-root.
-
-The old "option A" sudoers setup is retired: a `NOPASSWD` rule for `gpclient`
-let any process running as your user pass arbitrary flags such as
-`--script=/path` to `gpclient` as root, without a password.
-`/usr/libexec/portalis/portalis-privilege-setup` can only remove old rules
-(`disable <user>`); it cannot create one.
-
-If an old `/etc/sudoers.d/portalis-<user>` rule from a previous version is
-still installed, **Settings** › **General** › **Connect without a password**
-shows a warning and a **Remove old sudo rule** button, which runs
-`pkexec portalis-privilege-setup disable <user>`. When the packaged helper is
-not installed, install the Portalis package to connect without a password.
-Without the helper the app prompts for your sudo password once per sudo
-timestamp (typically 15 minutes).
-
-### doas does not work
-
-The app invokes `doas -n` for the resolved `gpclient` path and cannot show a
-`doas` password prompt or validate a cached password. `gpauth` runs as the
-normal user. Configure a passwordless rule for `gpclient`, for example:
-
-```bash
-GPCLIENT="$(command -v gpclient)"
-echo "permit nopass youruser as root cmd $GPCLIENT" | sudo tee -a /etc/doas.conf
-```
-
-This grants the app's user permission to run every `gpclient` subcommand; make
-the rule narrower for your environment. Reload or restart the session if your
-`doas` setup requires it. Use `PORTALIS_PRIVILEGE=doas` to select doas
-explicitly, or `PORTALIS_PRIVILEGE=sudo` to force sudo.
-
-### Settings shows "Config loaded with a warning"
-
-The file could not be read, parsed or migrated cleanly. The app is using
-defaults or a normalized config. For a parse or migration problem it also kept
-a backup. Check `~/.config/portalis/config.toml` and `config.toml.bak`, fix the
-file, then press **Reload**. Prefer editing through Settings to hand-editing
-TOML when possible.
-
-### I need the logs
-
-Open **Logs** from the Home overflow menu for the live buffered engine log with
-pause/follow and copy, or **Load gpclient tail** for the last 40 lines of the
-free backend's client log:
-
-```
-~/.cache/portalis/gpclient.log
-```
-
-`XDG_CACHE_HOME` is respected, so the log can instead live under
-`$XDG_CACHE_HOME/portalis/gpclient.log`. The platform layer resolves a capability
-report and a diagnostics path at `~/.cache/portalis/diagnostics.txt`; the report
-is not yet written by the GUI. Connection Details shows the full error plus the
-same buffered logs. Search and live file tailing are not implemented yet.
+- Desktop integration was smoke-tested on Hyprland with quickshell as the
+  StatusNotifier host. Testing on KDE and GNOME with the AppIndicator extension
+  is still recommended.
+- Network and resume reconnect were tested with simulated events. A real
+  suspend and resume check is still worth running.
+- The export save-dialog fallback on a system without a file-picker service was
+  not tested.
+- The full packaged `packaging/build.sh arch` build and `updpkgsums` depend on a
+  release tag. See [`PACKAGING.md`](PACKAGING.md).
 
 ## Related documentation
 
-- [`README.md`](../README.md) — install and quick start.
-- [`installers/gui/README.md`](../installers/gui/README.md) — desktop installer
-  and uninstall details.
-- [`docs/gpui-migration.md`](gpui-migration.md) — implementation status and
-  remaining work.
-- [`docs/gui-reference.md`](gui-reference.md) — GP Connect information
-  architecture used as the reference.
+- [`../README.md`](../README.md): overview and quick start.
+- [`INSTALL.md`](INSTALL.md): install and uninstall per distribution.
+- [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md): common problems and logs.
+- [`../installers/gui/README.md`](../installers/gui/README.md): source installer
+  details.
+- [`PACKAGING.md`](PACKAGING.md): release artifacts and packaging.

@@ -45,7 +45,9 @@ priority = "optional"
 # $auto: libc6, libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0 (linked).
 # Vulkan and the Wayland client library are loaded at runtime by GPUI.
 depends = "$auto, libvulkan1, libwayland-client0"
-recommends = "mesa-vulkan-drivers | vulkan-icd, fontconfig, sudo | doas"
+# pkexec/polkit is what makes passwordless connect work. Older Debian/Ubuntu
+# releases ship pkexec in policykit-1. sudo/doas is kept for the fallback.
+recommends = "pkexec | policykit-1, sudo | doas, mesa-vulkan-drivers | vulkan-icd, fontconfig"
 suggests = "globalprotect-openconnect, libegl1"
 assets = [
     ["target/release/portalis", "usr/bin/", "755"],
@@ -101,4 +103,7 @@ assets = [
 "libwayland-client.so.0()(64bit)" = "*"
 
 [package.metadata.generate-rpm.recommends]
+polkit = "*"
+sudo = "*"
+doas = "*"
 fontconfig = "*"

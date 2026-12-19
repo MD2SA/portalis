@@ -23,15 +23,16 @@ depends=(
   'libxcb'
   'libxkbcommon'
   'libxkbcommon-x11'
+  'polkit'
   'vulkan-icd-loader'
   'wayland'
 )
 makedepends=('cargo' 'git' 'pkgconf')
 optdepends=(
-  'globalprotect-openconnect: free backend (gpclient and gpauth)'
+  'globalprotect-openconnect: free backend (gpclient and gpauth, AUR)'
   'vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)'
-  'sudo: elevation for gpclient commands'
-  'doas: alternative elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)'
+  'sudo: fallback elevation when the polkit helper is unavailable'
+  'doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)'
 )
 provides=("$_pkgname")
 conflicts=("$_pkgname")

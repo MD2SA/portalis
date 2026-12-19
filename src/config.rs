@@ -1050,10 +1050,8 @@ impl Config {
         };
         if host.is_empty() {
             return Err(match mode {
-                ConnectMode::Portal => "portal is empty. Press 'p' to configure it".to_string(),
-                ConnectMode::Gateway => {
-                    "gateway is empty. Press 'g' to configure it or pass --gateway".to_string()
-                }
+                ConnectMode::Portal => "Portal is empty. Set it in Settings.".to_string(),
+                ConnectMode::Gateway => "Gateway is empty. Set it in Settings.".to_string(),
             });
         }
         let options = self.options();

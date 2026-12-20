@@ -1,34 +1,108 @@
 use super::*;
-use crate::desktop::update_check::CheckResult;
+use crate::desktop::update_check::{CheckResult, ReleaseInfo};
+use crate::desktop::update_install::State as UpdateState;
+
+fn update_install_button(
+    id: &'static str,
+    label: String,
+    release: ReleaseInfo,
+    cx: &mut Context<SettingsView>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent())
+        .text_size(px(11.5))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(theme::white())
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::accent_hover()))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            crate::desktop::start_update(cx, release.clone());
+        }))
+        .child(label)
+}
+
+fn release_link_button(id: &'static str, release: &ReleaseInfo) -> Stateful<Div> {
+    let url = release.url.clone();
+    ui::link_button(
+        id,
+        "icons/external-link.svg",
+        "Release notes",
+        move |_, _, cx| {
+            cx.open_url(&url);
+        },
+    )
+}
+
+fn update_actions(release: &ReleaseInfo, label: String, cx: &mut Context<SettingsView>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(release_link_button("about-update-release", release))
+        .child(update_install_button(
+            "about-update-install",
+            label,
+            release.clone(),
+            cx,
+        ))
+}
 
 fn update_control(cx: &mut Context<SettingsView>) -> gpui::AnyElement {
+    match crate::desktop::update_install_state(cx) {
+        UpdateState::Running { stage, .. } => {
+            return update_status(stage.label(), theme::accent()).into_any_element();
+        }
+        UpdateState::Installed { version } => {
+            return div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(2.0))
+                .child(update_status("Restart to finish", theme::success()))
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(theme::muted())
+                        .child(format!("v{version} is installed")),
+                )
+                .into_any_element();
+        }
+        UpdateState::Failed { version, message } => {
+            let snapshot = crate::desktop::update_snapshot(cx);
+            let release = match snapshot.result {
+                Some(CheckResult::Available(release)) => Some(release),
+                _ => None,
+            };
+            let mut body = div().flex().flex_col().items_end().gap(px(6.0)).child(
+                div()
+                    .max_w(px(320.0))
+                    .text_size(px(10.5))
+                    .line_height(px(14.0))
+                    .text_color(theme::error())
+                    .child(format!("Update to {version} failed: {message}")),
+            );
+            if let Some(release) = release {
+                body = body.child(update_actions(&release, "Retry".to_string(), cx));
+            }
+            return body.into_any_element();
+        }
+        UpdateState::Idle => {}
+    }
     if !crate::desktop::prefs(cx).check_for_updates {
         return ui::read_only_value("Update checks are off", 220.0).into_any_element();
     }
     let snapshot = crate::desktop::update_snapshot(cx);
     match snapshot.result {
         Some(CheckResult::Available(release)) => {
-            let url = release.url.clone();
-            div()
-                .id("about-update-release")
-                .h(px(28.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::bg())
-                .text_size(px(11.5))
-                .text_color(theme::text())
-                .cursor_pointer()
-                .hover(|this| this.bg(theme::surface_raised()))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.open_url(&url);
-                }))
-                .child(ui::icon("icons/external-link.svg", 12.0, theme::muted()))
-                .child(format!("Version {} available", release.version))
+            update_actions(&release, format!("Update to {}", release.version), cx)
                 .into_any_element()
         }
         Some(CheckResult::UpToDate { .. }) => {
@@ -39,7 +113,7 @@ fn update_control(cx: &mut Context<SettingsView>) -> gpui::AnyElement {
     }
 }
 
-fn update_status(label: &'static str, color: Hsla) -> Div {
+fn update_status(label: impl Into<gpui::SharedString>, color: Hsla) -> Div {
     div()
         .flex()
         .items_center()
@@ -48,7 +122,7 @@ fn update_status(label: &'static str, color: Hsla) -> Div {
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme::text())
         .child(ui::dot(5.0, color))
-        .child(label)
+        .child(label.into())
 }
 
 impl SettingsView {
@@ -170,7 +244,7 @@ fn identity_section(cx: &mut Context<SettingsView>) -> Div {
             .into_any_element(),
             ui::setting_row(
                 "Updates",
-                "Checked quietly once a day on GitHub.",
+                "Checked quietly once a day on GitHub. New versions install from here.",
                 update_control(cx),
                 false,
             )

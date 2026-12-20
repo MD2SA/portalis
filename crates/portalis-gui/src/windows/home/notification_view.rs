@@ -211,75 +211,136 @@ impl HomeView {
         }
     }
 
-    pub(super) fn update_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let release = crate::desktop::available_update(cx)?;
-        let url = release.url.clone();
-        let version = release.version.to_string();
-        let dismiss_version = version.clone();
+    fn update_banner() -> Stateful<Div> {
+        div()
+            .id("home-update-notice")
+            .mt(px(6.0))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::accent_line())
+            .bg(theme::surface())
+            .px(px(9.0))
+            .py(px(6.0))
+    }
 
-        Some(
-            div()
-                .id("home-update-notice")
-                .mt(px(6.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::accent_line())
-                .bg(theme::surface())
-                .px(px(9.0))
-                .py(px(6.0))
-                .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .truncate()
-                        .text_size(px(10.0))
-                        .line_height(px(13.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .child(format!("Portalis {version} is available.")),
+    fn update_text(text: impl Into<gpui::SharedString>, color: Hsla) -> Div {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .truncate()
+            .text_size(px(10.0))
+            .line_height(px(13.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(color)
+            .child(text.into())
+    }
+
+    pub(super) fn update_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        use crate::desktop::update_install::State as UpdateState;
+
+        match crate::desktop::update_install_state(cx) {
+            UpdateState::Running { stage, .. } => Some(
+                Self::update_banner()
+                    .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
+                    .child(Self::update_text(stage.label(), theme::text())),
+            ),
+            UpdateState::Installed { .. } => Some(
+                Self::update_banner()
+                    .child(ui::icon("icons/check.svg", 12.0, theme::success()))
+                    .child(Self::update_text(
+                        "Restart portalis to finish the update.",
+                        theme::text(),
+                    )),
+            ),
+            UpdateState::Failed { version, message } => Some(
+                Self::update_banner()
+                    .child(ui::icon("icons/info.svg", 12.0, theme::error()))
+                    .child(Self::update_text(
+                        format!("Update to {version} failed: {message}"),
+                        theme::error(),
+                    ))
+                    .child(
+                        div()
+                            .id("home-update-details")
+                            .flex_none()
+                            .h(px(20.0))
+                            .px(px(6.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(5.0))
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::accent())
+                            .cursor_pointer()
+                            .hover(|this| this.bg(theme::surface_raised()))
+                            .child("Details")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_overlays();
+                                crate::open_settings_at(
+                                    cx,
+                                    this.store.clone(),
+                                    crate::SettingsSection::About,
+                                );
+                                cx.notify();
+                            })),
+                    ),
+            ),
+            UpdateState::Idle => {
+                let release = crate::desktop::available_update(cx)?;
+                let version = release.version.to_string();
+                let install_release = release.clone();
+                let dismiss_version = version.clone();
+                Some(
+                    Self::update_banner()
+                        .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
+                        .child(Self::update_text(
+                            format!("Portalis {version} is available."),
+                            theme::text(),
+                        ))
+                        .child(
+                            div()
+                                .id("home-update-install")
+                                .flex_none()
+                                .h(px(20.0))
+                                .px(px(6.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(5.0))
+                                .bg(theme::accent())
+                                .text_size(px(9.5))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme::white())
+                                .cursor_pointer()
+                                .hover(|this| this.bg(theme::accent_hover()))
+                                .child("Update")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    crate::desktop::start_update(cx, install_release.clone());
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("home-update-dismiss")
+                                .flex_none()
+                                .size(px(20.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(5.0))
+                                .cursor_pointer()
+                                .hover(|this| this.bg(theme::surface_raised()))
+                                .child(ui::icon("icons/x.svg", 11.0, theme::muted()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    crate::desktop::dismiss_update(cx, &dismiss_version);
+                                    this.notification_copied = false;
+                                    cx.notify();
+                                })),
+                        ),
                 )
-                .child(
-                    div()
-                        .id("home-update-view")
-                        .flex_none()
-                        .h(px(20.0))
-                        .px(px(6.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(5.0))
-                        .text_size(px(9.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::accent())
-                        .cursor_pointer()
-                        .hover(|this| this.bg(theme::surface_raised()))
-                        .child("View release")
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.open_url(&url);
-                        })),
-                )
-                .child(
-                    div()
-                        .id("home-update-dismiss")
-                        .flex_none()
-                        .size(px(20.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.0))
-                        .cursor_pointer()
-                        .hover(|this| this.bg(theme::surface_raised()))
-                        .child(ui::icon("icons/x.svg", 11.0, theme::muted()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            crate::desktop::dismiss_update(cx, &dismiss_version);
-                            this.notification_copied = false;
-                            cx.notify();
-                        })),
-                ),
-        )
+            }
+        }
     }
 }

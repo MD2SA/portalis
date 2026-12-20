@@ -5,6 +5,7 @@ pub(crate) mod portal;
 pub(crate) mod prefs;
 pub(crate) mod tray;
 pub(crate) mod update_check;
+pub(crate) mod update_install;
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
@@ -39,6 +40,7 @@ struct Desktop {
     last_model: Option<TrayModel>,
     launch_connect: Option<std::time::Instant>,
     update: Checker,
+    update_install: update_install::Updater,
 }
 
 impl Global for Desktop {}
@@ -89,6 +91,7 @@ pub(crate) fn init(
         last_model: None,
         launch_connect,
         update: Checker::new(),
+        update_install: update_install::Updater::new(),
     });
 
     cx.observe(&store, |_, cx| publish_from_home(cx)).detach();
@@ -164,6 +167,7 @@ fn pump(cx: &mut App) {
     }
 
     poll_update_check(cx);
+    poll_update_install(cx);
     maybe_start_update_check(cx);
 }
 
@@ -255,9 +259,41 @@ pub(crate) fn update_snapshot(cx: &App) -> update_check::Snapshot {
         .unwrap_or_default()
 }
 
+pub(crate) fn update_install_state(cx: &App) -> update_install::State {
+    cx.try_global::<Desktop>()
+        .map(|desktop| desktop.update_install.snapshot())
+        .unwrap_or_default()
+}
+
+pub(crate) fn start_update(cx: &mut App, release: update_check::ReleaseInfo) {
+    if !cx.has_global::<Desktop>() {
+        return;
+    }
+    let home = home(cx);
+    let vpn_active = cx.global::<Desktop>().launch_connect.is_some() || home.read(cx).vpn_active();
+    let version = release.version;
+    let result = if vpn_active {
+        Err("Disconnect the VPN before updating.".to_string())
+    } else {
+        cx.global_mut::<Desktop>().update_install.start(version)
+    };
+    if let Err(error) = result {
+        cx.global_mut::<Desktop>()
+            .update_install
+            .fail(version, error);
+    }
+    notify_update_changed(cx);
+}
+
 pub(crate) fn available_update(cx: &App) -> Option<update_check::ReleaseInfo> {
     let prefs = prefs(cx);
     if !prefs.check_for_updates {
+        return None;
+    }
+    if matches!(
+        update_install_state(cx),
+        update_install::State::Installed { .. }
+    ) {
         return None;
     }
     let snapshot = update_snapshot(cx);
@@ -326,6 +362,33 @@ fn poll_update_check(cx: &mut App) {
             app_log(cx, LogLevel::Warn, format!("Update check failed: {error}"));
         }
         notify_update_changed(cx);
+    }
+}
+
+fn poll_update_install(cx: &mut App) {
+    if !cx.has_global::<Desktop>() {
+        return;
+    }
+    let poll = cx.global_mut::<Desktop>().update_install.poll();
+    match poll {
+        update_install::Poll::Unchanged => {}
+        update_install::Poll::Progress => notify_update_changed(cx),
+        update_install::Poll::Installed(version) => {
+            app_log(
+                cx,
+                LogLevel::Info,
+                format!("Installed portalis {version}. Restart to finish."),
+            );
+            notify_update_changed(cx);
+        }
+        update_install::Poll::Failed { version, message } => {
+            app_log(
+                cx,
+                LogLevel::Warn,
+                format!("Update to {version} failed: {message}"),
+            );
+            notify_update_changed(cx);
+        }
     }
 }
 

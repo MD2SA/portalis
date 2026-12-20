@@ -79,6 +79,7 @@ worker thread.
   - `desktop/prefs.rs`: desktop preference storage.
   - `desktop/tray.rs`: StatusNotifier tray icon and menu.
   - `desktop/update_check.rs`: daily GitHub release check through `curl`.
+  - `desktop/update_install.rs`: in-app update download, checksum verification and package or tarball install.
 
 ## portalis-helper
 

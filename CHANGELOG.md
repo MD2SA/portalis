@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- In-app updates from Settings › About and the Home update notice. The app downloads the release asset for its install method, verifies it against `SHA256SUMS` and installs it with the system package manager or release installer.
+
 ## [0.2.0] - 2026-12-20
 
 ### Changed

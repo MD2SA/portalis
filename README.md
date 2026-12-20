@@ -56,15 +56,43 @@ GlobalProtect backend. Packages pull in everything else. The
 for passwordless connect.
 
 **1. Install Portalis** from the
-[latest release](https://github.com/MD2SA/portalis/releases/latest).
+[latest release](https://github.com/MD2SA/portalis/releases/latest):
+
+```bash
+curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash
+```
+
+The installer detects Debian, Ubuntu and Mint (`apt-get`), Fedora, RHEL and
+Rocky (`dnf`), openSUSE (`zypper`), Arch (`pacman`) and other glibc
+distributions, verifies the release checksum and installs the matching `.deb`,
+`.rpm`, `.pkg.tar.zst` or portable tarball. Download `install.sh` and read it
+first if you prefer not to run it directly.
+
+<details>
+<summary>Manual package install</summary>
 
 | Distribution | Command |
 |---|---|
 | Debian, Ubuntu, Mint | `sudo apt install ./portalis_*_amd64.deb` |
 | Fedora, RHEL, Rocky | `sudo dnf install ./portalis-*.x86_64.rpm` |
 | openSUSE | `sudo zypper install ./portalis-*.x86_64.rpm` |
-| Arch, Manjaro, EndeavourOS | `yay -S portalis` |
+| Arch, Manjaro, EndeavourOS | `sudo pacman -U portalis-*.pkg.tar.zst` |
 | Any other glibc distribution | extract the tarball and run `sudo ./install.sh` |
+
+</details>
+
+AUR PKGBUILDs are prepared in [`packaging/aur/`](packaging/aur/), but the AUR
+packages are not published yet. Use the release `.pkg.tar.zst`, the local
+PKGBUILD or the installer until then.
+
+To uninstall later:
+
+```bash
+curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash -s -- --uninstall
+```
+
+This removes the package through the system package manager and leaves
+`~/.config/portalis` and `~/.cache/portalis` untouched.
 
 **2. Install a backend.** Most people use the free one:
 
@@ -150,16 +178,13 @@ cargo build --release -p portalis
 ```
 
 You need a recent stable Rust toolchain and the GPUI system libraries listed in
-the [user guide](docs/gpui.md#requirements). Before opening a pull request,
-run:
+the [user guide](docs/gpui.md#requirements).
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+## Contributing
 
-Project conventions are in [AGENTS.md](AGENTS.md).
+Contributions are welcome. Branch from `develop` and open pull requests against
+it. [CONTRIBUTING.md](CONTRIBUTING.md) explains the checks, the review and the
+project conventions.
 
 ## License
 

@@ -13,7 +13,7 @@ Use the package names below and do not mix different upstream versions.
 
 ## Requirements
 
-The `.deb`, `.rpm` and AUR packages pull in the required libraries and
+The `.deb`, `.rpm` and Arch packages pull in the required libraries and
 recommend the optional tools. The tarball installs none of them.
 
 | Requirement | Used for | Needed |
@@ -30,6 +30,31 @@ recommend the optional tools. The tarball installs none of them.
 
 The backend is never installed for you. The sections below show how to get it
 on each distribution.
+
+## Quick install
+
+On x86_64 glibc Linux, the release installer selects the right package for
+your package manager, verifies the release checksum and installs it:
+
+```bash
+curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash
+```
+
+It uses `.deb` with `apt-get`, `.rpm` with `dnf` or `zypper`, `.pkg.tar.zst`
+with `pacman` on Arch, and the portable tarball on other glibc distributions.
+Download the script from the release page first if you want to inspect it
+before running it with root.
+
+To uninstall with the same script:
+
+```bash
+curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash -s -- --uninstall
+```
+
+It removes `portalis` or `portalis-git` through the system package manager, or
+a system-wide tarball install through the tarball's own `install.sh`. It leaves
+`~/.config/portalis` and `~/.cache/portalis` untouched. For a manual
+uninstall per distribution see the sections below.
 
 ## Debian, Ubuntu and Mint
 
@@ -144,12 +169,26 @@ Remove `globalprotect-openconnect` with
 
 ## Arch, Manjaro and EndeavourOS
 
-Portalis is available from the AUR as `portalis` and `portalis-git`. Build and
-install either one with an AUR helper:
+The GitHub release includes an Arch package built in an Arch Linux container.
+Install it with `pacman`:
 
 ```bash
-yay -S portalis
+sudo pacman -U portalis-*.pkg.tar.zst
 ```
+
+The AUR packages `portalis` and `portalis-git` are prepared in
+[`packaging/aur/`](../packaging/aur/) but are not published on the AUR yet.
+To build the AUR `portalis` package locally from a checkout instead:
+
+```bash
+git clone https://github.com/MD2SA/portalis.git
+cd portalis/packaging/aur/portalis
+makepkg -si
+```
+
+After the AUR packages are uploaded, `yay -S portalis` and
+`yay -S portalis-git` become available; the upload steps are in
+[`packaging/aur/README.md`](../packaging/aur/README.md).
 
 Install `gpclient` and `gpauth` with the package name
 `globalprotect-openconnect` from the AUR, a configured repository, or the
@@ -166,13 +205,15 @@ command -v gpclient gpauth
 ```
 
 Install the official CLI instead if your organisation provides the vendor
-package. Uninstall Portalis with:
+package. Uninstall a packaged Portalis install with:
 
 ```bash
 sudo pacman -R portalis
 ```
 
-Use `portalis-git` in place of `portalis` if you installed that package. Remove
+Use `sudo pacman -R portalis-git` if you installed that package later from the
+AUR. If you used the portable tarball, uninstall it from the extracted tarball
+with `sudo ./install.sh --uninstall` as described below. Remove
 `globalprotect-openconnect` with `sudo pacman -R globalprotect-openconnect` if
 you no longer need the backend.
 

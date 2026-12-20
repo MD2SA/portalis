@@ -1,23 +1,24 @@
 # Maintainer: MD2SA <https://github.com/MD2SA>
 #
-# VCS PKGBUILD (AUR: portalis-git): builds the portalis GPUI desktop app (binary
-# `portalis`) from the latest commit on main. For the AUR, copy this file to a
-# repository named portalis-git as `PKGBUILD` and regenerate .SRCINFO with
-# `makepkg --printsrcinfo > .SRCINFO`. See docs/PACKAGING.md.
+# Release PKGBUILD for the AUR package `portalis`: builds the portalis GPUI
+# desktop app (binary `portalis`) from a tagged source tarball. Before
+# publishing, bump pkgver, reset pkgrel=1, run `updpkgsums` and regenerate
+# .SRCINFO with `makepkg --printsrcinfo > .SRCINFO`. See docs/PACKAGING.md.
 
-pkgname=portalis-git
-_pkgname=portalis
-pkgver=0.1.0.r0.g0000000
+pkgname=portalis
+pkgver=0.1.1
 pkgrel=1
-pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect, git version)'
+pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)'
 arch=('x86_64')
 url='https://github.com/MD2SA/portalis'
 # The app is MIT; the binary embeds Inter (OFL-1.1) and Lucide icons (ISC).
 license=('MIT' 'OFL-1.1' 'ISC')
 # Linked directly (glibc, gcc-libs) or loaded at runtime by GPUI (the rest).
 depends=(
+  'bash'
   'gcc-libs'
   'glibc'
+  'hicolor-icon-theme'
   'fontconfig'
   'freetype2'
   'libxcb'
@@ -27,7 +28,7 @@ depends=(
   'vulkan-icd-loader'
   'wayland'
 )
-makedepends=('cargo' 'git' 'pkgconf')
+makedepends=('cargo' 'pkgconf')
 optdepends=(
   'globalprotect-openconnect: free backend (gpclient and gpauth, AUR)'
   'vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)'
@@ -36,30 +37,18 @@ optdepends=(
   'curl: check for new releases'
   'glib2: detect sleep and resume (gdbus)'
 )
-provides=("$_pkgname")
-conflicts=("$_pkgname")
-options=('!lto')
-source=("$_pkgname::git+$url.git")
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
-pkgver() {
-  cd "$_pkgname"
-  local desc
-  if desc="$(git describe --long --tags --abbrev=7 2>/dev/null)"; then
-    printf '%s\n' "$desc" | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
-  else
-    printf 'r%s.g%s\n' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
-  fi
-}
-
 prepare() {
-  cd "$_pkgname"
+  cd "portalis-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$_pkgname"
+  cd "portalis-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release -p portalis
@@ -67,14 +56,14 @@ build() {
 }
 
 check() {
-  cd "$_pkgname"
+  cd "portalis-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo test --frozen --release --lib
 }
 
 package() {
-  cd "$_pkgname"
+  cd "portalis-$pkgver"
   install -Dm755 target/release/portalis -t "$pkgdir/usr/bin/"
   install -Dm755 target/release/portalis-helper -t "$pkgdir/usr/libexec/portalis/"
   install -Dm755 installers/gui/portalis-privilege-setup -t "$pkgdir/usr/libexec/portalis/"

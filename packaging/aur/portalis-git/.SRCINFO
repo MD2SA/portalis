@@ -1,0 +1,38 @@
+pkgbase = portalis-git
+	pkgdesc = Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect, git version)
+	pkgver = 0.1.0.r10.gcf3e53d
+	pkgrel = 1
+	url = https://github.com/MD2SA/portalis
+	arch = x86_64
+	license = MIT
+	license = OFL-1.1
+	license = ISC
+	makedepends = cargo
+	makedepends = git
+	makedepends = pkgconf
+	depends = bash
+	depends = gcc-libs
+	depends = glibc
+	depends = hicolor-icon-theme
+	depends = fontconfig
+	depends = freetype2
+	depends = libxcb
+	depends = libxkbcommon
+	depends = libxkbcommon-x11
+	depends = polkit
+	depends = vulkan-icd-loader
+	depends = wayland
+	optdepends = globalprotect-openconnect: free backend (gpclient and gpauth, AUR)
+	optdepends = vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)
+	optdepends = sudo: fallback elevation when the polkit helper is unavailable
+	optdepends = doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)
+	optdepends = curl: check for new releases
+	optdepends = glib2: detect sleep and resume (gdbus)
+	provides = portalis
+	conflicts = portalis
+	options = !lto
+	options = !debug
+	source = portalis::git+https://github.com/MD2SA/portalis.git#branch=develop
+	sha256sums = SKIP
+
+pkgname = portalis-git

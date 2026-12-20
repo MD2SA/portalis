@@ -1,13 +1,12 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
+    branches: [develop, main]
   workflow_dispatch:
-  schedule:
-    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -36,7 +35,7 @@ jobs:
       - run: cargo test --workspace
 
   packages:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -49,6 +48,8 @@ jobs:
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/target/packages:/out" \
             -e CARGO_TARGET_DIR=/tmp/target localhost/portalis-packaging-builder \
             bash /src/packaging/build-artifacts.sh /out
+      - name: Build Arch package (Arch Linux container)
+        run: CONTAINER_RUNTIME=docker packaging/build.sh arch
       - name: Install tests across the distribution matrix
         id: matrix
         run: CONTAINER_RUNTIME=docker packaging/build.sh test

@@ -66,7 +66,14 @@ Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpcl
 - No semicolons and no em dashes in UI text, errors or logs.
 - Name UI places the way the app shows them, e.g. "Settings › Servers".
 
+## Branches
+
+- Do daily work on `develop`. Base new branches and worktrees on `develop`.
+- Pull requests to `develop` must be up to date with it and pass the `portalis` check (fmt, Clippy, tests). They merge by squash or rebase.
+- A release is a pull request from `develop` to `main`. It runs the full CI with the install matrix and merges with a merge commit. Tag the release on that merge commit.
+
 ## Commits
 
-- One logical change per commit. Message in imperative mood.
-- End with the co-author line given by the session, if any.
+- One logical change per commit.
+- Follow Conventional Commits for commit messages and pull request titles: `type(scope): imperative summary`, using types such as `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `ci`, `build` or `chore`. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
+- Never add `Co-Authored-By` or other AI attribution lines.

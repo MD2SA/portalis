@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.1.1] - 2026-12-20
+
+### Added
+
+- Universal release installer `install.sh` that selects `.deb`, `.rpm`, Arch `.pkg.tar.zst` or the portable tarball and verifies the release `SHA256SUMS`.
+- Universal installer `--uninstall` for package and system tarball installs, leaving user configuration and caches untouched.
+- Arch Linux `.pkg.tar.zst` release artifact built in an Arch Linux container.
+- Prepared AUR PKGBUILDs for `portalis` and `portalis-git`.
+- Contributing guide, pull request template and documented branch workflow and repository rulesets.
+
+### Changed
+
+- Debian and RPM packages recommend `curl` and `gdbus` for release checks and reconnect after sleep.
+- Reworked README, user guide and packaging, installation and testing documentation.
+
 ## [0.1.0] - 2026-12-19
 
 First release of the GPUI desktop app.

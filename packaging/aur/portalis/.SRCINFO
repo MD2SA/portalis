@@ -30,6 +30,6 @@ pkgbase = portalis
 	options = !lto
 	options = !debug
 	source = portalis-0.2.0.tar.gz::https://github.com/MD2SA/portalis/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = fdd679f930d610e2fb5b939a481f1a39fdda107cf642197263eef5b6699ab2ed
 
 pkgname = portalis

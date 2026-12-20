@@ -39,7 +39,7 @@ optdepends=(
 )
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('fdd679f930d610e2fb5b939a481f1a39fdda107cf642197263eef5b6699ab2ed')
 
 prepare() {
   cd "portalis-$pkgver"

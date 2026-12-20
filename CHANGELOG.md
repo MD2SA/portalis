@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+### Changed
+
+- Home opens at `300x420` and is resizable. Its controls keep a fixed `268x400` layout anchored to the bottom center, so extra space stays above and to the sides.
+- Compacted the Home controls, server address field, footer and modals.
+- Restyled the round Home connect control with a single ring, a larger power icon and no blue dot.
+
+### Fixed
+
+- Quitting while a `gpauth` sign-in is active now stops the `gpauth` process.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

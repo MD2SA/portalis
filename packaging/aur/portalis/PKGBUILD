@@ -6,7 +6,7 @@
 # .SRCINFO with `makepkg --printsrcinfo > .SRCINFO`. See docs/PACKAGING.md.
 
 pkgname=portalis
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)'
 arch=('x86_64')
@@ -39,7 +39,7 @@ optdepends=(
 )
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1991273e48851a476d8c68103f2dd22782250b99874f65a27fec0d5bbc78a9b8')
+sha256sums=('SKIP')
 
 prepare() {
   cd "portalis-$pkgver"

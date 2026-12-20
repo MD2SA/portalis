@@ -12,12 +12,11 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::config_store::ConfigStore;
+use crate::windows::home::layout::{HOME_HEIGHT, HOME_MIN_HEIGHT, HOME_MIN_WIDTH, HOME_WIDTH};
 use crate::windows::home::HomeView;
 use crate::windows::logs::{LogStore, LogsView};
 use crate::windows::settings::{SettingsSection, SettingsView};
 
-const HOME_WIDTH: f32 = 360.0;
-const HOME_HEIGHT: f32 = 500.0;
 const SETTINGS_WIDTH: f32 = 1150.0;
 const SETTINGS_HEIGHT: f32 = 860.0;
 const LOGS_WIDTH: f32 = 900.0;
@@ -74,10 +73,10 @@ pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
         cx,
         HOME_WIDTH,
         HOME_HEIGHT,
-        HOME_WIDTH,
-        HOME_HEIGHT,
+        HOME_MIN_WIDTH,
+        HOME_MIN_HEIGHT,
         "portalis",
-        false,
+        true,
     );
     let task = cx.open_window(options, move |window, cx| {
         let close_view = home.downgrade();

@@ -98,7 +98,9 @@ Connection details and quit confirmation are sheets over Home.
 
 ### Home
 
-Home is a fixed 360x500 window and the normal entry point.
+Home opens at 300x420 and is resizable, with a minimum size of 300x420. Its
+controls keep a fixed 268x400 layout anchored to the bottom center, so extra
+space stays above and to the sides. Modals and sheets adapt to the window size.
 
 - The header has a gear button that opens Settings and a star button that opens
   the GitHub repository.

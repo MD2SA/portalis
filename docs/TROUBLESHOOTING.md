@@ -46,7 +46,7 @@ directly.
 The free backend uses `gpauth` to open the browser. Open the affected server in
 **Settings › Servers**, then the **Authentication** tab, and check the
 **Browser** setting. Try **System default**, **Chrome** or **Firefox** instead
-of **Automatic**.
+of **Automatic**. If no browser is installed, choose **Built-in window**.
 
 Make sure the app runs inside your graphical desktop session with a working
 default browser. Check that a browser is installed and that the desktop knows

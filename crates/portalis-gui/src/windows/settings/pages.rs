@@ -459,6 +459,7 @@ impl SettingsView {
                             (AuthBrowser::Default, AuthBrowser::Default.label()),
                             (AuthBrowser::Chrome, AuthBrowser::Chrome.label()),
                             (AuthBrowser::Firefox, AuthBrowser::Firefox.label()),
+                            (AuthBrowser::Embedded, AuthBrowser::Embedded.label()),
                         ],
                         self.form.browser,
                         |this, browser| this.form.browser = browser,

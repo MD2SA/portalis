@@ -4,7 +4,7 @@ pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
     let mut args = vec![target.host.trim().to_string()];
     if target.options.browser == AuthBrowser::Auto {
         args.push("--browser".to_string());
-    } else {
+    } else if target.options.browser != AuthBrowser::Embedded {
         args.push(format!("--browser={}", target.options.browser.as_arg()));
     }
     if target.mode == ConnectMode::Gateway {
@@ -128,8 +128,7 @@ pub(crate) fn gpclient_connect_args_for(
     }
     match target.mode {
         ConnectMode::Portal => {
-            // Reuse gpauth's external browser so a second SAML login sees its SSO session.
-            if !password_auth {
+            if !password_auth && options.browser != AuthBrowser::Embedded {
                 args.push(format!("--browser={}", options.browser.as_arg()));
             }
             let gateway = options.selected_gateway.trim();
@@ -195,7 +194,7 @@ pub(crate) fn gpclient_connect_args_for(
         // `--browser` takes an optional value, so place it after the server or clap eats the host.
         if options.browser == AuthBrowser::Auto {
             args.push("--browser".to_string());
-        } else {
+        } else if options.browser != AuthBrowser::Embedded {
             args.push(format!("--browser={}", options.browser.as_arg()));
         }
     }

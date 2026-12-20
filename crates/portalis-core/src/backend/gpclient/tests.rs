@@ -331,6 +331,35 @@ fn password_auth_uses_passwd_on_stdin_without_browser() {
 }
 
 #[test]
+fn embedded_browser_omits_browser_flag() {
+    let mut portal = target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux);
+    portal.options.browser = AuthBrowser::Embedded;
+    assert_eq!(
+        gpclient_connect_args_for(&portal, None),
+        vec![
+            "connect",
+            "--cookie-on-stdin",
+            "--auto-gateway",
+            "vpn.example.com"
+        ]
+    );
+    assert_eq!(gpauth_args(&portal), vec!["vpn.example.com"]);
+
+    let mut gateway = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+    gateway.options.browser = AuthBrowser::Embedded;
+    assert_eq!(
+        gpclient_connect_args_for(&gateway, None),
+        vec![
+            "connect",
+            "--cookie-on-stdin",
+            "--as-gateway",
+            "gw.example.com"
+        ]
+    );
+    assert_eq!(gpauth_args(&gateway), vec!["gw.example.com", "--gateway"]);
+}
+
+#[test]
 fn firefox_browser_and_openssl_fix_are_plumbed() {
     let mut direct = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
     direct.options.browser = AuthBrowser::Firefox;

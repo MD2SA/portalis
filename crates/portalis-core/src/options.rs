@@ -149,10 +149,17 @@ pub enum AuthBrowser {
     Default,
     Chrome,
     Firefox,
+    Embedded,
 }
 
 impl AuthBrowser {
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Default, Self::Chrome, Self::Firefox];
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Default,
+        Self::Chrome,
+        Self::Firefox,
+        Self::Embedded,
+    ];
 
     pub fn as_arg(self) -> &'static str {
         match self {
@@ -160,6 +167,7 @@ impl AuthBrowser {
             Self::Default => "default",
             Self::Chrome => "chrome",
             Self::Firefox => "firefox",
+            Self::Embedded => "embedded",
         }
     }
 
@@ -169,6 +177,7 @@ impl AuthBrowser {
             Self::Default => "System default",
             Self::Chrome => "Chrome",
             Self::Firefox => "Firefox",
+            Self::Embedded => "Built-in window",
         }
     }
 }

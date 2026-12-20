@@ -5,8 +5,8 @@
 # Downloads the release SHA256SUMS first, selects the package for the package
 # manager on this system, verifies the download and installs it with sudo or
 # doas when not already root. Systems without a supported package manager use
-# the portable tarball installer. --uninstall removes a package-based install
-# through the package manager and leaves user configuration and caches alone.
+# the portable tarball installer. --uninstall removes the install through the
+# same route and leaves user configuration and caches alone.
 
 set -eu
 
@@ -32,7 +32,7 @@ Usage:
 
 Options:
   --version X.Y.Z   Install this release instead of the latest one
-  --uninstall       Remove a package-installed portalis or portalis-git
+  --uninstall       Remove a package or system tarball install
   --dry-run         Verify the download and print the command without running it
   -h, --help        Show this help
 
@@ -219,6 +219,20 @@ run_priv() {
     fi
 }
 
+extract_tarball_installer() {
+    extract_dir="$TMP_DIR/extract"
+    mkdir -p "$extract_dir"
+    tar -xzf "$ASSET_PATH" -C "$extract_dir" ||
+        die "failed to extract $ASSET"
+    installer=""
+    for candidate in "$extract_dir"/*/install.sh; do
+        [ -f "$candidate" ] || continue
+        [ -z "$installer" ] || die "multiple install.sh scripts in $ASSET"
+        installer="$candidate"
+    done
+    [ -n "$installer" ] || die "no install.sh found in $ASSET"
+}
+
 install_package() {
     case "$METHOD" in
     deb)
@@ -250,17 +264,7 @@ install_package() {
         fi
         ;;
     tarball)
-        extract_dir="$TMP_DIR/extract"
-        mkdir -p "$extract_dir"
-        tar -xzf "$ASSET_PATH" -C "$extract_dir" ||
-            die "failed to extract $ASSET"
-        installer=""
-        for candidate in "$extract_dir"/*/install.sh; do
-            [ -f "$candidate" ] || continue
-            [ -z "$installer" ] || die "multiple install.sh scripts in $ASSET"
-            installer="$candidate"
-        done
-        [ -n "$installer" ] || die "no install.sh found in $ASSET"
+        extract_tarball_installer
         if [ "$DRY_RUN" -eq 1 ]; then
             log "would run: $(show_command sh "$installer")"
         else
@@ -294,8 +298,11 @@ detect_installed() {
         else
             die "portalis is installed but zypper and dnf are missing. Remove it with rpm -e portalis"
         fi
+    elif [ -e /usr/local/bin/portalis ] || [ -e /usr/libexec/portalis/portalis-helper ]; then
+        PKG_NAME="portable tarball"
+        REMOVE_METHOD="tarball"
     else
-        die "no packaged Portalis install found. Remove a portable tarball with its extracted install.sh --uninstall"
+        die "no Portalis install found. Remove a --user tarball install with its install.sh --user --uninstall"
     fi
 }
 
@@ -329,6 +336,14 @@ uninstall_package() {
             run_priv pacman -R --noconfirm "$PKG_NAME"
         fi
         ;;
+    tarball)
+        extract_tarball_installer
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command sh "$installer" --uninstall)"
+        else
+            run_priv sh "$installer" --uninstall
+        fi
+        ;;
     esac
     if [ "$DRY_RUN" -eq 1 ]; then
         log "dry run complete"
@@ -342,7 +357,11 @@ main() {
     check_platform
     if [ "$UNINSTALL" -eq 1 ]; then
         detect_installed
-        log "found packaged install: $PKG_NAME"
+        log "found install: $PKG_NAME"
+        if [ "$REMOVE_METHOD" = tarball ]; then
+            METHOD="tarball"
+            download_release
+        fi
         resolve_priv
         uninstall_package
         return 0

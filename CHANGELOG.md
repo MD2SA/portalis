@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Universal release installer `install.sh` that selects `.deb`, `.rpm`, Arch `.pkg.tar.zst` or the portable tarball and verifies the release `SHA256SUMS`.
-- Universal installer `--uninstall` for package-based installs, leaving user configuration and caches untouched.
+- Universal installer `--uninstall` for package and system tarball installs, leaving user configuration and caches untouched.
 - Arch Linux `.pkg.tar.zst` release artifact built in an Arch Linux container.
 - Prepared AUR PKGBUILDs for `portalis` and `portalis-git`.
 - Contributing guide, pull request template and documented branch workflow and repository rulesets.

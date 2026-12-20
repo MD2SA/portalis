@@ -45,14 +45,15 @@ with `pacman` on Arch, and the portable tarball on other glibc distributions.
 Download the script from the release page first if you want to inspect it
 before running it with root.
 
-To uninstall a package-based install with the same script:
+To uninstall with the same script:
 
 ```bash
 curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash -s -- --uninstall
 ```
 
-It removes `portalis` or `portalis-git` through the system package manager and
-leaves `~/.config/portalis` and `~/.cache/portalis` untouched. For a manual
+It removes `portalis` or `portalis-git` through the system package manager, or
+a system-wide tarball install through the tarball's own `install.sh`. It leaves
+`~/.config/portalis` and `~/.cache/portalis` untouched. For a manual
 uninstall per distribution see the sections below.
 
 ## Debian, Ubuntu and Mint

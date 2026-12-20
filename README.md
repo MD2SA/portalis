@@ -85,7 +85,7 @@ AUR PKGBUILDs are prepared in [`packaging/aur/`](packaging/aur/), but the AUR
 packages are not published yet. Use the release `.pkg.tar.zst`, the local
 PKGBUILD or the installer until then.
 
-To uninstall a packaged install later:
+To uninstall later:
 
 ```bash
 curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash -s -- --uninstall

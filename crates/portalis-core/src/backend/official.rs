@@ -155,6 +155,7 @@ impl OfficialBackend {
         let spec = SpawnSpec::new(binary)
             .args(args)
             .process_group(true)
+            .terminate_on_parent_death(true)
             .stdin(SpawnStdio::Null)
             .stdout(SpawnStdio::Piped)
             .stderr(SpawnStdio::Piped)

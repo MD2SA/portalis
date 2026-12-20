@@ -13,6 +13,7 @@ impl GpclientBackend {
         let binary = self.resolve_tool(ToolId::Gpauth, "gpauth")?;
         let spec = SpawnSpec::new(binary)
             .args(gpauth_args(target))
+            .terminate_on_parent_death(true)
             .stdin(SpawnStdio::Null)
             .stdout(SpawnStdio::Piped)
             .stderr(SpawnStdio::Piped)

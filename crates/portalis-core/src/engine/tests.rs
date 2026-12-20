@@ -2188,6 +2188,23 @@ fn stop_for_quit_stops_helper_child_without_backend_disconnect() {
 }
 
 #[test]
+fn stop_for_quit_cancels_active_authentication() {
+    let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    let (_epoch, control) = engine.connection.begin_auth();
+    // u32::MAX is rejected by the signal guard, so this only checks the control state.
+    assert!(!control.register_child(u32::MAX));
+    engine.sync_state();
+    engine.take_events();
+
+    engine.stop_for_quit();
+    engine.stop_for_quit();
+
+    assert!(control.is_cancelled());
+    assert_eq!(control.pid(), 0);
+    assert!(gpclient.calls().contains(&FakeCall::DisconnectDetached));
+}
+
+#[test]
 fn stop_for_quit_spawns_detached_disconnect_without_the_helper() {
     for backend in [Backend::Gpclient, Backend::Official] {
         let (mut engine, official, gpclient) = test_engine_with_fakes(backend);

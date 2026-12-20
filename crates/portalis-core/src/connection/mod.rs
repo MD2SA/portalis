@@ -231,7 +231,9 @@ impl Connection {
         self.stop_suppression = None;
         self.last_tunnel = None;
         self.disconnect_started = None;
-        let control = Arc::new(AuthControl::new());
+        let control = Arc::new(AuthControl::with_process_control(Arc::clone(
+            &self.process_control,
+        )));
         control.mark_worker();
         self.phase = Phase::Authenticating {
             control: Arc::clone(&control),
@@ -312,7 +314,9 @@ impl Connection {
         self.stop_suppression = None;
         self.last_tunnel = None;
         self.disconnect_started = None;
-        let control = Arc::new(AuthControl::new());
+        let control = Arc::new(AuthControl::with_process_control(Arc::clone(
+            &self.process_control,
+        )));
         control.mark_worker();
         self.phase = Phase::OfficialConnecting {
             control,

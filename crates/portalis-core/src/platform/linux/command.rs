@@ -158,6 +158,17 @@ impl CommandRunner for LinuxCommandRunner {
         if spec.options.process_group {
             command.process_group(0);
         }
+        if spec.options.terminate_on_parent_death {
+            // SAFETY: the pre-exec closure only calls the async-signal-safe prctl syscall.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
 
         let child = spawn_retrying_text_busy(&mut command)
             .map_err(|error| map_spawn_error(&spec.program, error))?;

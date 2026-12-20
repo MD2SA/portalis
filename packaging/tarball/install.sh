@@ -138,7 +138,7 @@ if [ "$MODE" = system ]; then
     put "$HERE/libexec/portalis/portalis-privilege-setup" "$HELPER_DEST" 755
     put "$HERE/share/polkit-1/actions/io.github.md2sa.portalis.policy" "$POLICY_DEST" 644
 else
-    echo "note: skipping the polkit policy and helpers: polkit needs system paths (/usr/libexec/portalis and /usr/share/polkit-1/actions)"
+    echo "note: skipping the polkit policy and helpers. Polkit needs system paths (/usr/libexec/portalis and /usr/share/polkit-1/actions)"
     echo "note: without the helper Portalis will ask for a sudo/doas password"
 fi
 refresh_caches
@@ -148,11 +148,11 @@ if command -v ldd >/dev/null 2>&1 && ldd "$BIN_DIR/portalis" 2>&1 | grep -q 'not
     ldd "$BIN_DIR/portalis" 2>&1 | grep 'not found' >&2
 fi
 if [ "$MODE" = system ] && ! command -v pkexec >/dev/null 2>&1; then
-    echo "warning: pkexec not found; install polkit/policykit-1 to connect without a password" >&2
+    echo "warning: pkexec not found. Install polkit/policykit-1 to connect without a password" >&2
 fi
 if ! { command -v gpclient >/dev/null 2>&1 && command -v gpauth >/dev/null 2>&1; } &&
     ! command -v globalprotect >/dev/null 2>&1; then
-    echo "warning: no GlobalProtect backend found on PATH; install globalprotect-openconnect or the official GlobalProtect CLI" >&2
+    echo "warning: no GlobalProtect backend found on PATH. Install globalprotect-openconnect or the official GlobalProtect CLI" >&2
 fi
 case ":${PATH:-}:" in
 *":$BIN_DIR:"*) ;;

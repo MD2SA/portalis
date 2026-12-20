@@ -333,6 +333,27 @@ fn grouped_try_wait_cleans_up_members_after_leader_exits() {
 }
 
 #[test]
+fn parent_thread_death_terminates_child_with_parent_death_signal() {
+    let child = thread::spawn(move || {
+        LinuxCommandRunner::new()
+            .spawn(
+                &SpawnSpec::new("sleep")
+                    .arg("30")
+                    .terminate_on_parent_death(true),
+            )
+            .expect("spawn child")
+    })
+    .join()
+    .expect("spawn thread");
+    let mut child = child;
+    let status = child
+        .wait_grace(Duration::from_secs(2))
+        .expect("wait for orphaned child")
+        .expect("child should terminate when its parent thread exits");
+    assert!(!status.success());
+}
+
+#[test]
 fn spawn_reports_missing_program() {
     let runner = LinuxCommandRunner::new();
     let error = runner

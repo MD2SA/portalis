@@ -1,4 +1,6 @@
+use crate::platform::{ProcessControl, Signal};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthCancelReason {
@@ -10,6 +12,7 @@ pub struct AuthControl {
     pid: AtomicU32,
     cancelled: AtomicBool,
     worker: AtomicBool,
+    process_control: Option<Arc<dyn ProcessControl>>,
 }
 
 impl AuthControl {
@@ -18,6 +21,16 @@ impl AuthControl {
             pid: AtomicU32::new(0),
             cancelled: AtomicBool::new(false),
             worker: AtomicBool::new(false),
+            process_control: None,
+        }
+    }
+
+    pub(crate) fn with_process_control(process_control: Arc<dyn ProcessControl>) -> Self {
+        Self {
+            pid: AtomicU32::new(0),
+            cancelled: AtomicBool::new(false),
+            worker: AtomicBool::new(false),
+            process_control: Some(process_control),
         }
     }
 
@@ -51,5 +64,13 @@ impl AuthControl {
         self.cancelled.store(true, Ordering::SeqCst);
         let pid = self.pid.swap(0, Ordering::SeqCst);
         (pid > 0).then_some(pid)
+    }
+
+    pub(crate) fn cancel_now(&self) -> Option<u32> {
+        let pid = self.cancel()?;
+        if let Some(control) = self.process_control.as_ref() {
+            let _ = control.signal_pid(pid, Signal::Term);
+        }
+        Some(pid)
     }
 }

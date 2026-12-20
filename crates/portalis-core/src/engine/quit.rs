@@ -1,5 +1,6 @@
 use super::*;
 use crate::backend::VpnBackend;
+use crate::connection::AuthControl;
 use crate::platform::ChildStopper;
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +13,7 @@ pub struct QuitStop {
 struct QuitStopState {
     helper: Option<Arc<dyn ChildStopper>>,
     backend: Option<Arc<dyn VpnBackend>>,
+    auth: Option<Arc<AuthControl>>,
     stopped: bool,
 }
 
@@ -20,6 +22,7 @@ impl QuitStop {
         &self,
         helper: Option<Arc<dyn ChildStopper>>,
         backend: Option<Arc<dyn VpnBackend>>,
+        auth: Option<Arc<AuthControl>>,
     ) {
         let mut state = self
             .state
@@ -27,6 +30,7 @@ impl QuitStop {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.helper = helper;
         state.backend = backend;
+        state.auth = auth;
         state.stopped = false;
     }
 
@@ -34,6 +38,7 @@ impl QuitStop {
         &self,
         helper: Option<Arc<dyn ChildStopper>>,
         backend: Option<Arc<dyn VpnBackend>>,
+        auth: Option<Arc<AuthControl>>,
     ) {
         let mut state = self
             .state
@@ -41,6 +46,7 @@ impl QuitStop {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.helper = helper;
         state.backend = backend;
+        state.auth = auth;
     }
 
     pub fn stop(&self) {
@@ -52,6 +58,9 @@ impl QuitStop {
             return;
         }
         state.stopped = true;
+        if let Some(auth) = state.auth.as_ref() {
+            let _ = auth.cancel_now();
+        }
         if let Some(helper) = state.helper.as_ref() {
             let _ = helper.request_stop();
         } else if let Some(backend) = state.backend.as_ref() {
@@ -70,12 +79,19 @@ impl Engine {
     }
 
     pub(super) fn sync_quit_target(&self) {
-        self.quit_stop
-            .set_target(self.connection.stop_control(), self.active_backend());
+        self.quit_stop.set_target(
+            self.connection.stop_control(),
+            self.active_backend(),
+            self.connection.auth_control(),
+        );
     }
 
     pub(super) fn arm_quit_stop(&self, helper: Option<Arc<dyn ChildStopper>>) {
-        self.quit_stop.arm(helper, self.active_backend());
+        self.quit_stop.arm(
+            helper,
+            self.active_backend(),
+            self.connection.auth_control(),
+        );
     }
 
     pub fn quit_stop_handle(&self) -> QuitStop {

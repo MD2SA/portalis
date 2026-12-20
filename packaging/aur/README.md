@@ -68,7 +68,7 @@ cd /tmp/aur-portalis
 git config user.name "MD2SA"
 git config user.email "albuquerque2158@gmail.com"
 git add PKGBUILD .SRCINFO
-git commit -m "Initial upload: portalis 0.1.0"
+git commit -m "Initial upload: portalis 0.1.1"
 git push
 
 # VCS package

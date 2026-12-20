@@ -79,6 +79,9 @@ impl fmt::Debug for Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         // Do not leave a worker running with no frontend to report to.
+        if let Some(control) = self.connection.auth_control() {
+            let _ = control.cancel_now();
+        }
         let _ = self.connection.cancel_auth();
         let _ = self.connection.cancel_sudo();
     }
@@ -230,6 +233,7 @@ impl Engine {
         self.snapshot.auth_cancelling = self.connection.is_auth_cancelling();
         self.transition_state(previous, state);
         self.sync_lifecycle_fields();
+        self.sync_quit_target();
     }
 
     fn transition_state(&mut self, previous: VpnState, state: VpnState) {

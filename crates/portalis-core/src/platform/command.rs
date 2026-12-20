@@ -125,6 +125,7 @@ impl From<File> for SpawnStdio {
 #[derive(Debug)]
 pub struct SpawnOptions {
     pub process_group: bool,
+    pub terminate_on_parent_death: bool,
     pub stdin: SpawnStdio,
     pub stdout: SpawnStdio,
     pub stderr: SpawnStdio,
@@ -136,6 +137,7 @@ impl Default for SpawnOptions {
     fn default() -> Self {
         Self {
             process_group: false,
+            terminate_on_parent_death: false,
             stdin: SpawnStdio::Null,
             stdout: SpawnStdio::Null,
             stderr: SpawnStdio::Null,
@@ -152,6 +154,11 @@ impl SpawnOptions {
 
     pub fn process_group(mut self, process_group: bool) -> Self {
         self.process_group = process_group;
+        self
+    }
+
+    pub fn terminate_on_parent_death(mut self, terminate: bool) -> Self {
+        self.terminate_on_parent_death = terminate;
         self
     }
 
@@ -225,6 +232,11 @@ impl SpawnSpec {
 
     pub fn process_group(mut self, process_group: bool) -> Self {
         self.options.process_group = process_group;
+        self
+    }
+
+    pub fn terminate_on_parent_death(mut self, terminate: bool) -> Self {
+        self.options.terminate_on_parent_death = terminate;
         self
     }
 

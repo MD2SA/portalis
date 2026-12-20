@@ -103,7 +103,13 @@ impl HomeView {
         }
     }
 
-    pub(super) fn sudo_modal(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sudo_modal(
+        &self,
+        window: &Window,
+        width: f32,
+        max_height: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let Some(prompt) = self.events.prompt.as_ref() else {
             return div();
         };
@@ -144,16 +150,18 @@ impl HomeView {
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .child(
                 div()
-                    .w(px(312.0))
-                    .p(px(16.0))
+                    .w(px(width))
+                    .max_h(px(max_height))
+                    .p(px(14.0))
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .rounded(px(12.0))
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface())
                     .shadow(ui::modal_shadow())
+                    .overflow_y_hidden()
                     .child(self.sudo_header(kind, title, description, cx))
                     .child(self.sudo_password_field(focused, busy, empty, busy_label, masked, cx))
                     .when_some(prompt.error.clone(), |this, error| {
@@ -162,6 +170,7 @@ impl HomeView {
                                 .text_size(px(10.0))
                                 .line_height(px(14.0))
                                 .text_color(theme::error())
+                                .line_clamp(3)
                                 .child(error),
                         )
                     })
@@ -186,20 +195,20 @@ impl HomeView {
         div()
             .flex()
             .items_center()
-            .gap(px(9.0))
+            .gap(px(8.0))
             .child(
                 div()
-                    .size(px(30.0))
+                    .size(px(28.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.0))
+                    .rounded(px(7.0))
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface_raised())
                     .child(ui::icon(
                         "icons/lock-keyhole.svg",
-                        15.0,
+                        14.0,
                         theme::accent(),
                     )),
             )
@@ -220,6 +229,7 @@ impl HomeView {
                         div()
                             .text_size(px(10.0))
                             .text_color(theme::muted())
+                            .line_clamp(2)
                             .child(description),
                     )
                     .when(kind == PromptKind::Sudo, |this| {
@@ -228,6 +238,7 @@ impl HomeView {
                                 .text_size(px(9.5))
                                 .line_height(px(13.0))
                                 .text_color(theme::muted())
+                                .line_clamp(3)
                                 .child(
                                     "Tip: install the Portalis package to connect without a sudo password (Settings › Privileges & diagnostics).",
                                 ),
@@ -251,11 +262,11 @@ impl HomeView {
         div()
             .id("sudo-password")
             .track_focus(&self.sudo_focus)
-            .h(px(40.0))
-            .px(px(11.0))
+            .h(px(36.0))
+            .px(px(10.0))
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(7.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(if focused {
@@ -278,7 +289,7 @@ impl HomeView {
                 div()
                     .flex_1()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(if empty { theme::muted() } else { theme::text() })
                     .child(if busy {
                         busy_label.to_string()
@@ -289,7 +300,7 @@ impl HomeView {
                     }),
             )
             .when(focused && !busy, |this| {
-                this.child(div().w(px(1.5)).h(px(16.0)).bg(theme::accent()))
+                this.child(div().w(px(1.5)).h(px(14.0)).bg(theme::accent()))
             })
     }
 
@@ -304,12 +315,12 @@ impl HomeView {
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(7.0))
             .child(
                 div()
                     .id("sudo-cancel")
                     .flex_1()
-                    .h(px(38.0))
+                    .h(px(34.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -317,7 +328,7 @@ impl HomeView {
                     .border_1()
                     .border_color(theme::border())
                     .bg(theme::surface_raised())
-                    .text_size(px(11.5))
+                    .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme::muted())
                     .cursor_pointer()
@@ -331,7 +342,7 @@ impl HomeView {
                 div()
                     .id("sudo-submit")
                     .flex_1()
-                    .h(px(38.0))
+                    .h(px(34.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -341,7 +352,7 @@ impl HomeView {
                     } else {
                         theme::surface_raised()
                     })
-                    .text_size(px(11.5))
+                    .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(if can_submit {
                         theme::white()

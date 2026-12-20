@@ -42,7 +42,7 @@ impl HomeView {
     }
 
     // Sibling overlay so it wins over the sudo prompt.
-    pub(super) fn quit_modal(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn quit_modal(&self, width: f32, max_height: f32, cx: &mut Context<Self>) -> Div {
         div()
             .absolute()
             .inset_0()
@@ -54,11 +54,12 @@ impl HomeView {
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .child(
                 div()
-                    .w(px(312.0))
-                    .p(px(16.0))
+                    .w(px(width))
+                    .max_h(px(max_height))
+                    .p(px(14.0))
                     .flex()
                     .flex_col()
-                    .gap(px(11.0))
+                    .gap(px(9.0))
                     .rounded(px(12.0))
                     .border_1()
                     .border_color(theme::border())
@@ -68,18 +69,18 @@ impl HomeView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.0))
+                            .gap(px(8.0))
                             .child(
                                 div()
-                                    .size(px(30.0))
+                                    .size(px(28.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(8.0))
+                                    .rounded(px(7.0))
                                     .border_1()
                                     .border_color(theme::warning().alpha(0.30))
                                     .bg(theme::warning_soft())
-                                    .child(ui::icon("icons/power.svg", 15.0, theme::warning())),
+                                    .child(ui::icon("icons/power.svg", 14.0, theme::warning())),
                             )
                             .child(
                                 div()
@@ -105,21 +106,21 @@ impl HomeView {
                     .child(
                         div()
                             .text_size(px(10.0))
-                            .line_height(px(15.0))
+                            .line_height(px(14.0))
                             .text_color(theme::muted())
                             .child("Quitting disconnects the VPN."),
                     )
                     .child(
                         div()
                             .id("quit-confirm")
-                            .h(px(38.0))
+                            .h(px(34.0))
                             .w_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded(px(8.0))
                             .bg(theme::accent())
-                            .text_size(px(11.5))
+                            .text_size(px(11.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme::white())
                             .cursor_pointer()
@@ -130,7 +131,7 @@ impl HomeView {
                     .child(
                         div()
                             .id("quit-stay")
-                            .h(px(34.0))
+                            .h(px(30.0))
                             .w_full()
                             .flex()
                             .items_center()

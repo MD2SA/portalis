@@ -31,20 +31,20 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
-            .h(px(22.0))
+            .gap(px(6.0))
+            .h(px(FOOTER_HEIGHT))
             .child(
                 div()
                     .id("home-profile-pill")
-                    .h(px(22.0))
-                    .px(px(6.0))
+                    .h(px(20.0))
+                    .px(px(5.0))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(3.0))
                     .rounded(px(6.0))
                     .when(open && editing, |this| this.bg(theme::surface_raised()))
-                    .text_size(px(10.5))
+                    .text_size(px(10.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(profile_text_color)
                     .when(editing, |this| {
@@ -56,21 +56,21 @@ impl HomeView {
                                 this.open_profile_popover(window, cx);
                             }))
                     })
-                    .child(ui::icon("icons/server.svg", 11.0, profile_icon_color))
+                    .child(ui::icon("icons/server.svg", 10.0, profile_icon_color))
                     .child(
                         div()
-                            .max_w(px(120.0))
+                            .max_w(px(FOOTER_PROFILE_MAX_WIDTH))
                             .truncate()
                             .child(self.profile_display()),
                     )
-                    .child(ui::icon("icons/chevron-down.svg", 10.0, profile_icon_color)),
+                    .child(ui::icon("icons/chevron-down.svg", 9.0, profile_icon_color)),
             )
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
+                    .gap(px(4.0))
                     .text_size(px(10.0))
                     .child(ui::dot(
                         4.0,

@@ -1,12 +1,13 @@
 use super::*;
+use gpui::container_query;
+
 use crate::components::text_field::{caret_scroll, CARET_WIDTH};
 
-const ADDRESS_CARD_WIDTH: f32 = 320.0;
-const ADDRESS_CARD_HEIGHT: f32 = 44.0;
-const ADDRESS_FIELD_TEXT_SIZE: f32 = 12.5;
-const ADDRESS_FIELD_PAD_X: f32 = 12.0;
-const ADDRESS_FIELD_ICON_SIZE: f32 = 15.0;
-const ADDRESS_FIELD_GAP: f32 = 9.0;
+const ADDRESS_CARD_HEIGHT: f32 = 40.0;
+const ADDRESS_FIELD_TEXT_SIZE: f32 = 12.0;
+const ADDRESS_FIELD_PAD_X: f32 = 10.0;
+const ADDRESS_FIELD_ICON_SIZE: f32 = 14.0;
+const ADDRESS_FIELD_GAP: f32 = 8.0;
 const ADDRESS_PLACEHOLDER: &str = "vpn.example.com";
 
 pub(super) fn displayed_address(draft: &ConnectionDraft) -> String {
@@ -302,6 +303,8 @@ impl HomeView {
         let cursor = input.cursor.min(input.value.len());
         let value = input.value.as_str();
         let (before, after) = value.split_at(cursor);
+        let before = before.to_string();
+        let after = after.to_string();
         let empty = value.is_empty();
         let errored = editing && input.error.is_some();
         let input_handle = input.focus.clone();
@@ -311,56 +314,60 @@ impl HomeView {
             theme::muted()
         };
         let placeholder_color = theme::muted().alpha(if editing { 1.0 } else { 0.75 });
-
-        let viewport_width = (ADDRESS_CARD_WIDTH
-            - ADDRESS_FIELD_PAD_X * 2.0
-            - ADDRESS_FIELD_ICON_SIZE
-            - ADDRESS_FIELD_GAP)
-            .max(1.0);
-        let scroll = if focused {
-            caret_scroll(
-                window,
-                value,
-                cursor,
-                ADDRESS_FIELD_TEXT_SIZE,
-                viewport_width,
-            )
-        } else {
-            0.0
-        };
+        let scroll_value = input.value.clone();
 
         let caret = || {
             div()
                 .w(px(CARET_WIDTH))
-                .h(px(15.0))
+                .h(px(14.0))
                 .flex_none()
                 .bg(theme::accent())
         };
-        let mut line = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .whitespace_nowrap()
-            .ml(px(-scroll))
-            .text_size(px(ADDRESS_FIELD_TEXT_SIZE))
-            .text_color(value_color);
-        if empty {
-            if focused {
-                line = line.child(caret());
+        let text_area = container_query(move |size, window, _| {
+            let viewport_width: f32 = size.width.into();
+            let scroll = if focused {
+                caret_scroll(
+                    window,
+                    &scroll_value,
+                    cursor,
+                    ADDRESS_FIELD_TEXT_SIZE,
+                    viewport_width.max(1.0),
+                )
+            } else {
+                0.0
+            };
+            let mut line = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .whitespace_nowrap()
+                .ml(px(-scroll))
+                .text_size(px(ADDRESS_FIELD_TEXT_SIZE))
+                .text_color(value_color);
+            if empty {
+                if focused {
+                    line = line.child(caret());
+                }
+                line = line.child(
+                    div()
+                        .flex_none()
+                        .text_color(placeholder_color)
+                        .child(ADDRESS_PLACEHOLDER),
+                );
+            } else {
+                line = line.child(div().flex_none().child(before));
+                if focused {
+                    line = line.child(caret());
+                }
+                line = line.child(div().flex_none().child(after));
             }
-            line = line.child(
-                div()
-                    .flex_none()
-                    .text_color(placeholder_color)
-                    .child(ADDRESS_PLACEHOLDER),
-            );
-        } else {
-            line = line.child(div().flex_none().child(before.to_string()));
-            if focused {
-                line = line.child(caret());
-            }
-            line = line.child(div().flex_none().child(after.to_string()));
-        }
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .child(line)
+        });
 
         let leading_icon = if editing {
             ui::mode_icon(mode)
@@ -382,7 +389,7 @@ impl HomeView {
             .items_center()
             .gap(px(ADDRESS_FIELD_GAP))
             .overflow_hidden()
-            .rounded(px(9.0))
+            .rounded(px(8.0))
             .border_1()
             .border_color(if errored {
                 theme::error()
@@ -411,6 +418,13 @@ impl HomeView {
                 ADDRESS_FIELD_ICON_SIZE,
                 leading_color,
             ))
-            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(line))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(text_area),
+            )
     }
 }

@@ -51,7 +51,12 @@ pub(super) fn reconcile_notification(
 
 impl HomeView {
     // Sibling of the base content so it never consumes layout height or moves Connect.
-    pub(super) fn notification(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn notification(
+        &self,
+        cx: &mut Context<Self>,
+        top: f32,
+        inset: f32,
+    ) -> Option<Stateful<Div>> {
         if !self.snapshot.installed {
             return None;
         }
@@ -68,17 +73,17 @@ impl HomeView {
             div()
                 .id("home-notification")
                 .absolute()
-                .top(px(50.0))
-                .left(px(20.0))
-                .right(px(20.0))
+                .top(px(top))
+                .left(px(inset))
+                .right(px(inset))
                 .occlude()
                 .overflow_hidden()
-                .rounded(px(10.0))
+                .rounded(px(9.0))
                 .border_1()
                 .border_color(tone.alpha(0.38))
                 .bg(theme::surface())
                 .shadow(vec![
-                    BoxShadow::new(px(0.0), px(14.0), theme::shadow_soft()).blur_radius(px(28.0)),
+                    BoxShadow::new(px(0.0), px(12.0), theme::shadow_soft()).blur_radius(px(24.0)),
                     BoxShadow::new(px(0.0), px(2.0), theme::shadow_soft()).blur_radius(px(6.0)),
                 ])
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -92,21 +97,21 @@ impl HomeView {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .p(px(10.0))
+                                .p(px(9.0))
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.0))
+                                .gap(px(5.0))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(7.0))
-                                        .child(ui::icon("icons/info.svg", 14.0, tone))
+                                        .gap(px(6.0))
+                                        .child(ui::icon("icons/info.svg", 13.0, tone))
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w(px(0.0))
-                                                .text_size(px(11.5))
+                                                .text_size(px(11.0))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(theme::text())
                                                 .child(notification.title),
@@ -114,7 +119,7 @@ impl HomeView {
                                         .child(
                                             div()
                                                 .id("home-notification-dismiss")
-                                                .size(px(22.0))
+                                                .size(px(20.0))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -126,7 +131,7 @@ impl HomeView {
                                                 }))
                                                 .child(ui::icon(
                                                     "icons/x.svg",
-                                                    12.0,
+                                                    11.0,
                                                     theme::muted(),
                                                 )),
                                         ),
@@ -134,7 +139,7 @@ impl HomeView {
                                 .child(
                                     div()
                                         .text_size(px(10.0))
-                                        .line_height(px(14.0))
+                                        .line_height(px(13.0))
                                         .text_color(theme::muted())
                                         .line_clamp(2)
                                         .child(notification.message),
@@ -142,9 +147,10 @@ impl HomeView {
                                 .child(
                                     div()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .justify_end()
-                                        .gap(px(6.0))
+                                        .gap(px(5.0))
                                         .child(Self::action_button(
                                             "home-notification-retry",
                                             "Retry",
@@ -158,7 +164,6 @@ impl HomeView {
                                         .child(Self::copy_button(
                                             "home-notification-copy",
                                             copy_label,
-                                            24.0,
                                             has_error,
                                             HomeView::copy_error,
                                             cx,
@@ -166,8 +171,8 @@ impl HomeView {
                                         .child(
                                             div()
                                                 .id("home-notification-details")
-                                                .h(px(24.0))
-                                                .px(px(9.0))
+                                                .h(px(22.0))
+                                                .px(px(8.0))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -215,24 +220,25 @@ impl HomeView {
         Some(
             div()
                 .id("home-update-notice")
-                .mt(px(8.0))
+                .mt(px(6.0))
                 .w_full()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(9.0))
+                .gap(px(6.0))
+                .rounded(px(8.0))
                 .border_1()
                 .border_color(theme::accent_line())
                 .bg(theme::surface())
-                .px(px(10.0))
-                .py(px(7.0))
-                .child(ui::icon("icons/info.svg", 13.0, theme::accent()))
+                .px(px(9.0))
+                .py(px(6.0))
+                .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .text_size(px(10.5))
-                        .line_height(px(14.0))
+                        .truncate()
+                        .text_size(px(10.0))
+                        .line_height(px(13.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::text())
                         .child(format!("Portalis {version} is available.")),
@@ -240,12 +246,13 @@ impl HomeView {
                 .child(
                     div()
                         .id("home-update-view")
-                        .h(px(22.0))
-                        .px(px(7.0))
+                        .flex_none()
+                        .h(px(20.0))
+                        .px(px(6.0))
                         .flex()
                         .items_center()
                         .rounded(px(5.0))
-                        .text_size(px(10.0))
+                        .text_size(px(9.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::accent())
                         .cursor_pointer()
@@ -258,7 +265,8 @@ impl HomeView {
                 .child(
                     div()
                         .id("home-update-dismiss")
-                        .size(px(22.0))
+                        .flex_none()
+                        .size(px(20.0))
                         .flex()
                         .items_center()
                         .justify_center()

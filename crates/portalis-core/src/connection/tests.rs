@@ -164,6 +164,25 @@ fn cancel_sudo_clears_pending_cookie_and_take_moves_it() {
 }
 
 #[test]
+fn immediate_auth_cancel_signals_the_registered_child_once() {
+    let recording = Arc::new(RecordingControl::default());
+    let process_control: Arc<dyn ProcessControl> = recording.clone();
+    let control = AuthControl::with_process_control(process_control);
+    assert!(!control.register_child(4321));
+
+    assert_eq!(control.cancel_now(), Some(4321));
+    assert!(control.is_cancelled());
+    assert_eq!(control.pid(), 0);
+    assert_eq!(
+        *recording.pid_calls.lock().unwrap(),
+        vec![(4321, Signal::Term)]
+    );
+
+    assert_eq!(control.cancel_now(), None);
+    assert_eq!(recording.pid_calls.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn cancelling_auth_waits_for_the_worker_before_changing_state() {
     let mut connection = Connection::new(VpnState::Disconnected);
     let (epoch, control) = connection.begin_auth();

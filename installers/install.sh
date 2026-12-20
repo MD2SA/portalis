@@ -1,17 +1,22 @@
 #!/bin/sh
-# Install the latest Portalis release for the current glibc Linux system.
+# Install or uninstall the latest Portalis release for the current glibc Linux
+# system.
 #
 # Downloads the release SHA256SUMS first, selects the package for the package
 # manager on this system, verifies the download and installs it with sudo or
 # doas when not already root. Systems without a supported package manager use
-# the portable tarball installer.
+# the portable tarball installer. --uninstall removes a package-based install
+# through the package manager and leaves user configuration and caches alone.
 
 set -eu
 
 REPO_URL="${PORTALIS_REPO_URL:-https://github.com/MD2SA/portalis}"
 VERSION=""
 DRY_RUN=0
+UNINSTALL=0
 METHOD=""
+REMOVE_METHOD=""
+PKG_NAME=""
 ASSET=""
 ASSET_PATH=""
 TMP_DIR=""
@@ -23,10 +28,12 @@ Install Portalis from a GitHub release.
 
 Usage:
   $0 [--version X.Y.Z] [--dry-run]
+  $0 --uninstall [--dry-run]
 
 Options:
   --version X.Y.Z   Install this release instead of the latest one
-  --dry-run         Download and verify the asset, then print the install command
+  --uninstall       Remove a package-installed portalis or portalis-git
+  --dry-run         Verify the download and print the command without running it
   -h, --help        Show this help
 
 Package selection:
@@ -38,6 +45,7 @@ Package selection:
 
 The installer verifies the selected file with the release SHA256SUMS before
 installing it. The GlobalProtect backend is not installed automatically.
+Uninstalling leaves ~/.config/portalis and ~/.cache/portalis untouched.
 EOF
 }
 
@@ -63,6 +71,7 @@ parse_args() {
             shift
             ;;
         --version=*) VERSION="${1#--version=}" ;;
+        --uninstall) UNINSTALL=1 ;;
         --dry-run) DRY_RUN=1 ;;
         -h | --help)
             usage
@@ -261,9 +270,83 @@ install_package() {
     esac
 }
 
+detect_installed() {
+    if command -v dpkg-query >/dev/null 2>&1 &&
+        dpkg-query -W -f='${Status}' portalis 2>/dev/null | grep -q '^install ok installed$'; then
+        PKG_NAME="portalis"
+        if command -v apt-get >/dev/null 2>&1; then
+            REMOVE_METHOD="apt-get"
+        else
+            die "portalis is installed but apt-get is missing. Remove it with dpkg --remove portalis"
+        fi
+    elif command -v pacman >/dev/null 2>&1 && pacman -Q portalis >/dev/null 2>&1; then
+        PKG_NAME="portalis"
+        REMOVE_METHOD="pacman"
+    elif command -v pacman >/dev/null 2>&1 && pacman -Q portalis-git >/dev/null 2>&1; then
+        PKG_NAME="portalis-git"
+        REMOVE_METHOD="pacman"
+    elif command -v rpm >/dev/null 2>&1 && rpm -q portalis >/dev/null 2>&1; then
+        PKG_NAME="portalis"
+        if command -v zypper >/dev/null 2>&1; then
+            REMOVE_METHOD="zypper"
+        elif command -v dnf >/dev/null 2>&1; then
+            REMOVE_METHOD="dnf"
+        else
+            die "portalis is installed but zypper and dnf are missing. Remove it with rpm -e portalis"
+        fi
+    else
+        die "no packaged Portalis install found. Remove a portable tarball with its extracted install.sh --uninstall"
+    fi
+}
+
+uninstall_package() {
+    case "$REMOVE_METHOD" in
+    apt-get)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command apt-get remove -y "$PKG_NAME")"
+        else
+            run_priv apt-get remove -y "$PKG_NAME"
+        fi
+        ;;
+    dnf)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command dnf remove -y "$PKG_NAME")"
+        else
+            run_priv dnf remove -y "$PKG_NAME"
+        fi
+        ;;
+    zypper)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command zypper --non-interactive remove "$PKG_NAME")"
+        else
+            run_priv zypper --non-interactive remove "$PKG_NAME"
+        fi
+        ;;
+    pacman)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would run: $(show_command pacman -R --noconfirm "$PKG_NAME")"
+        else
+            run_priv pacman -R --noconfirm "$PKG_NAME"
+        fi
+        ;;
+    esac
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "dry run complete"
+    else
+        log "Portalis removed. User configuration in ~/.config/portalis and caches in ~/.cache/portalis were left untouched"
+    fi
+}
+
 main() {
     parse_args "$@"
     check_platform
+    if [ "$UNINSTALL" -eq 1 ]; then
+        detect_installed
+        log "found packaged install: $PKG_NAME"
+        resolve_priv
+        uninstall_package
+        return 0
+    fi
     detect_method
     download_release
     resolve_priv

@@ -237,9 +237,9 @@ install_package() {
         ;;
     rpm-zypper)
         if [ "$DRY_RUN" -eq 1 ]; then
-            log "would run: $(show_command zypper --non-interactive install "$ASSET_PATH")"
+            log "would run: $(show_command zypper --non-interactive install --allow-unsigned-rpm "$ASSET_PATH")"
         else
-            run_priv zypper --non-interactive install "$ASSET_PATH"
+            run_priv zypper --non-interactive install --allow-unsigned-rpm "$ASSET_PATH"
         fi
         ;;
     arch)

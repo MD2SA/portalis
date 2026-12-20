@@ -338,6 +338,7 @@ step_arch() {
     cp "$work"/portalis-"$version"-*.pkg.tar.zst "$OUT/"
     (
         cd "$OUT"
+        rm -f SHA256SUMS
         sha256sum portalis[-_]* > SHA256SUMS
     )
 }

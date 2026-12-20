@@ -1,6 +1,6 @@
 pkgbase = portalis
 	pkgdesc = Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)
-	pkgver = 0.1.0
+	pkgver = 0.1.1
 	pkgrel = 1
 	url = https://github.com/MD2SA/portalis
 	arch = x86_64
@@ -29,7 +29,7 @@ pkgbase = portalis
 	optdepends = glib2: detect sleep and resume (gdbus)
 	options = !lto
 	options = !debug
-	source = portalis-0.1.0.tar.gz::https://github.com/MD2SA/portalis/archive/refs/tags/v0.1.0.tar.gz
-	sha256sums = 0bdd076adfe7c65a081b469d72620f48334801abc533b74ce86c72d2048feb03
+	source = portalis-0.1.1.tar.gz::https://github.com/MD2SA/portalis/archive/refs/tags/v0.1.1.tar.gz
+	sha256sums = SKIP
 
 pkgname = portalis

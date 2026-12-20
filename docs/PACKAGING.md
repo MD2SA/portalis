@@ -82,8 +82,8 @@ Arch Linux container from the tagged source. The AUR packages are prepared in
 [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 - `packaging/aur/portalis/PKGBUILD`: AUR `portalis`, builds from the GitHub tag
-  tarball `v$pkgver`. The checksum is pinned for 0.1.0; after a newer tag exists,
-  update `pkgver`/`pkgrel`, run `updpkgsums` and regenerate `.SRCINFO` with
+  tarball `v$pkgver`. After the tag exists, run `updpkgsums` to replace the
+  placeholder checksum and regenerate `.SRCINFO` with
   `makepkg --printsrcinfo > .SRCINFO`.
 - `packaging/aur/portalis-git/PKGBUILD`: AUR `portalis-git`, builds from the
   latest commit on `develop` through `#branch=develop`. Regenerate `.SRCINFO`

@@ -3,11 +3,12 @@
 use gpui::prelude::*;
 use gpui::{
     accesskit, div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle,
-    Hsla, KeyDownEvent, MouseButton, Role, Stateful, Subscription, WeakEntity, Window,
+    Hsla, KeyDownEvent, MouseButton, Role, Stateful, Subscription, Task, WeakEntity, Window,
 };
 use portalis_core::config::{Config, ConnectMode};
 
 use crate::components::a11y::{self, A11yExt};
+use crate::components::auto_dismiss::dismiss_later;
 use crate::components::text_field::{
     caret_scroll, TextField, CARET_WIDTH, FIELD_PAD_X, FIELD_TEXT_SIZE,
 };
@@ -92,7 +93,7 @@ impl ServersView {
             )
         };
         let connected = self.connected(cx);
-        let notice = self.notice.clone();
+        let notice = self.notice_banner(cx);
         let add = self.add_button("servers-add", connected, cx);
         let unsaved = no_profile.then(|| self.unsaved_connection_row(cx));
 
@@ -138,15 +139,25 @@ impl ServersView {
                     )
                     .when_some(unsaved, |this, unsaved| this.child(unsaved))
                     .when_some(notice, |this, notice| {
-                        this.child(Self::notice_banner(&notice))
+                        this.child(notice)
                     })
                     .child(list),
             )
             .child(self.status_line(connected))
     }
 
-    pub(crate) fn current_notice_banner(&self) -> Option<Stateful<Div>> {
-        self.notice.as_ref().map(Self::notice_banner)
+    pub(crate) fn schedule_notice_dismissal(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = self.notice.as_mut() {
+            if notice.tone != NoticeTone::Error && notice.dismissal.is_none() {
+                notice.dismissal = Some(dismiss_later(cx, |this: &mut Self| this.notice = None));
+            }
+        }
+    }
+
+    pub(crate) fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn unsaved_connection_row(&self, cx: &mut Context<Self>) -> Div {

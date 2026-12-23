@@ -160,6 +160,8 @@ impl SettingsView {
                 } else {
                     format!("Saved '{name}'. Home still uses '{active}'.")
                 };
+                self.servers
+                    .update(cx, |servers, cx| servers.clear_notice(cx));
                 self.feedback = Some(Feedback::success(message));
                 cx.notify();
                 true

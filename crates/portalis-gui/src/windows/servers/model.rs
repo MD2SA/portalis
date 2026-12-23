@@ -89,10 +89,10 @@ impl NoticeTone {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Notice {
     pub(super) text: String,
     pub(super) tone: NoticeTone,
+    pub(super) dismissal: Option<Task<()>>,
 }
 
 impl Notice {
@@ -100,6 +100,7 @@ impl Notice {
         Self {
             text: text.into(),
             tone: NoticeTone::Success,
+            dismissal: None,
         }
     }
 
@@ -107,6 +108,7 @@ impl Notice {
         Self {
             text: text.into(),
             tone: NoticeTone::Info,
+            dismissal: None,
         }
     }
 
@@ -114,6 +116,7 @@ impl Notice {
         Self {
             text: text.into(),
             tone: NoticeTone::Error,
+            dismissal: None,
         }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::auto_dismiss::dismiss_later;
 use crate::components::text_field::caret_scroll;
 
 const CARD_BORDER: f32 = 1.0;
@@ -158,7 +159,16 @@ impl SettingsView {
         ui::segmented(id_prefix, &[(false, "Off"), (true, "On")], value, cx, apply)
     }
 
-    pub(super) fn feedback_banner(&self) -> Option<Stateful<Div>> {
+    pub(super) fn schedule_feedback_dismissal(&mut self, cx: &mut Context<Self>) {
+        if let Some(feedback) = self.feedback.as_mut() {
+            if feedback.kind != FeedbackKind::Error && feedback.dismissal.is_none() {
+                feedback.dismissal =
+                    Some(dismiss_later(cx, |this: &mut Self| this.feedback = None));
+            }
+        }
+    }
+
+    pub(super) fn feedback_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let feedback = self.feedback.as_ref()?;
         let tone = feedback.tone();
         let role = if feedback.kind == FeedbackKind::Error {
@@ -196,7 +206,15 @@ impl SettingsView {
                         .line_height(px(16.0))
                         .text_color(tone)
                         .child(feedback.message.clone()),
-                ),
+                )
+                .child(ui::close_button(
+                    "settings-feedback-close",
+                    cx,
+                    |this, window, cx| {
+                        this.feedback = None;
+                        this.focus_root(window, cx);
+                    },
+                )),
         )
     }
 

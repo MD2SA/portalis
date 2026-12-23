@@ -327,6 +327,7 @@ pub(super) enum FeedbackKind {
 pub(super) struct Feedback {
     pub(super) kind: FeedbackKind,
     pub(super) message: String,
+    pub(super) dismissal: Option<Task<()>>,
 }
 
 impl Feedback {
@@ -334,6 +335,7 @@ impl Feedback {
         Self {
             kind: FeedbackKind::Info,
             message: message.into(),
+            dismissal: None,
         }
     }
 
@@ -341,6 +343,7 @@ impl Feedback {
         Self {
             kind: FeedbackKind::Success,
             message: message.into(),
+            dismissal: None,
         }
     }
 
@@ -348,6 +351,7 @@ impl Feedback {
         Self {
             kind: FeedbackKind::Error,
             message: message.into(),
+            dismissal: None,
         }
     }
 

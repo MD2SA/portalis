@@ -3819,7 +3819,7 @@ dependencies = [
 
 [[package]]
 name = "portalis"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -3839,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "portalis-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -3852,7 +3852,7 @@ dependencies = [
 
 [[package]]
 name = "portalis-helper"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "portalis-core",

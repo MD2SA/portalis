@@ -142,6 +142,8 @@ pub(crate) fn section_with_heading(heading: impl IntoElement, rows: Vec<gpui::An
     div().flex().flex_col().child(heading).child(card(rows))
 }
 
+pub(crate) const CARD_PAD_X: f32 = 16.0;
+
 pub(crate) fn setting_row(
     title: &'static str,
     description: &'static str,
@@ -158,7 +160,7 @@ pub(crate) fn setting_row(
         .justify_between()
         .gap_x(px(28.0))
         .gap_y(px(10.0))
-        .px(px(16.0))
+        .px(px(CARD_PAD_X))
         .py(px(12.0))
         .when(!last, |this| {
             this.border_b_1().border_color(theme::divider())
@@ -256,8 +258,8 @@ fn segmented_inner<T: Copy + PartialEq + 'static, V: 'static>(
         let mut option = div()
             .id(ElementId::named_usize(id, index))
             .h(px(if fill { 28.0 } else { 24.0 }))
-            .px(px(10.0))
-            .when(fill, |this| this.flex_1().min_w(px(0.0)))
+            .px(px(if fill { 4.0 } else { 10.0 }))
+            .when(fill, |this| this.flex_1().whitespace_nowrap())
             .flex()
             .items_center()
             .justify_center()
@@ -314,6 +316,7 @@ fn segmented_inner<T: Copy + PartialEq + 'static, V: 'static>(
         .flex()
         .items_center()
         .when(fill, |this| this.w_full())
+        .when(!fill, |this| this.flex_wrap())
         .gap(px(2.0))
         .p(px(3.0))
         .rounded(px(8.0))

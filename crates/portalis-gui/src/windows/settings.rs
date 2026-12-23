@@ -37,6 +37,8 @@ use navigation::{
 pub(crate) use navigation::{ServerTab, SettingsSection};
 
 const PAGE_PAD_X: f32 = 40.0;
+const SIDEBAR_WIDTH: f32 = 236.0;
+const SCROLLBAR_WIDTH: f32 = 6.0;
 const CONTENT_MAX_WIDTH: f32 = 760.0;
 
 pub(crate) struct SettingsView {
@@ -266,7 +268,7 @@ impl Render for SettingsView {
                             .min_w(px(0.0))
                             .min_h(px(0.0))
                             .overflow_y_scroll()
-                            .scrollbar_width(px(6.0))
+                            .scrollbar_width(px(SCROLLBAR_WIDTH))
                             .px(px(PAGE_PAD_X))
                             .pt(px(22.0))
                             .pb(px(26.0))

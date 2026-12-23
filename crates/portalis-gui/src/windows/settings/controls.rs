@@ -1,6 +1,9 @@
 use super::*;
 use crate::components::text_field::caret_scroll;
 
+const CARD_BORDER: f32 = 1.0;
+const FIELD_MIN_WIDTH: f32 = 120.0;
+
 impl SettingsView {
     pub(super) fn notice_banner(&self, notice: String) -> Div {
         div()
@@ -204,6 +207,7 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let width = fitted_field_width(width, f32::from(window.viewport_size().width));
         let error = (self.field_error == Some(field))
             .then(|| {
                 self.feedback
@@ -359,6 +363,13 @@ impl SettingsView {
                 ))
             })
     }
+}
+
+pub(super) fn fitted_field_width(preferred: f32, window_width: f32) -> f32 {
+    let card_inset = ui::CARD_PAD_X + CARD_BORDER;
+    let available =
+        window_width - SIDEBAR_WIDTH - SCROLLBAR_WIDTH - (PAGE_PAD_X + card_inset) * 2.0;
+    preferred.min(available.max(FIELD_MIN_WIDTH))
 }
 
 fn help_entries_label(entries: &[HelpContent]) -> String {

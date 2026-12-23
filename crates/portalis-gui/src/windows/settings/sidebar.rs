@@ -101,7 +101,7 @@ impl SettingsView {
         }
 
         div()
-            .w(px(236.0))
+            .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex()
             .flex_col()

@@ -238,6 +238,9 @@ fn is_tls_certificate_error(lower: &str) -> bool {
         "certificate is not yet valid",
         "certificate does not match",
         "x509: certificate",
+        "the server's certificate could not be verified",
+        "invalid peer certificate: unknownissuer",
+        "failed to verify tls certificate",
     ]
     .iter()
     .any(|pattern| lower.contains(pattern))

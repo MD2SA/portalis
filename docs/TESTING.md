@@ -199,12 +199,17 @@ Smoke results (`packaging/build.sh smoke`):
 ### CI
 
 Daily work goes on `develop` and `main` holds released code.
-`.github/workflows/ci.yml` runs two jobs:
+`.github/workflows/ci.yml` runs three jobs:
 
 | Job | Runs on | What it does |
 |---|---|---|
 | `portalis` | pull requests to `develop` or `main`, manual runs | `cargo fmt`, Clippy and tests |
+| `audit` | pull requests to `develop` or `main` | installs `cargo-audit` and runs `cargo audit`. Vulnerabilities fail the job. Unmaintained and yanked crate warnings do not fail it |
 | `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+
+The workflow actions are pinned to full commit SHAs. Dependabot checks GitHub
+Actions and Cargo dependencies weekly against `develop` with Conventional
+Commit prefixes.
 
 Pushes run nothing. The release workflow only builds and publishes the
 packages, because the release pull request already ran the install matrix.

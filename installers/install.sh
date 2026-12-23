@@ -60,7 +60,10 @@ cleanup() {
         rm -rf "$TMP_DIR"
     fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 parse_args() {
     while [ "$#" -gt 0 ]; do
@@ -146,17 +149,31 @@ release_url() {
 fetch() {
     url="$1"
     dest="$2"
+    case "$url" in
+    https://*) secure=1 ;;
+    *) secure=0 ;;
+    esac
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 --connect-timeout 15 -o "$dest" "$url" ||
-            die "failed to download $url"
+        if [ "$secure" -eq 1 ]; then
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 -o "$dest" "$url" ||
+                die "failed to download $url"
+        else
+            curl -fsSL --retry 3 --connect-timeout 15 -o "$dest" "$url" ||
+                die "failed to download $url"
+        fi
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$dest" "$url" || die "failed to download $url"
+        if [ "$secure" -eq 1 ] && wget --help 2>&1 | grep -q -e '--https-only'; then
+            wget -q --https-only -O "$dest" "$url" || die "failed to download $url"
+        else
+            wget -q -O "$dest" "$url" || die "failed to download $url"
+        fi
     else
         die "curl or wget is required to download release files"
     fi
 }
 
 download_release() {
+    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify the download"
     base="$(release_url)"
     TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/portalis-install.XXXXXX")" ||
         die "failed to create a temporary directory"

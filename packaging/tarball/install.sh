@@ -59,6 +59,7 @@ done
 
 case "$MODE" in
 system)
+    umask 022
     BIN_DIR=/usr/local/bin
     DATA_DIR=/usr/local/share
     ;;
@@ -76,12 +77,15 @@ prefix)
 esac
 
 SIZES="32 48 64 128 256 512"
-FILES="$BIN_DIR/portalis $DATA_DIR/applications/portalis.desktop $DATA_DIR/icons/hicolor/scalable/apps/portalis.svg"
+set -- \
+    "$BIN_DIR/portalis" \
+    "$DATA_DIR/applications/portalis.desktop" \
+    "$DATA_DIR/icons/hicolor/scalable/apps/portalis.svg"
 for size in $SIZES; do
-    FILES="$FILES $DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png"
+    set -- "$@" "$DATA_DIR/icons/hicolor/${size}x${size}/apps/portalis.png"
 done
 if [ "$MODE" = system ]; then
-    FILES="$FILES $HELPER_DEST $VPN_HELPER_DEST $POLICY_DEST"
+    set -- "$@" "$HELPER_DEST" "$VPN_HELPER_DEST" "$POLICY_DEST"
 fi
 
 refresh_caches() {
@@ -94,7 +98,7 @@ refresh_caches() {
 }
 
 if [ "$UNINSTALL" -eq 1 ]; then
-    for f in $FILES; do
+    for f; do
         if [ -e "$f" ]; then
             rm -f -- "$f"
             echo "removed $f"

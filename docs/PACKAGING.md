@@ -116,9 +116,11 @@ Arch Linux container from the tagged source. The AUR packages are prepared in
 
 5. `.github/workflows/release.yml` checks the tag against the workspace version,
    builds the Rocky Linux artifacts and the Arch `.pkg.tar.zst` (with
-   `PORTALIS_ARCH_REF` set to the tag), verifies `SHA256SUMS`, and publishes the
-   GitHub release with the matching `CHANGELOG.md` section as notes and the
-   universal `install.sh` asset.
+   `PORTALIS_ARCH_REF` set to the tag), verifies `SHA256SUMS`, and creates the
+   GitHub release as a draft with the matching `CHANGELOG.md` section as notes.
+   It uploads all assets and the universal `install.sh`, then publishes the
+   release. Re-runs update the assets of a draft or published release without
+   turning a published release back into a draft.
 6. Update `packaging/aur/portalis`: run `updpkgsums`, regenerate `.SRCINFO`
    with `makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO`
    to the AUR `portalis` repository. See

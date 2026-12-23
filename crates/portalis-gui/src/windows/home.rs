@@ -2,8 +2,9 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
-    Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
+    accesskit, div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity,
+    FocusHandle, Hsla, KeyDownEvent, MouseButton, Render, Role, ScrollHandle, Stateful,
+    Subscription, Task, Window,
 };
 use portalis_core::backend_api::BackendPreference;
 use portalis_core::config::{normalize_server, ConnectMode, KnownGateway};
@@ -11,6 +12,8 @@ use portalis_core::engine::{Engine, EngineEvent, EngineSnapshot, QuitStop, SudoP
 use portalis_core::failure::{Failure, FailureAction};
 use portalis_core::vpn_state::VpnState;
 
+use crate::components::a11y::{self, A11yExt};
+use crate::components::focus_scroll::follow_focus;
 use crate::components::theme;
 use crate::components::ui;
 use crate::config_store::{gateway_to_switch_to, ConfigStore, ConnectionDraft, GatewaySelection};
@@ -55,7 +58,24 @@ pub(crate) struct HomeView {
     events: HomeEvents,
     root_focus: FocusHandle,
     sudo_focus: FocusHandle,
+    sudo_modal_focus: FocusHandle,
     address: AddressField,
+    mode_pill_focus: FocusHandle,
+    mode_modal_focus: FocusHandle,
+    mode_portal_focus: FocusHandle,
+    mode_gateway_focus: FocusHandle,
+    profile_pill_focus: FocusHandle,
+    profile_popover_focus: FocusHandle,
+    profile_selected_focus: FocusHandle,
+    details_button_focus: FocusHandle,
+    details_focus: FocusHandle,
+    details_scroll: ScrollHandle,
+    profile_list_scroll: ScrollHandle,
+    backend_scroll: ScrollHandle,
+    quit_focus: FocusHandle,
+    quit_stay_focus: FocusHandle,
+    quit_focus_pending: bool,
+    quit_return_focus: Option<FocusHandle>,
     details_open: bool,
     details_feedback: Option<String>,
     mode_modal_open: bool,
@@ -97,8 +117,20 @@ impl HomeView {
         let credential_clears = store.read(cx).credential_clears();
         let gateway_selection = store.read(cx).gateway_selection();
         let root_focus = cx.focus_handle();
-        let sudo_focus = cx.focus_handle();
-        let address_focus = cx.focus_handle();
+        let sudo_focus = cx.focus_handle().tab_stop(true);
+        let sudo_modal_focus = cx.focus_handle();
+        let address_focus = cx.focus_handle().tab_stop(true);
+        let mode_pill_focus = cx.focus_handle().tab_stop(true);
+        let mode_modal_focus = cx.focus_handle();
+        let mode_portal_focus = cx.focus_handle().tab_stop(true);
+        let mode_gateway_focus = cx.focus_handle().tab_stop(true);
+        let profile_pill_focus = cx.focus_handle().tab_stop(true);
+        let profile_popover_focus = cx.focus_handle();
+        let profile_selected_focus = cx.focus_handle().tab_stop(true);
+        let details_button_focus = cx.focus_handle().tab_stop(true);
+        let details_focus = cx.focus_handle();
+        let quit_focus = cx.focus_handle();
+        let quit_stay_focus = cx.focus_handle().tab_stop(true);
 
         // Settings writes notify this entity. Only a new revision touches the
         // worker, so unrelated repaints cannot reset a live connection.
@@ -151,6 +183,11 @@ impl HomeView {
                 {
                     window.focus(&this.root_focus, cx);
                 }
+                if this.quit_focus_pending && this.quit_prompt {
+                    this.quit_return_focus = window.focused(cx);
+                    window.focus(&this.quit_stay_focus, cx);
+                    this.quit_focus_pending = false;
+                }
                 if changed {
                     cx.notify();
                 }
@@ -172,7 +209,24 @@ impl HomeView {
             events: HomeEvents::default(),
             root_focus,
             sudo_focus,
+            sudo_modal_focus,
             address: AddressField::new(initial_address, address_focus),
+            mode_pill_focus,
+            mode_modal_focus,
+            mode_portal_focus,
+            mode_gateway_focus,
+            profile_pill_focus,
+            profile_popover_focus,
+            profile_selected_focus,
+            details_button_focus,
+            details_focus,
+            details_scroll: ScrollHandle::new(),
+            profile_list_scroll: ScrollHandle::new(),
+            backend_scroll: ScrollHandle::new(),
+            quit_focus,
+            quit_stay_focus,
+            quit_focus_pending: false,
+            quit_return_focus: None,
             details_open: false,
             details_feedback: None,
             mode_modal_open: false,
@@ -341,20 +395,81 @@ impl HomeView {
         self.profile_popover_error = None;
     }
 
-    fn on_home_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn active_overlay_focus(&self) -> Option<&FocusHandle> {
+        if self.quit_prompt {
+            Some(&self.quit_focus)
+        } else if self.events.prompt.is_some() {
+            Some(&self.sudo_modal_focus)
+        } else if self.mode_modal_open {
+            Some(&self.mode_modal_focus)
+        } else if self.profile_popover_open {
+            Some(&self.profile_popover_focus)
+        } else if self.details_open {
+            Some(&self.details_focus)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn restore_trigger_focus(
+        &mut self,
+        trigger: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        a11y::restore_focus(Some(trigger.clone()), &self.root_focus, window, cx);
+        cx.notify();
+    }
+
+    fn on_home_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if a11y::handle_tab_key(event, self.active_overlay_focus(), window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.mode_modal_open
+            && matches!(event.keystroke.key.as_str(), "up" | "down")
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.platform
+        {
+            let target = if self.mode_portal_focus.is_focused(window) {
+                &self.mode_gateway_focus
+            } else {
+                &self.mode_portal_focus
+            };
+            window.focus(target, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.profile_popover_open {
+            if let Some(container) = self.active_overlay_focus() {
+                if a11y::handle_menu_key(event, container, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        }
         if event.keystroke.key != "escape" {
             return;
         }
         if self.quit_prompt {
-            self.stay(cx);
+            self.stay(window, cx);
+        } else if self.events.prompt.is_some() {
+            self.cancel_sudo(window, cx);
         } else if self.mode_modal_open {
-            self.close_mode_modal(cx);
+            self.close_mode_modal(window, cx);
         } else if self.profile_popover_open {
-            self.close_profile_popover(cx);
+            self.close_profile_popover(window, cx);
         } else if self.details_open {
-            self.close_overlays();
-            cx.notify();
+            self.close_details(window, cx);
+        } else {
+            return;
         }
+        cx.stop_propagation();
+    }
+
+    pub(crate) fn root_focus(&self) -> FocusHandle {
+        self.root_focus.clone()
     }
 
     fn state(&self) -> VpnState {

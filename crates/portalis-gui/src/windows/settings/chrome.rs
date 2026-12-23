@@ -16,6 +16,7 @@ impl SettingsView {
                 items.push(
                     div()
                         .id(section.id())
+                        .a11y_option(Role::Tab, section.label(), active, true)
                         .relative()
                         .h(px(34.0))
                         .px(px(10.0))
@@ -236,6 +237,7 @@ impl SettingsView {
                         div().flex().items_center().gap(px(12.0)).child(
                             div()
                                 .id("server-detail-back")
+                                .track_focus(&self.server_back_focus)
                                 .h(px(26.0))
                                 .px(px(6.0))
                                 .flex()
@@ -245,10 +247,14 @@ impl SettingsView {
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme::muted())
                                 .cursor_pointer()
+                                .a11y_button("Back to servers", true)
                                 .hover(|this| this.bg(theme::surface()).text_color(theme::text()))
                                 .child("‹ Servers")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.request_navigation(Navigation::List, cx);
+                                    if this.detail.is_none() {
+                                        this.focus_after_navigation(window, cx);
+                                    }
                                 })),
                         ),
                     )
@@ -272,6 +278,7 @@ impl SettingsView {
                             .child(Self::header_action(
                                 "server-detail-rename",
                                 "icons/pencil.svg",
+                                "Rename server",
                                 false,
                                 cx,
                                 move |this, window, cx| {
@@ -307,6 +314,7 @@ impl SettingsView {
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(theme::accent())
                                                 .cursor_pointer()
+                                                .a11y_button("Use this server", true)
                                                 .hover(|this| this.bg(theme::accent().alpha(0.18)))
                                                 .child("Use this server")
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -323,6 +331,7 @@ impl SettingsView {
                                     .child(Self::header_action(
                                         "server-detail-delete",
                                         "icons/trash-2.svg",
+                                        "Delete server",
                                         true,
                                         cx,
                                         move |this, window, cx| {
@@ -341,12 +350,14 @@ impl SettingsView {
     fn header_action(
         id: &'static str,
         icon: &'static str,
+        label: &'static str,
         danger: bool,
         cx: &mut Context<Self>,
         action: impl Fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>) + 'static,
     ) -> Stateful<Div> {
         let mut button = div()
             .id(id)
+            .a11y_button(label, true)
             .size(px(28.0))
             .flex()
             .flex_none()
@@ -500,6 +511,7 @@ impl SettingsView {
             .text_size(px(10.5))
             .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
+            .a11y_button(label, true)
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.resolve_confirmation(choice, window, cx);
@@ -520,6 +532,7 @@ impl SettingsView {
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme::white())
             .cursor_pointer()
+            .a11y_button("Save changes", true)
             .shadow(vec![BoxShadow::new(
                 px(0.0),
                 px(4.0),
@@ -548,6 +561,7 @@ impl SettingsView {
             .text_size(px(10.5))
             .text_color(theme::muted())
             .cursor_pointer()
+            .a11y_button("Discard changes", true)
             .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
             .child(ui::icon("icons/rotate-ccw.svg", 12.0, theme::muted()))
             .child("Discard")

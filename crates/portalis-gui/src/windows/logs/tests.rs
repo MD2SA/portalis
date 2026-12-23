@@ -295,3 +295,18 @@ fn export_file_is_private_and_parent_is_created() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn log_row_label_names_time_source_level_and_text() {
+    let entry = LogEntry {
+        seq: 1,
+        at: "10:00:00".to_string(),
+        source: LogSource::Backend("gpclient".into()),
+        level: LogLevel::Error,
+        text: "tunnel dropped".to_string(),
+    };
+    assert_eq!(
+        log_row_label(&entry),
+        "10:00:00 gpclient. ERROR. tunnel dropped"
+    );
+}

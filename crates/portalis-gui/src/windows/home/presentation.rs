@@ -274,3 +274,7 @@ pub(super) fn compact_backend_label_for(installed: bool, backend_label: &str) ->
         "no backend"
     }
 }
+
+pub(super) fn notification_label(notification: &HomeNotification) -> String {
+    format!("{}. {}", notification.title, notification.failure.summary)
+}

@@ -10,13 +10,14 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, Render, ScrollStrategy, Stateful, Subscription, Task, UniformListScrollHandle,
-    Window,
+    accesskit, div, px, uniform_list, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle,
+    Hsla, KeyDownEvent, Render, Role, ScrollStrategy, Stateful, Subscription, Task,
+    UniformListScrollHandle, Window,
 };
 use portalis_core::engine::EngineSnapshot;
 use portalis_core::logtail::{LogTailer, TailNotice};
 
+use crate::components::a11y::{self, A11yExt};
 use crate::components::theme;
 use crate::components::ui;
 
@@ -109,7 +110,7 @@ impl LogsView {
             store,
             scroll: UniformListScrollHandle::new(),
             root_focus: cx.focus_handle(),
-            search_focus: cx.focus_handle(),
+            search_focus: cx.focus_handle().tab_stop(true),
             query_cursor: 0,
             filter: LogFilter::default(),
             view: None,
@@ -118,6 +119,10 @@ impl LogsView {
             exporting: false,
             _store_subscription: store_subscription,
         }
+    }
+
+    pub(crate) fn root_focus(&self) -> FocusHandle {
+        self.root_focus.clone()
     }
 
     fn filtered(&mut self, cx: &mut Context<Self>) -> Rc<Vec<LogEntry>> {
@@ -144,6 +149,10 @@ impl LogsView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if a11y::handle_tab_key(event, None, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.control || keystroke.modifiers.platform;
         if command && keystroke.key.eq_ignore_ascii_case("f") {
@@ -321,7 +330,7 @@ impl LogsView {
             )
     }
 
-    fn list(&self, entries: Rc<Vec<LogEntry>>, cx: &mut Context<Self>) -> Div {
+    fn list(&self, entries: Rc<Vec<LogEntry>>, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.selected;
         let count = entries.len();
         let widest = entries
@@ -337,8 +346,10 @@ impl LogsView {
                     .filter_map(|index| entries.get(index))
                     .map(|entry| {
                         let seq = entry.seq;
-                        Self::row(entry, selected == Some(seq))
+                        let is_selected = selected == Some(seq);
+                        Self::row(entry, is_selected)
                             .id(("log-row", seq))
+                            .a11y_option(Role::ListItem, log_row_label(entry), is_selected, true)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = if this.selected == Some(seq) {
                                     None
@@ -358,6 +369,9 @@ impl LogsView {
         .py(px(4.0));
 
         div()
+            .id("logs-list-container")
+            .role(Role::List)
+            .aria_label("Log lines")
             .mt(px(10.0))
             .flex()
             .flex_col()
@@ -510,6 +524,9 @@ impl Render for LogsView {
         };
 
         div()
+            .id("logs-root")
+            .role(Role::Application)
+            .aria_label("Logs")
             .relative()
             .flex()
             .flex_col()
@@ -572,6 +589,16 @@ fn tilde(path: &Path) -> String {
         }
     }
     path.display().to_string()
+}
+
+fn log_row_label(entry: &LogEntry) -> String {
+    format!(
+        "{} {}. {}. {}",
+        entry.at,
+        entry.source.label(),
+        entry.level.label(),
+        entry.text
+    )
 }
 
 #[cfg(test)]

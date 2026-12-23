@@ -1,3 +1,4 @@
+use super::list::server_row_label;
 use super::*;
 use portalis_core::config::{AuthMethod, Profile};
 
@@ -281,4 +282,17 @@ fn moving_the_search_cursor_keeps_the_selected_row_until_text_changes() {
     assert_eq!(form.organisation_selected, 2);
     form.edit_search_text(|input| input.insert("iscte"));
     assert_eq!(form.organisation_selected, 0);
+}
+
+#[test]
+fn server_row_label_reports_active_state_and_mode() {
+    let entries = ServerEntry::from_config(&config_with_profiles());
+    assert_eq!(
+        server_row_label(&entries[0], "vpn.example.com"),
+        "Active. work. Portal mode. vpn.example.com. Backend auto. Open to edit."
+    );
+    assert_eq!(
+        server_row_label(&entries[1], "https://home.example.com"),
+        "home. Portal mode. https://home.example.com. Backend auto. Open to edit."
+    );
 }

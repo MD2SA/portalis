@@ -77,7 +77,7 @@ fn details_row(label: &'static str, value: String) -> Div {
         )
 }
 
-fn details_section(title: &'static str, body: Div) -> Div {
+fn details_section(title: &'static str, body: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -101,13 +101,22 @@ fn details_section(title: &'static str, body: Div) -> Div {
 }
 
 impl HomeView {
-    pub(super) fn open_details(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlays();
         self.details_open = true;
+        self.details_scroll = ScrollHandle::new();
         self.details_feedback = None;
         // Details is live session state; refresh once on open for an immediate snapshot.
         self.worker.refresh();
+        window.focus(&self.details_focus, cx);
         cx.notify();
+    }
+
+    pub(super) fn close_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.details_open = false;
+        self.details_feedback = None;
+        let trigger = self.details_button_focus.clone();
+        self.restore_trigger_focus(&trigger, window, cx);
     }
 
     pub(super) fn details_sheet(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
@@ -135,6 +144,12 @@ impl HomeView {
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .child(
                 div()
+                    .id("details-card")
+                    .track_focus(&self.details_focus)
+                    .tab_group()
+                    .role(Role::Dialog)
+                    .aria_label("Connection details")
+                    .a11y_focus_ring()
                     .w(px(width))
                     .h(px(height))
                     .flex()
@@ -148,6 +163,10 @@ impl HomeView {
                     .when_some(feedback, |this, feedback| {
                         this.child(
                             div()
+                                .id("details-feedback")
+                                .role(Role::Status)
+                                .aria_label(feedback.clone())
+                                .a11y_live(accesskit::Live::Polite)
                                 .px(px(12.0))
                                 .py(px(6.0))
                                 .border_b_1()
@@ -159,8 +178,9 @@ impl HomeView {
                         )
                     })
                     .child(
-                        div()
+                        follow_focus(div(), &self.details_scroll)
                             .id("details-scroll")
+                            .track_scroll(&self.details_scroll)
                             .flex_1()
                             .min_h(px(0.0))
                             .min_w(px(0.0))
@@ -210,10 +230,8 @@ impl HomeView {
                 HomeView::copy_error,
                 cx,
             ))
-            .child(ui::close_button("details-close", cx, |this, _, cx| {
-                this.details_open = false;
-                this.details_feedback = None;
-                cx.notify();
+            .child(ui::close_button("details-close", cx, |this, window, cx| {
+                this.close_details(window, cx);
             }))
     }
 
@@ -298,12 +316,16 @@ impl HomeView {
     }
 }
 
-fn error_detail_body(error: Option<&str>, has_error: bool, tone: Hsla) -> Div {
+fn error_detail_body(error: Option<&str>, has_error: bool, tone: Hsla) -> Stateful<Div> {
+    let text = error.unwrap_or("No error recorded").to_string();
     div()
+        .id("details-error-body")
+        .role(Role::Label)
+        .aria_label(text.clone())
         .text_size(px(10.0))
         .line_height(px(15.0))
         .text_color(if has_error { tone } else { theme::muted() })
-        .child(error.unwrap_or("No error recorded").to_string())
+        .child(text)
 }
 
 fn details_footer() -> Div {

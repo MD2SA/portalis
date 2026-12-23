@@ -99,6 +99,7 @@ impl HomeView {
             } else {
                 theme::muted().alpha(0.5)
             })
+            .a11y_button(label, enabled)
             .when(enabled, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.border_color(theme::accent_line()))
@@ -201,8 +202,10 @@ impl HomeView {
                 .gap(px(6.0))
                 .children(gateways.into_iter().enumerate().map(|(index, gateway)| {
                     let host = gateway.host.clone();
+                    let label = format!("Switch to {}", gateway.name);
                     div()
                         .id(gpui::ElementId::named_usize("recovery-gateway", index))
+                        .a11y_button(label.clone(), true)
                         .h(px(22.0))
                         .px(px(7.0))
                         .flex()
@@ -219,7 +222,7 @@ impl HomeView {
                             this.worker.switch_gateway(host.clone());
                             cx.notify();
                         }))
-                        .child(format!("Switch to {}", gateway.name))
+                        .child(label)
                 }));
         if self.snapshot.reconnect.is_some() {
             row = row.child(Self::action_button(
@@ -283,6 +286,7 @@ impl HomeView {
             .text_size(px(9.5))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(tone)
+            .a11y_button(label, enabled)
             .when(enabled, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.border_color(theme::accent_line()))
@@ -304,6 +308,7 @@ impl HomeView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme::muted())
             .cursor_pointer()
+            .a11y_button("View logs", true)
             .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
             .on_click(cx.listener(|this, _, _, cx| {
                 crate::open_logs(cx, this.logs.clone());

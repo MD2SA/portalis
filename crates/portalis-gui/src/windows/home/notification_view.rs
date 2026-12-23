@@ -72,9 +72,13 @@ impl HomeView {
         let detail = failure.detail.clone();
         let details_open = self.notification_details_open;
 
+        let label = notification_label(&notification);
         Some(
             div()
                 .id("home-notification")
+                .role(Role::Alert)
+                .aria_label(label)
+                .a11y_live(accesskit::Live::Assertive)
                 .absolute()
                 .top(px(top))
                 .left(px(inset))
@@ -128,6 +132,7 @@ impl HomeView {
                                                 .justify_center()
                                                 .rounded(px(5.0))
                                                 .cursor_pointer()
+                                                .a11y_button("Dismiss notification", true)
                                                 .hover(|this| this.bg(theme::surface_raised()))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.dismiss_notification(cx);
@@ -186,6 +191,15 @@ impl HomeView {
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(theme::text())
                                                     .cursor_pointer()
+                                                    .a11y_button(
+                                                        if details_open {
+                                                            "Hide error details"
+                                                        } else {
+                                                            "Show error details"
+                                                        },
+                                                        true,
+                                                    )
+                                                    .aria_expanded(details_open)
                                                     .hover(|this| {
                                                         this.border_color(theme::accent_line())
                                                     })
@@ -212,6 +226,8 @@ impl HomeView {
                                     this.child(
                                         div()
                                             .id("home-notification-technical")
+                                            .role(Role::Label)
+                                            .aria_label(format!("Error details: {detail}"))
                                             .w_full()
                                             .max_h(px(110.0))
                                             .overflow_y_scroll()
@@ -281,63 +297,74 @@ impl HomeView {
                     };
                 Some(
                     Self::update_banner()
+                        .role(Role::Status)
+                        .aria_label(message.to_string())
+                        .a11y_live(accesskit::Live::Polite)
                         .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
                         .child(Self::update_text(message, theme::text())),
                 )
             }
             UpdateState::Installed { .. } => Some(
                 Self::update_banner()
+                    .role(Role::Status)
+                    .aria_label("Update installed. Restart portalis to finish the update.")
+                    .a11y_live(accesskit::Live::Polite)
                     .child(ui::icon("icons/check.svg", 12.0, theme::success()))
                     .child(Self::update_text(
                         "Restart portalis to finish the update.",
                         theme::text(),
                     )),
             ),
-            UpdateState::Failed { version, message } => Some(
-                Self::update_banner()
-                    .child(ui::icon("icons/info.svg", 12.0, theme::error()))
-                    .child(Self::update_text(
-                        format!("Update to {version} failed: {message}"),
-                        theme::error(),
-                    ))
-                    .child(
-                        div()
-                            .id("home-update-details")
-                            .flex_none()
-                            .h(px(20.0))
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.0))
-                            .text_size(px(9.5))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme::accent())
-                            .cursor_pointer()
-                            .hover(|this| this.bg(theme::surface_raised()))
-                            .child("Details")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_overlays();
-                                crate::open_settings_at(
-                                    cx,
-                                    this.store.clone(),
-                                    crate::SettingsSection::About,
-                                );
-                                cx.notify();
-                            })),
-                    ),
-            ),
+            UpdateState::Failed { version, message } => {
+                let text = format!("Update to {version} failed: {message}");
+                Some(
+                    Self::update_banner()
+                        .role(Role::Alert)
+                        .aria_label(text.clone())
+                        .a11y_live(accesskit::Live::Assertive)
+                        .child(ui::icon("icons/info.svg", 12.0, theme::error()))
+                        .child(Self::update_text(text, theme::error()))
+                        .child(
+                            div()
+                                .id("home-update-details")
+                                .flex_none()
+                                .h(px(20.0))
+                                .px(px(6.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(5.0))
+                                .text_size(px(9.5))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme::accent())
+                                .cursor_pointer()
+                                .a11y_button("Open update details", true)
+                                .hover(|this| this.bg(theme::surface_raised()))
+                                .child("Details")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_overlays();
+                                    crate::open_settings_at(
+                                        cx,
+                                        this.store.clone(),
+                                        crate::SettingsSection::About,
+                                    );
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            }
             UpdateState::Idle => {
                 let release = crate::desktop::available_update(cx)?;
                 let version = release.version.to_string();
                 let install_release = release.clone();
                 let dismiss_version = version.clone();
+                let text = format!("Portalis {version} is available.");
                 Some(
                     Self::update_banner()
+                        .role(Role::Status)
+                        .aria_label(text.clone())
+                        .a11y_live(accesskit::Live::Polite)
                         .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
-                        .child(Self::update_text(
-                            format!("Portalis {version} is available."),
-                            theme::text(),
-                        ))
+                        .child(Self::update_text(text, theme::text()))
                         .child(
                             div()
                                 .id("home-update-install")
@@ -352,6 +379,7 @@ impl HomeView {
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme::white())
                                 .cursor_pointer()
+                                .a11y_button(format!("Install update {version}"), true)
                                 .hover(|this| this.bg(theme::accent_hover()))
                                 .child("Update")
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -368,6 +396,7 @@ impl HomeView {
                                 .justify_center()
                                 .rounded(px(5.0))
                                 .cursor_pointer()
+                                .a11y_button("Dismiss update notice", true)
                                 .hover(|this| this.bg(theme::surface_raised()))
                                 .child(ui::icon("icons/x.svg", 11.0, theme::muted()))
                                 .on_click(cx.listener(move |this, _, _, cx| {

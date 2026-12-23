@@ -227,3 +227,13 @@ fn help_toggle_opens_closes_and_switches_popovers() {
     assert_eq!(toggle_help(Some("first"), "first"), None);
     assert_eq!(toggle_help(Some("first"), "second"), Some("second"));
 }
+
+#[test]
+fn every_field_has_a_short_label() {
+    for field in Field::ALL {
+        let label = field.label();
+        assert!(!label.is_empty());
+        assert!(!label.contains(';'));
+        assert!(!label.contains('—'));
+    }
+}

@@ -1,13 +1,15 @@
 use gpui::prelude::*;
 use gpui::{
-    div, px, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, Stateful, Subscription, Window,
+    accesskit, div, px, App, BoxShadow, ClickEvent, Context, CursorStyle, Div, Entity, FocusHandle,
+    Hsla, KeyDownEvent, MouseButton, Render, Role, ScrollHandle, Stateful, Subscription, Window,
 };
 use portalis_core::backend_api::BackendPreference;
 use portalis_core::config::{
     AuthBrowser, AuthMethod, ClientOs, ConnectMode, CscMode, KnownGateway, OptionField,
 };
 
+use crate::components::a11y::{self, A11yExt};
+use crate::components::focus_scroll::follow_focus;
 use crate::components::text_field::*;
 use crate::components::theme;
 use crate::components::ui;
@@ -221,7 +223,13 @@ pub(crate) struct SettingsView {
     backend_command_copied: bool,
     _home_subscription: Option<Subscription>,
     root_focus: FocusHandle,
+    page_scroll: ScrollHandle,
     open_help: Option<&'static str>,
+    help_focus: FocusHandle,
+    help_return_focus: Option<FocusHandle>,
+    session_clear_focus: FocusHandle,
+    session_keep_focus: FocusHandle,
+    server_back_focus: FocusHandle,
 }
 
 impl SettingsView {
@@ -242,6 +250,10 @@ impl SettingsView {
         let servers =
             cx.new(|cx| crate::windows::servers::ServersView::new(store.clone(), settings, cx));
         let root_focus = cx.focus_handle();
+        let help_focus = cx.focus_handle();
+        let session_clear_focus = cx.focus_handle().tab_stop(true);
+        let session_keep_focus = cx.focus_handle().tab_stop(true);
+        let server_back_focus = cx.focus_handle().tab_stop(true);
         let servers_subscription = cx.observe(&servers, |_, _, cx| cx.notify());
         let home = cx
             .try_global::<crate::HomeHandle>()
@@ -269,7 +281,13 @@ impl SettingsView {
             backend_command_copied: false,
             _home_subscription: home_subscription,
             root_focus,
+            page_scroll: ScrollHandle::new(),
             open_help: None,
+            help_focus,
+            help_return_focus: None,
+            session_clear_focus,
+            session_keep_focus,
+            server_back_focus,
         };
         view.refresh_passwordless(cx);
         view
@@ -304,14 +322,31 @@ impl SettingsView {
         }
     }
 
-    pub(crate) fn open_server_detail(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_server_detail(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.request_navigation(
             Navigation::Server {
-                name,
+                name: name.clone(),
                 tab: ServerTab::Connection,
             },
             cx,
         );
+        if self.detail.as_deref() == Some(name.as_str()) {
+            window.focus(&self.server_back_focus, cx);
+        }
+    }
+
+    pub(super) fn focus_after_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail.is_some() {
+            window.focus(&self.server_back_focus, cx);
+        } else {
+            window.focus(&self.root_focus, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn server_renamed(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
@@ -492,8 +527,12 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let pending = self.pending.take();
+        let mut moved_focus = false;
         match choice {
-            ConfirmChoice::Stay => {}
+            ConfirmChoice::Stay => {
+                self.focus_after_navigation(window, cx);
+                moved_focus = true;
+            }
             ConfirmChoice::Discard => match pending {
                 Some(PendingAction::Close) => {
                     // Drop the draft before closing so a second close request
@@ -501,10 +540,16 @@ impl SettingsView {
                     self.form.apply_draft(self.baseline.clone());
                     window.remove_window();
                 }
-                Some(PendingAction::Reload) => self.reload(cx),
+                Some(PendingAction::Reload) => {
+                    self.reload(cx);
+                    self.focus_after_navigation(window, cx);
+                    moved_focus = true;
+                }
                 Some(PendingAction::Navigate(target)) => {
                     self.feedback = None;
                     self.apply_navigation(target, cx);
+                    self.focus_after_navigation(window, cx);
+                    moved_focus = true;
                 }
                 None => {}
             },
@@ -512,16 +557,27 @@ impl SettingsView {
                 if self.save(window, cx) {
                     match pending {
                         Some(PendingAction::Close) => window.remove_window(),
-                        Some(PendingAction::Reload) => self.reload(cx),
+                        Some(PendingAction::Reload) => {
+                            self.reload(cx);
+                            self.focus_after_navigation(window, cx);
+                            moved_focus = true;
+                        }
                         Some(PendingAction::Navigate(target)) => {
                             self.apply_navigation(target, cx);
+                            self.focus_after_navigation(window, cx);
+                            moved_focus = true;
                         }
-                        None => {}
+                        None => {
+                            self.focus_after_navigation(window, cx);
+                            moved_focus = true;
+                        }
                     }
                 }
             }
         }
-        cx.notify();
+        if !moved_focus {
+            cx.notify();
+        }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -689,19 +745,58 @@ impl SettingsView {
         }
     }
 
-    fn on_settings_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" && self.open_help.is_some() {
-            self.open_help = None;
-            cx.stop_propagation();
+    pub(crate) fn root_focus(&self) -> FocusHandle {
+        self.root_focus.clone()
+    }
+
+    pub(super) fn focus_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.root_focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_help.take().is_some() {
+            let return_focus = self.help_return_focus.take();
+            a11y::restore_focus(return_focus, &self.root_focus, window, cx);
             cx.notify();
+        }
+    }
+
+    fn on_settings_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.servers.read(cx).has_dialog() {
+            self.servers.update(cx, |servers, cx| {
+                servers.handle_dialog_key(event, window, cx);
+            });
+            return;
+        }
+        let trap = self.open_help.map(|_| &self.help_focus);
+        if a11y::handle_tab_key(event, trap, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        if self.open_help.is_some() {
+            self.close_help(window, cx);
+            cx.stop_propagation();
+        } else if self.pending.is_some() {
+            self.resolve_confirmation(ConfirmChoice::Stay, window, cx);
+            cx.stop_propagation();
         }
     }
 
     fn detail_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let options = ServerTab::ALL.map(|tab| (tab, tab.label()));
-        let tabs = ui::segmented_full("server-tab", &options, self.tab, cx, |this, tab, cx| {
-            this.select_tab(tab, cx);
-        });
+        let tabs =
+            ui::segmented_tabs_full("server-tab", &options, self.tab, cx, |this, tab, cx| {
+                this.select_tab(tab, cx);
+            });
         let notice = self.servers.read(cx).current_notice_banner();
         let content = match self.tab {
             ServerTab::Connection => self.connection_page(window, cx),
@@ -743,6 +838,9 @@ impl Render for SettingsView {
         let overlay = servers.update(cx, |servers, cx| servers.overlay(window, cx));
 
         div()
+            .id("settings-root")
+            .role(Role::Application)
+            .aria_label("Portalis Settings")
             .relative()
             .flex()
             .size_full()
@@ -773,6 +871,7 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .id("settings-scroll")
+                            .track_scroll(&self.page_scroll)
                             .flex_1()
                             .min_w(px(0.0))
                             .min_h(px(0.0))
@@ -782,7 +881,7 @@ impl Render for SettingsView {
                             .pt(px(22.0))
                             .pb(px(26.0))
                             .child(
-                                div()
+                                follow_focus(div(), &self.page_scroll)
                                     .w_full()
                                     .max_w(px(CONTENT_MAX_WIDTH))
                                     .flex()

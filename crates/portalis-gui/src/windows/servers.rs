@@ -2,11 +2,12 @@
 // through the shared Home entity); activation applies to the next connection.
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Stateful, Subscription, WeakEntity, Window,
+    accesskit, div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle,
+    Hsla, KeyDownEvent, MouseButton, Role, Stateful, Subscription, WeakEntity, Window,
 };
 use portalis_core::config::{Config, ConnectMode};
 
+use crate::components::a11y::{self, A11yExt};
 use crate::components::text_field::{
     caret_scroll, TextField, CARET_WIDTH, FIELD_PAD_X, FIELD_TEXT_SIZE,
 };
@@ -35,6 +36,9 @@ pub(crate) struct ServersView {
     notice: Option<Notice>,
     dialog: Option<Dialog>,
     dialog_focus: FocusHandle,
+    dialog_return_focus: Option<FocusHandle>,
+    dialog_cancel_focus: FocusHandle,
+    dialog_primary_focus: FocusHandle,
     _store_subscription: Subscription,
     _home_subscription: Option<Subscription>,
 }
@@ -53,6 +57,8 @@ impl ServersView {
             .map(|handle| handle.0.clone());
         let home_subscription = home.map(|home| cx.observe(&home, |_, _, cx| cx.notify()));
         let dialog_focus = cx.focus_handle();
+        let dialog_cancel_focus = cx.focus_handle().tab_stop(true);
+        let dialog_primary_focus = cx.focus_handle().tab_stop(true);
 
         Self {
             store,
@@ -60,6 +66,9 @@ impl ServersView {
             notice: None,
             dialog: None,
             dialog_focus,
+            dialog_return_focus: None,
+            dialog_cancel_focus,
+            dialog_primary_focus,
             _store_subscription: store_subscription,
             _home_subscription: home_subscription,
         }
@@ -96,6 +105,9 @@ impl ServersView {
                 .map(|(index, entry)| self.row(entry, index, cx).into_any_element())
                 .collect();
             div()
+                .id("servers-list")
+                .role(Role::List)
+                .aria_label("Saved servers")
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
@@ -133,7 +145,7 @@ impl ServersView {
             .child(self.status_line(connected))
     }
 
-    pub(crate) fn current_notice_banner(&self) -> Option<Div> {
+    pub(crate) fn current_notice_banner(&self) -> Option<Stateful<Div>> {
         self.notice.as_ref().map(Self::notice_banner)
     }
 
@@ -154,9 +166,10 @@ impl ServersView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme::accent())
             .cursor_pointer()
+            .a11y_button("Save current connection as a server", true)
             .hover(|this| this.bg(theme::accent().alpha(0.18)))
             .child("Save as server")
-            .on_click(cx.listener(|this, _, _, cx| this.save_manual_as_server(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.save_manual_as_server(window, cx)));
 
         div()
             .w_full()

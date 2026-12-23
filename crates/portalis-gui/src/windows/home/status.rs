@@ -29,6 +29,15 @@ impl HomeView {
             tone
         };
 
+        let vpn_password_prompt = self
+            .events
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
+        let title =
+            state_title_label_for(state, self.snapshot.auth_cancelling, vpn_password_prompt);
+        let label = orb_label(title, action.enabled.then_some(action.label));
+
         div()
             .id("home-orb")
             .relative()
@@ -51,14 +60,18 @@ impl HomeView {
                     .inset(),
             ])
             .when(action.enabled, |this| {
-                this.cursor_pointer()
+                this.a11y_button(label.clone(), true)
+                    .cursor_pointer()
                     .hover(move |this| this.border_color(hover_ring))
                     .on_click(cx.listener(Self::on_primary_click))
+            })
+            .when(!action.enabled, |this| {
+                this.a11y_role_label(Role::Status, label)
             })
             .child(ui::icon("icons/power.svg", 30.0, icon_color))
     }
 
-    pub(super) fn state_title(&self) -> Div {
+    pub(super) fn state_title(&self) -> Stateful<Div> {
         let state = self.state();
         let color = if state.is_busy()
             || matches!(
@@ -75,22 +88,28 @@ impl HomeView {
             .as_ref()
             .is_some_and(|prompt| prompt.kind == PromptKind::VpnPassword);
 
+        let label =
+            state_title_label_for(state, self.snapshot.auth_cancelling, vpn_password_prompt);
         div()
+            .id("home-status-title")
+            .role(Role::Status)
+            .aria_label(status_live_label(label))
+            .a11y_live(accesskit::Live::Polite)
             .mt(px(8.0))
             .text_size(px(20.0))
             .line_height(px(24.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(state_title_label_for(
-                state,
-                self.snapshot.auth_cancelling,
-                vpn_password_prompt,
-            ))
+            .child(label)
     }
 
     pub(super) fn details_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("home-details")
+            .role(Role::Button)
+            .aria_label("Details")
+            .track_focus(&self.details_button_focus)
+            .a11y_focus_ring()
             .mt(px(2.0))
             .h(px(20.0))
             .px(px(7.0))
@@ -103,8 +122,19 @@ impl HomeView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme::muted())
             .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
-            .on_click(cx.listener(|this, _, _, cx| this.open_details(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.open_details(window, cx)))
             .child(ui::icon("icons/activity.svg", 10.0, theme::muted()))
             .child("Details")
     }
+}
+
+pub(super) fn orb_label(state_title: &str, action: Option<&str>) -> String {
+    match action {
+        Some(action) => format!("{state_title}. {action}"),
+        None => state_title.to_string(),
+    }
+}
+
+pub(super) fn status_live_label(state_title: &str) -> String {
+    format!("VPN status: {state_title}")
 }

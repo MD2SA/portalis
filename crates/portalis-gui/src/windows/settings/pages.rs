@@ -100,10 +100,13 @@ impl SettingsView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme::text())
             .cursor_pointer()
+            .a11y_button(label, true)
             .hover(|this| this.bg(theme::surface_raised()))
             .child(label)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                window.blur(cx);
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if matches!(event, ClickEvent::Mouse(_) | ClickEvent::Touch(_)) {
+                    window.blur(cx);
+                }
                 this.passwordless_action(cx);
             }))
     }
@@ -253,6 +256,7 @@ impl SettingsView {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme::text())
                             .cursor_pointer()
+                            .a11y_button("Open logs", true)
                             .hover(|this| this.bg(theme::surface_raised()))
                             .child("Open logs")
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -580,6 +584,7 @@ impl SettingsView {
                 .label(),
             ));
         }
+        let values: Vec<String> = options.iter().map(|(value, _)| value.clone()).collect();
 
         div()
             .max_w(px(360.0))
@@ -593,11 +598,15 @@ impl SettingsView {
                     .enumerate()
                     .map(|(index, (value, label))| {
                         let active = value.eq_ignore_ascii_case(&selected);
+                        let key_values = values.clone();
+                        let click_value = value.clone();
+                        let click_label = label.clone();
                         div()
                             .id(gpui::ElementId::named_usize(
                                 "connection-gateway-choice",
                                 index,
                             ))
+                            .a11y_toggle(Role::RadioButton, click_label, active, true)
                             .h(px(26.0))
                             .px(px(10.0))
                             .flex()
@@ -621,9 +630,41 @@ impl SettingsView {
                                     })
                             })
                             .child(label)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                window.blur(cx);
-                                this.form.selected_gateway = value.clone();
+                            .on_key_down(cx.listener(
+                                move |this, event: &KeyDownEvent, window, cx| {
+                                    let keystroke = &event.keystroke;
+                                    if keystroke.modifiers.control
+                                        || keystroke.modifiers.alt
+                                        || keystroke.modifiers.platform
+                                        || keystroke.modifiers.function
+                                    {
+                                        return;
+                                    }
+                                    let Some(forward) = a11y::arrow_direction(&keystroke.key)
+                                    else {
+                                        return;
+                                    };
+                                    let Some(next) =
+                                        a11y::adjacent_index(key_values.len(), index, forward)
+                                    else {
+                                        return;
+                                    };
+                                    if forward {
+                                        window.focus_next(cx);
+                                    } else {
+                                        window.focus_prev(cx);
+                                    }
+                                    this.form.selected_gateway = key_values[next].clone();
+                                    this.feedback = None;
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                },
+                            ))
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                if matches!(event, ClickEvent::Mouse(_) | ClickEvent::Touch(_)) {
+                                    window.blur(cx);
+                                }
+                                this.form.selected_gateway = click_value.clone();
                                 this.feedback = None;
                                 cx.notify();
                             }))

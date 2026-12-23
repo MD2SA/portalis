@@ -1,8 +1,11 @@
 use gpui::prelude::*;
-use gpui::{div, px, App, ClickEvent, Context, Div, ElementId, Hsla, Stateful, Window};
+use gpui::{
+    accesskit, div, px, App, ClickEvent, Context, Div, ElementId, Hsla, Role, Stateful, Window,
+};
 
 use portalis_core::platform::InstallPlan;
 
+use crate::components::a11y::A11yExt;
 use crate::components::theme;
 use crate::components::ui;
 use crate::desktop::backend_install::{self, State as InstallState};
@@ -47,6 +50,7 @@ fn primary_button(
         .bg(theme::accent())
         .text_color(theme::white())
         .cursor_pointer()
+        .a11y_button(label, true)
         .hover(|this| this.bg(theme::accent_hover()))
         .child(label)
         .on_click(listener)
@@ -62,6 +66,7 @@ fn secondary_button(
         .bg(theme::surface_raised())
         .text_color(theme::text())
         .cursor_pointer()
+        .a11y_button(label, true)
         .hover(|this| this.border_color(theme::accent_line()))
         .child(label)
         .on_click(listener)
@@ -72,6 +77,7 @@ fn disabled_button(id: ElementId, label: &'static str) -> Stateful<Div> {
         .border_color(theme::border().alpha(0.6))
         .bg(theme::surface_raised())
         .text_color(theme::muted().alpha(0.65))
+        .a11y_button(label, false)
         .child(label)
 }
 
@@ -86,6 +92,7 @@ fn primary_icon_button(
         .bg(theme::accent())
         .text_color(theme::white())
         .cursor_pointer()
+        .a11y_button(label, true)
         .hover(|this| this.bg(theme::accent_hover()))
         .child(ui::icon(icon, 13.0, theme::white()))
         .child(label)
@@ -104,6 +111,7 @@ fn secondary_icon_button(
         .bg(theme::surface_raised())
         .text_color(theme::text())
         .cursor_pointer()
+        .a11y_button(label, true)
         .hover(|this| this.border_color(theme::accent_line()))
         .child(ui::icon(icon, 12.0, theme::muted()))
         .child(label)
@@ -270,6 +278,14 @@ pub(crate) fn missing_card<T: 'static>(
                         .text_color(theme::text())
                         .cursor_pointer()
                         .hover(|this| this.border_color(theme::accent_line()))
+                        .a11y_button(
+                            if command_copied {
+                                "Install command copied"
+                            } else {
+                                "Copy install command"
+                            },
+                            true,
+                        )
                         .child(if command_copied { "Copied" } else { "Copy" })
                         .on_click(copy_click),
                 ),
@@ -277,8 +293,17 @@ pub(crate) fn missing_card<T: 'static>(
     }
 
     if let Some((text, color)) = feedback {
+        let error = color == theme::error();
         card = card.child(
             div()
+                .id(id(id_prefix, "feedback"))
+                .role(if error { Role::Alert } else { Role::Status })
+                .aria_label(text.clone())
+                .a11y_live(if error {
+                    accesskit::Live::Assertive
+                } else {
+                    accesskit::Live::Polite
+                })
                 .text_size(px(11.0))
                 .line_height(px(16.0))
                 .text_color(color)

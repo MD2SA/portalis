@@ -45,6 +45,13 @@ impl EditorField {
         }
     }
 
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            EditorField::Name => "Server name",
+            EditorField::Portal => "Server address",
+        }
+    }
+
     pub(super) fn placeholder(self) -> &'static str {
         match self {
             EditorField::Name => "Server name",

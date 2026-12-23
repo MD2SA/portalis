@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In-app updates from Settings › About and the Home update notice. The app downloads the release asset for its install method, verifies it against `SHA256SUMS` and installs it with the system package manager or release installer.
 - A list of known organisations when adding a server, so the address does not have to be typed.
 - An Install button for the free `gpclient` backend on supported distributions when no backend is found.
+- Full keyboard use in every window, with a visible focus ring, and labels, states and announcements for screen readers.
 - Signed build provenance for release assets, which can be checked with `gh attestation verify`.
 - A security policy and a bug report form.
 

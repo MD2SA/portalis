@@ -26,6 +26,8 @@ impl HomeView {
             theme::warning()
         };
 
+        let profile = self.profile_display();
+        let profile_label = format!("Profile: {profile}");
         div()
             .w_full()
             .flex()
@@ -48,7 +50,10 @@ impl HomeView {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(profile_text_color)
                     .when(editing, |this| {
-                        this.cursor_pointer()
+                        this.track_focus(&self.profile_pill_focus)
+                            .a11y_button(profile_label.clone(), true)
+                            .aria_expanded(open)
+                            .cursor_pointer()
                             .hover(|this| {
                                 this.bg(theme::surface_raised()).text_color(theme::text())
                             })
@@ -56,12 +61,15 @@ impl HomeView {
                                 this.open_profile_popover(window, cx);
                             }))
                     })
+                    .when(!editing, |this| {
+                        this.a11y_role_label(Role::Label, profile_label.clone())
+                    })
                     .child(ui::icon("icons/server.svg", 10.0, profile_icon_color))
                     .child(
                         div()
                             .max_w(px(FOOTER_PROFILE_MAX_WIDTH))
                             .truncate()
-                            .child(self.profile_display()),
+                            .child(profile),
                     )
                     .child(ui::icon("icons/chevron-down.svg", 9.0, profile_icon_color)),
             )

@@ -93,8 +93,13 @@ impl LogsView {
                 cx.stop_propagation();
                 cx.notify();
             }
-            "enter" | "tab" => {
+            "enter" => {
                 window.focus(&self.root_focus, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "tab" => {
+                a11y::handle_tab_key(event, None, window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -126,6 +131,11 @@ impl LogsView {
 
         div()
             .id("logs-search")
+            .role(Role::SearchInput)
+            .aria_label("Search logs")
+            .aria_placeholder("Search logs (Ctrl+F)")
+            .aria_value(query.clone())
+            .a11y_focus_ring()
             .h(px(28.0))
             .flex_1()
             .min_w(px(140.0))
@@ -174,10 +184,12 @@ impl LogsView {
                         .id("logs-search-clear")
                         .flex_none()
                         .cursor_pointer()
+                        .a11y_button("Clear search", true)
                         .child(ui::icon("icons/x.svg", 11.0, theme::muted()))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.filter.query.clear();
                             this.query_cursor = 0;
+                            window.focus(&this.search_focus, cx);
                             cx.stop_propagation();
                             cx.notify();
                         })),

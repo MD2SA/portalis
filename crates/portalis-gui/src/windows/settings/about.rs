@@ -22,6 +22,7 @@ fn update_install_button(
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme::white())
         .cursor_pointer()
+        .a11y_button(label.clone(), true)
         .hover(|this| this.bg(theme::accent_hover()))
         .on_click(cx.listener(move |_, _, _, cx| {
             crate::desktop::start_update(cx, release.clone());
@@ -81,13 +82,18 @@ fn update_control(cx: &mut Context<SettingsView>) -> gpui::AnyElement {
                 Some(CheckResult::Available(release)) => Some(release),
                 _ => None,
             };
+            let error_text = format!("Update to {version} failed: {message}");
             let mut body = div().flex().flex_col().items_end().gap(px(6.0)).child(
                 div()
+                    .id("about-update-error")
+                    .role(Role::Alert)
+                    .aria_label(error_text.clone())
+                    .a11y_live(accesskit::Live::Assertive)
                     .max_w(px(320.0))
                     .text_size(px(10.5))
                     .line_height(px(14.0))
                     .text_color(theme::error())
-                    .child(format!("Update to {version} failed: {message}")),
+                    .child(error_text),
             );
             if let Some(release) = release {
                 body = body.child(update_actions(&release, "Retry".to_string(), cx));

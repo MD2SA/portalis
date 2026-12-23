@@ -159,3 +159,21 @@ fn set_scheme_reports_changes() {
     assert!(set_scheme(Scheme::Dark));
     set_scheme(before);
 }
+
+#[test]
+fn focus_ring_contrasts_with_surfaces_and_accent() {
+    for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
+        for background in [
+            palette.bg,
+            palette.surface,
+            palette.surface_raised,
+            palette.accent,
+        ] {
+            let ratio = contrast(palette.focus_ring, background);
+            assert!(
+                ratio >= 3.0,
+                "{name} focus ring on {background:06x}: {ratio:.2}"
+            );
+        }
+    }
+}

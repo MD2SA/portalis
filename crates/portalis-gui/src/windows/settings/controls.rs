@@ -92,6 +92,11 @@ impl SettingsView {
 
         div()
             .id(field.id())
+            .role(Role::TextInput)
+            .aria_label(field.label())
+            .aria_value(input.value.clone())
+            .aria_placeholder(placeholder)
+            .a11y_focus_ring()
             .w(px(width))
             .h(px(32.0))
             .px(px(FIELD_PAD_X))
@@ -150,11 +155,25 @@ impl SettingsView {
         ui::segmented(id_prefix, &[(false, "Off"), (true, "On")], value, cx, apply)
     }
 
-    pub(super) fn feedback_banner(&self) -> Option<Div> {
+    pub(super) fn feedback_banner(&self) -> Option<Stateful<Div>> {
         let feedback = self.feedback.as_ref()?;
         let tone = feedback.tone();
+        let role = if feedback.kind == FeedbackKind::Error {
+            Role::Alert
+        } else {
+            Role::Status
+        };
+        let live = if feedback.kind == FeedbackKind::Error {
+            accesskit::Live::Assertive
+        } else {
+            accesskit::Live::Polite
+        };
         Some(
             div()
+                .id("settings-feedback")
+                .role(role)
+                .aria_label(feedback.message.clone())
+                .a11y_live(live)
                 .mb(px(18.0))
                 .px(px(12.0))
                 .py(px(9.0))
@@ -202,6 +221,12 @@ impl SettingsView {
             .when_some(error, |this, error| {
                 this.child(
                     div()
+                        .id(gpui::ElementId::Name(
+                            format!("{}-error", field.id()).into(),
+                        ))
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .a11y_live(accesskit::Live::Assertive)
                         .max_w(px(width))
                         .text_size(px(10.0))
                         .line_height(px(14.0))
@@ -281,6 +306,8 @@ impl SettingsView {
         let icon_color = if open { theme::text() } else { theme::muted() };
         let button_id = gpui::ElementId::Name(format!("{}-button", help.id).into());
         let card_id = gpui::ElementId::Name(format!("{}-card", help.id).into());
+        let button_label = help_entries_label(&entries);
+        let button_description = help_entries_description(&entries);
 
         div()
             .relative()
@@ -296,6 +323,9 @@ impl SettingsView {
                     .justify_center()
                     .rounded(px(5.0))
                     .cursor_pointer()
+                    .a11y_button(format!("Help: {button_label}"), true)
+                    .aria_description(button_description)
+                    .aria_expanded(open)
                     .hover(|this| this.bg(theme::surface_raised()))
                     .child(
                         gpui::svg()
@@ -307,8 +337,17 @@ impl SettingsView {
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&this.root_focus, cx);
-                        this.open_help = toggle_help(this.open_help, help.id);
+                        let clicked = window.focused(cx);
+                        let next = toggle_help(this.open_help, help.id);
+                        if next.is_some() {
+                            this.help_return_focus = clicked;
+                            this.open_help = next;
+                            window.focus(&this.help_focus, cx);
+                        } else {
+                            this.open_help = None;
+                            let return_focus = this.help_return_focus.take().or(clicked);
+                            a11y::restore_focus(return_focus, &this.root_focus, window, cx);
+                        }
                         cx.notify();
                     })),
             )
@@ -316,15 +355,39 @@ impl SettingsView {
                 this.child(gpui::deferred(
                     gpui::anchored()
                         .offset(gpui::point(px(0.0), px(24.0)))
-                        .child(help_card(entries, card_id)),
+                        .child(help_card(entries, card_id, &self.help_focus)),
                 ))
             })
     }
 }
 
-fn help_card(entries: Vec<HelpContent>, id: gpui::ElementId) -> Stateful<Div> {
+fn help_entries_label(entries: &[HelpContent]) -> String {
+    entries
+        .iter()
+        .map(|entry| entry.title)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn help_entries_description(entries: &[HelpContent]) -> String {
+    entries
+        .iter()
+        .map(|entry| entry.body)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn help_card(entries: Vec<HelpContent>, id: gpui::ElementId, focus: &FocusHandle) -> Stateful<Div> {
+    let label = help_entries_label(&entries);
+    let description = help_entries_description(&entries);
     let mut card = div()
         .id(id)
+        .track_focus(focus)
+        .tab_group()
+        .role(Role::Note)
+        .aria_label(label)
+        .aria_description(description)
+        .a11y_focus_ring()
         .occlude()
         .w(px(320.0))
         .max_w(px(320.0))

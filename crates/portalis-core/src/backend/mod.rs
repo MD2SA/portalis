@@ -4,81 +4,52 @@ pub mod official;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+mod error;
+mod output;
+mod selection;
+
 pub use fake::FakeBackend;
 pub use gpclient::{current_username, GpclientBackend};
 pub use official::OfficialBackend;
 
+pub(crate) use error::tool_unavailable_error;
+use error::unsupported_operation;
+pub use error::BackendError;
+pub use output::{clean_output, parse_details, parse_ssl_only, parse_status};
+pub(crate) use output::{combine_bytes, error_message, lines, plain_command};
+pub(crate) use selection::default_catalog;
+#[cfg(test)]
+pub(crate) use selection::BackendCatalog;
+pub use selection::{
+    default_platform, detect_backend_with, refresh_default_platform, Backend, BackendPreference,
+    BackendSet,
+};
+
 use crate::config::{ConnectTarget, ConnectionOptions};
 use crate::connection::{AuthControl, ProcessIdentity};
-use crate::platform::{EnvSnapshot, ManagedChild, Platform, ToolId};
+use crate::failure::Failure;
+use crate::platform::ManagedChild;
+#[cfg(test)]
+use crate::platform::{Platform, ToolId};
 use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
 use std::fmt;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitStatus;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use zeroize::{Zeroize, Zeroizing};
 
 pub const AUTH_CANCELLED: &str = "authentication cancelled";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backend {
-    Official,
-    Gpclient,
-    None,
-}
+const READER_GRACE: Duration = Duration::from_millis(500);
 
-impl Backend {
-    pub fn label(self) -> &'static str {
-        match self {
-            Backend::Official => "official globalprotect CLI",
-            Backend::Gpclient => "gpclient (openconnect)",
-            Backend::None => "none",
-        }
-    }
-}
+// gpauth prints the login cookie here. Growing the buffer would free unwiped copies of it.
+const CAPTURE_CAPACITY: usize = 64 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackendPreference {
-    Auto,
-    Official,
-    Gpclient,
-}
-
-impl BackendPreference {
-    pub fn parse(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "official" => Self::Official,
-            "gpclient" => Self::Gpclient,
-            _ => Self::Auto,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Official => "official",
-            Self::Gpclient => "gpclient",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Official => "official only",
-            Self::Gpclient => "gpclient only",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Official,
-            Self::Official => Self::Gpclient,
-            Self::Gpclient => Self::Auto,
-        }
-    }
-}
+type CaptureBuffer = Arc<Mutex<Zeroizing<Vec<u8>>>>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Details {
@@ -97,23 +68,24 @@ pub struct Snapshot {
     pub status: String,
     pub details: Details,
     pub gpa_active: bool,
-    pub error: Option<String>,
+    pub error: Option<Failure>,
     // Lets a frontend ignore polls for a process it just asked to stop, not a new tunnel.
     pub tunnel_process: Option<ProcessIdentity>,
 }
 
 impl Snapshot {
     pub(crate) fn not_installed(preference: BackendPreference) -> Self {
+        let detail = format!(
+            "no usable backend for '{}'. Install the official client or globalprotect-openconnect",
+            preference.as_str()
+        );
         Self {
             backend: Backend::None,
             installed: false,
             status: "Not installed".to_string(),
             details: Details::default(),
             gpa_active: false,
-            error: Some(format!(
-                "no usable backend for '{}'. Install the official client or globalprotect-openconnect",
-                preference.as_str()
-            )),
+            error: Some(Failure::no_backend(detail)),
             tunnel_process: None,
         }
     }
@@ -163,74 +135,6 @@ pub struct GpclientEarlyExit {
     pub log: Vec<String>,
     // Decided from the probe exit status, not localized sudo output, so it works in any locale.
     pub needs_sudo: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BackendError {
-    Unsupported { message: String },
-    Unavailable { message: String },
-    CredentialsRequired { message: String },
-    Timeout { message: String },
-    Failed { message: String },
-    Cancelled,
-}
-
-impl BackendError {
-    pub fn unsupported(message: impl Into<String>) -> Self {
-        Self::Unsupported {
-            message: message.into(),
-        }
-    }
-
-    pub fn unavailable(message: impl Into<String>) -> Self {
-        Self::Unavailable {
-            message: message.into(),
-        }
-    }
-
-    pub fn credentials_required(message: impl Into<String>) -> Self {
-        Self::CredentialsRequired {
-            message: message.into(),
-        }
-    }
-
-    pub fn timeout(message: impl Into<String>) -> Self {
-        Self::Timeout {
-            message: message.into(),
-        }
-    }
-
-    pub fn failed(message: impl Into<String>) -> Self {
-        Self::Failed {
-            message: message.into(),
-        }
-    }
-
-    pub fn message(&self) -> &str {
-        match self {
-            Self::Unsupported { message }
-            | Self::Unavailable { message }
-            | Self::CredentialsRequired { message }
-            | Self::Timeout { message }
-            | Self::Failed { message } => message,
-            Self::Cancelled => AUTH_CANCELLED,
-        }
-    }
-}
-
-impl fmt::Display for BackendError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.message())
-    }
-}
-
-impl std::error::Error for BackendError {}
-
-fn unsupported_operation(kind: Backend, operation: &str) -> BackendError {
-    BackendError::unsupported(format!(
-        "{} backend does not support {operation}",
-        kind.label()
-    ))
 }
 
 pub trait VpnBackend: Send + Sync {
@@ -359,275 +263,16 @@ pub trait VpnBackend: Send + Sync {
             .collect()
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendLogFile {
     pub label: String,
     pub path: PathBuf,
 }
 
-fn select_backend(preference: BackendPreference, official: bool, gpclient: bool) -> Backend {
-    match preference {
-        BackendPreference::Auto if official => Backend::Official,
-        BackendPreference::Auto if gpclient => Backend::Gpclient,
-        BackendPreference::Official if official => Backend::Official,
-        BackendPreference::Gpclient if gpclient => Backend::Gpclient,
-        _ => Backend::None,
-    }
-}
-
-pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -> Backend {
-    let official = platform.tools.is_available(ToolId::Globalprotect);
-    let gpclient = platform.tools.is_available(ToolId::Gpclient)
-        && platform.tools.is_available(ToolId::Gpauth);
-    select_backend(preference, official, gpclient)
-}
-
-pub(crate) struct BackendCatalog {
-    platform: Arc<Platform>,
-    official: OfficialBackend,
-    gpclient: GpclientBackend,
-}
-
-impl BackendCatalog {
-    pub(crate) fn new(platform: Arc<Platform>) -> Self {
-        let official = OfficialBackend::new(Arc::clone(&platform));
-        let gpclient = GpclientBackend::new(Arc::clone(&platform));
-        Self {
-            platform,
-            official,
-            gpclient,
-        }
-    }
-
-    #[cfg(test)]
-    fn platform(&self) -> &Arc<Platform> {
-        &self.platform
-    }
-
-    pub(crate) fn official(&self) -> &OfficialBackend {
-        &self.official
-    }
-
-    pub(crate) fn gpclient(&self) -> &GpclientBackend {
-        &self.gpclient
-    }
-
-    pub(crate) fn detect(&self, preference: BackendPreference) -> Backend {
-        detect_backend_with(&self.platform, preference)
-    }
-
-    pub(crate) fn snapshot(&self, preference: BackendPreference) -> Snapshot {
-        match self.detect(preference) {
-            Backend::Official => self.official.snapshot(),
-            Backend::Gpclient => self.gpclient.snapshot(),
-            Backend::None => Snapshot::not_installed(preference),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct BackendSet {
-    official: Arc<dyn VpnBackend>,
-    gpclient: Arc<dyn VpnBackend>,
-}
-
-impl BackendSet {
-    pub fn new(official: Arc<dyn VpnBackend>, gpclient: Arc<dyn VpnBackend>) -> Self {
-        Self { official, gpclient }
-    }
-
-    pub fn from_platform(platform: Arc<Platform>) -> Self {
-        Self::new(
-            Arc::new(OfficialBackend::new(Arc::clone(&platform))),
-            Arc::new(GpclientBackend::new(platform)),
-        )
-    }
-
-    pub fn system() -> Self {
-        Self::from_platform(default_platform())
-    }
-
-    pub fn official(&self) -> &Arc<dyn VpnBackend> {
-        &self.official
-    }
-
-    pub fn gpclient(&self) -> &Arc<dyn VpnBackend> {
-        &self.gpclient
-    }
-
-    pub fn detect(&self, preference: BackendPreference) -> Backend {
-        select_backend(
-            preference,
-            self.official.is_installed(),
-            self.gpclient.is_installed(),
-        )
-    }
-
-    pub fn snapshot(&self, preference: BackendPreference) -> Snapshot {
-        match self.detect(preference) {
-            Backend::Official => self.official.snapshot(),
-            Backend::Gpclient => self.gpclient.snapshot(),
-            Backend::None => Snapshot::not_installed(preference),
-        }
-    }
-}
-
 pub fn sudo_needs_password(message: &str) -> bool {
     message
         .to_ascii_lowercase()
         .contains("password is required")
-}
-
-static DEFAULT_PLATFORM: Mutex<Option<(EnvSnapshot, Arc<Platform>)>> = Mutex::new(None);
-
-pub fn default_platform() -> Arc<Platform> {
-    let env = EnvSnapshot::from_process();
-    let mut guard = DEFAULT_PLATFORM
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached_env, platform)) = guard.as_ref() {
-        if cached_env == &env {
-            return Arc::clone(platform);
-        }
-    }
-    let platform = Arc::new(Platform::detect_linux_with_env(env.clone()));
-    *guard = Some((env, Arc::clone(&platform)));
-    Arc::clone(&platform)
-}
-
-pub fn refresh_default_platform() -> Arc<Platform> {
-    let env = EnvSnapshot::from_process();
-    let platform = Arc::new(Platform::detect_linux_with_env(env.clone()));
-    let mut guard = DEFAULT_PLATFORM
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *guard = Some((env, Arc::clone(&platform)));
-    Arc::clone(&platform)
-}
-
-pub(crate) fn default_catalog() -> BackendCatalog {
-    BackendCatalog::new(default_platform())
-}
-
-pub fn parse_status(text: &str) -> String {
-    let lower = text.to_lowercase();
-    if lower.contains("disconnected") {
-        "Disconnected".to_string()
-    } else if lower.contains("connected") {
-        "Connected".to_string()
-    } else if lower.contains("connecting") {
-        "Connecting".to_string()
-    } else {
-        "Unknown".to_string()
-    }
-}
-
-pub fn parse_details(text: &str) -> Details {
-    let mut details = Details::default();
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let key = key.trim();
-        let value = value.trim().to_string();
-        match key {
-            "Assigned IP Address" => details.ip = value,
-            "Gateway Name" => details.gateway = value,
-            "Gateway IP Address" => details.gateway_ip = value,
-            "Protocol" => details.protocol = value,
-            "Uptime(sec)" => details.uptime = format_uptime(&value),
-            _ => {}
-        }
-    }
-    details
-}
-
-fn format_uptime(value: &str) -> String {
-    let Ok(seconds) = value.parse::<u64>() else {
-        return value.to_string();
-    };
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let seconds = seconds % 60;
-    if hours > 0 {
-        format!("{hours}h {minutes:02}m")
-    } else if minutes > 0 {
-        format!("{minutes}m {seconds:02}s")
-    } else {
-        format!("{seconds}s")
-    }
-}
-
-pub fn parse_ssl_only(text: &str) -> Option<bool> {
-    let lower = text.to_lowercase();
-    if !(lower.contains("ssl only") || lower.contains("ssl-only")) {
-        return None;
-    }
-    if lower.contains("yes") || lower.contains("enabled") {
-        Some(true)
-    } else if lower.contains("no") || lower.contains("disabled") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-pub fn clean_output(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(character) = chars.next() {
-        match character {
-            '\x1b' => {
-                if chars.peek() == Some(&'[') {
-                    chars.next();
-                    for character in chars.by_ref() {
-                        if ('@'..='~').contains(&character) {
-                            break;
-                        }
-                    }
-                }
-            }
-            '\r' => {}
-            '\x08' => {
-                output.pop();
-            }
-            _ => output.push(character),
-        }
-    }
-    output
-}
-
-pub(crate) fn combine_bytes(stdout: &[u8], stderr: &[u8]) -> String {
-    let mut text = String::from_utf8_lossy(stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(stderr));
-    clean_output(&text)
-}
-
-pub(crate) fn lines(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-pub(crate) fn error_message(text: &str, action: &str) -> String {
-    let text = text.trim();
-    if text.is_empty() {
-        format!("{action} failed")
-    } else {
-        text.to_string()
-    }
-}
-
-pub(crate) fn plain_command(program: &str, args: &[String]) -> String {
-    let mut text = program.to_string();
-    for arg in args {
-        text.push(' ');
-        text.push_str(arg);
-    }
-    text
 }
 
 pub(crate) struct CapturedOutput {
@@ -643,12 +288,46 @@ pub(crate) enum ControlledError {
     Wait(std::io::Error),
 }
 
-fn drain(mut reader: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = reader.read_to_end(&mut buffer);
-        buffer
-    })
+fn capture_reader(reader: Option<Box<dyn Read + Send>>) -> (CaptureBuffer, Receiver<()>) {
+    let buffer = Arc::new(Mutex::new(Zeroizing::new(Vec::with_capacity(
+        CAPTURE_CAPACITY,
+    ))));
+    let (done_tx, done_rx) = mpsc::channel();
+    match reader {
+        Some(mut reader) => {
+            let sink = Arc::clone(&buffer);
+            thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            if let Ok(mut guard) = sink.lock() {
+                                guard.extend_from_slice(&chunk[..count]);
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+                chunk.zeroize();
+                let _ = done_tx.send(());
+            });
+        }
+        None => {
+            let _ = done_tx.send(());
+        }
+    }
+    (buffer, done_rx)
+}
+
+fn collect_capture(buffer: &CaptureBuffer, done: &Receiver<()>, deadline: Instant) -> Vec<u8> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let _ = done.recv_timeout(remaining);
+    let mut captured = buffer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::take(&mut **captured)
 }
 
 // Pipe readers are detached so an inherited pipe holder cannot stall cancellation reporting.
@@ -657,8 +336,8 @@ pub(crate) fn run_controlled_child(
     control: &AuthControl,
     limit: Duration,
 ) -> Result<CapturedOutput, ControlledError> {
-    let stdout = child.take_stdout().map(drain);
-    let stderr = child.take_stderr().map(drain);
+    let (stdout_buffer, stdout_done) = capture_reader(child.take_stdout());
+    let (stderr_buffer, stderr_done) = capture_reader(child.take_stderr());
     let deadline = Instant::now() + limit;
     let mut cancelled = false;
     let mut timed_out = false;
@@ -704,12 +383,13 @@ pub(crate) fn run_controlled_child(
         });
     }
 
-    let stdout = stdout.map(|handle| handle.join().unwrap_or_default());
-    let stderr = stderr.map(|handle| handle.join().unwrap_or_default());
+    let reader_deadline = Instant::now() + READER_GRACE;
+    let stdout = collect_capture(&stdout_buffer, &stdout_done, reader_deadline);
+    let stderr = collect_capture(&stderr_buffer, &stderr_done, reader_deadline);
     Ok(CapturedOutput {
         status,
-        stdout: stdout.unwrap_or_default(),
-        stderr: stderr.unwrap_or_default(),
+        stdout,
+        stderr,
     })
 }
 

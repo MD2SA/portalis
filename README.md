@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/MD2SA/portalis/releases/latest"><img src="https://img.shields.io/github/v/release/MD2SA/portalis?label=release&color=3b82f6" alt="Latest release"></a>
+  <a href="https://md2sa.github.io/portalis/"><img src="https://img.shields.io/badge/website-md2sa.github.io%2Fportalis-2563eb" alt="Website"></a>
   <a href="https://github.com/MD2SA/portalis/actions/workflows/ci.yml"><img src="https://github.com/MD2SA/portalis/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64-444" alt="Linux x86_64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT license"></a>
@@ -82,8 +83,8 @@ first if you prefer not to run it directly.
 </details>
 
 AUR PKGBUILDs are prepared in [`packaging/aur/`](packaging/aur/), but the AUR
-packages are not published yet. Use the release `.pkg.tar.zst`, the local
-PKGBUILD or the installer until then.
+packages are on hold because the AUR does not accept new maintainers. Use the
+release `.pkg.tar.zst`, the local PKGBUILD or the installer until then.
 
 To uninstall later:
 
@@ -94,7 +95,9 @@ curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh
 This removes the package through the system package manager and leaves
 `~/.config/portalis` and `~/.cache/portalis` untouched.
 
-**2. Install a backend.** Most people use the free one:
+**2. Install a backend.** Most people use the free one. On Ubuntu, Mint, Fedora,
+Arch and similar systems, open Portalis and press **Install**. Or use the
+terminal:
 
 ```bash
 # Ubuntu (PPA)
@@ -102,8 +105,12 @@ sudo add-apt-repository ppa:yuezk/globalprotect-openconnect
 sudo apt update
 sudo apt install globalprotect-openconnect
 
-# Arch
-yay -S globalprotect-openconnect
+# Arch and Manjaro (Extra repository)
+sudo pacman -S globalprotect-openconnect
+
+# Fedora (COPR)
+sudo dnf copr enable yuezk/globalprotect-openconnect
+sudo dnf install globalprotect-openconnect
 ```
 
 Other distributions can use the packages on the
@@ -185,6 +192,8 @@ the [user guide](docs/gpui.md#requirements).
 Contributions are welcome. Branch from `develop` and open pull requests against
 it. [CONTRIBUTING.md](CONTRIBUTING.md) explains the checks, the review and the
 project conventions.
+
+Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -1,6 +1,8 @@
 use super::*;
+use std::io::{Read, Seek, SeekFrom};
 
 const SESSION_LOG_SCAN_LINES: usize = 2000;
+const LOG_TAIL_MAX_BYTES: u64 = 1024 * 1024;
 
 impl GpclientBackend {
     pub fn gpclient_log_path(&self) -> Option<PathBuf> {
@@ -133,8 +135,27 @@ pub(super) fn log_tail_from(path: &Path, max: usize) -> Vec<String> {
 }
 
 fn read_log_tail(path: &Path, max: usize) -> Result<Vec<String>, String> {
-    let text =
-        fs::read_to_string(path).map_err(|error| format!("reading {}: {error}", path.display()))?;
+    let (start, bytes) = (|| -> std::io::Result<(u64, Vec<u8>)> {
+        let mut file = fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        let start = length.saturating_sub(LOG_TAIL_MAX_BYTES);
+        if start > 0 {
+            file.seek(SeekFrom::Start(start))?;
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok((start, bytes))
+    })()
+    .map_err(|error| format!("reading {}: {error}", path.display()))?;
+    let bytes = if start == 0 {
+        bytes.as_slice()
+    } else {
+        match bytes.iter().position(|byte| *byte == b'\n') {
+            Some(newline) => &bytes[newline + 1..],
+            None => &[],
+        }
+    };
+    let text = String::from_utf8_lossy(bytes);
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let start = lines.len().saturating_sub(max);
     Ok(lines.split_off(start))

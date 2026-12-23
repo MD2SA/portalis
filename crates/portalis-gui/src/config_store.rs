@@ -2,15 +2,16 @@ use std::sync::Arc;
 
 use portalis_core::backend_api::BackendPreference;
 use portalis_core::config::{
-    normalize_server, AuthBrowser, AuthMethod, ClientOs, Config, ConnectMode, ConnectionOptions,
-    CscMode, KnownGateway, ManualConnection, OptionError, OptionField, Profile,
+    normalize_server, Config, ConnectMode, KnownGateway, ManualConnection, Profile,
 };
-use portalis_core::options::{
-    parse_optional_number, split_extra_args, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE,
-};
+#[cfg(test)]
+use portalis_core::config::{AuthBrowser, AuthMethod, ClientOs, CscMode, OptionField};
+use portalis_core::organisations::Organisation;
 use portalis_core::session::SessionSettings;
 
-pub(crate) const LAST_SERVER_ERROR: &str = "Add another server before deleting the last one.";
+mod drafts;
+use drafts::connection_from_profile;
+pub(crate) use drafts::{ConnectionDraft, ConnectionField, OptionsDraft};
 
 #[derive(Debug, Clone)]
 struct ConfigView {
@@ -22,186 +23,6 @@ struct ConfigView {
     username: String,
     backend: String,
     notice: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConnectionDraft {
-    pub(crate) portal: String,
-    pub(crate) username: String,
-    pub(crate) gateway: String,
-    pub(crate) mode: ConnectMode,
-    pub(crate) client_os: ClientOs,
-    pub(crate) backend: BackendPreference,
-    pub(crate) options: OptionsDraft,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct OptionsDraft {
-    pub(crate) hip: bool,
-    pub(crate) hip_script: String,
-    pub(crate) certificate: String,
-    pub(crate) ssl_key: String,
-    pub(crate) ignore_tls_errors: bool,
-    pub(crate) client_version: String,
-    pub(crate) mtu: String,
-    pub(crate) dpd_interval: String,
-    pub(crate) reconnect_timeout: String,
-    pub(crate) no_dtls: bool,
-    pub(crate) disable_ipv6: bool,
-    pub(crate) no_xmlpost: bool,
-    pub(crate) local_hostname: String,
-    pub(crate) interface: String,
-    pub(crate) vpnc_script: String,
-    pub(crate) csc: CscMode,
-    pub(crate) verbose: bool,
-    pub(crate) browser: AuthBrowser,
-    pub(crate) fix_openssl: bool,
-    pub(crate) auth_method: AuthMethod,
-    pub(crate) extra_args: String,
-    pub(crate) selected_gateway: String,
-}
-
-fn number_text(value: Option<u32>) -> String {
-    value.map(|value| value.to_string()).unwrap_or_default()
-}
-
-fn connection_from_profile(profile: &Profile) -> ConnectionDraft {
-    ConnectionDraft {
-        portal: profile.portal.clone(),
-        username: profile.username.clone(),
-        gateway: profile.gateway.clone(),
-        mode: profile.mode,
-        client_os: profile.client_os,
-        backend: BackendPreference::parse(&profile.backend),
-        options: OptionsDraft::from_options(&profile.options),
-    }
-}
-
-impl OptionsDraft {
-    pub(crate) fn from_options(options: &ConnectionOptions) -> Self {
-        Self {
-            hip: options.hip,
-            hip_script: options.hip_script.clone(),
-            certificate: options.certificate.clone(),
-            ssl_key: options.ssl_key.clone(),
-            ignore_tls_errors: options.ignore_tls_errors,
-            client_version: options.client_version.clone(),
-            mtu: number_text(options.mtu),
-            dpd_interval: number_text(options.dpd_interval),
-            reconnect_timeout: number_text(options.reconnect_timeout),
-            no_dtls: options.no_dtls,
-            disable_ipv6: options.disable_ipv6,
-            no_xmlpost: options.no_xmlpost,
-            local_hostname: options.local_hostname.clone(),
-            interface: options.interface.clone(),
-            vpnc_script: options.vpnc_script.clone(),
-            csc: options.csc,
-            verbose: options.verbose,
-            browser: options.browser,
-            fix_openssl: options.fix_openssl,
-            auth_method: options.auth_method,
-            extra_args: options.extra_args.join(" "),
-            selected_gateway: options.selected_gateway.clone(),
-        }
-    }
-
-    /// Parse the draft onto `base`, keeping fields the form does not edit (the remembered gateway list).
-    pub(crate) fn to_options(
-        &self,
-        base: &ConnectionOptions,
-    ) -> Result<ConnectionOptions, OptionError> {
-        let options = ConnectionOptions {
-            hip: self.hip,
-            hip_script: self.hip_script.trim().to_string(),
-            certificate: self.certificate.trim().to_string(),
-            ssl_key: self.ssl_key.trim().to_string(),
-            ignore_tls_errors: self.ignore_tls_errors,
-            client_version: self.client_version.trim().to_string(),
-            mtu: parse_optional_number(&self.mtu, MTU_RANGE, OptionField::Mtu, "MTU")?,
-            dpd_interval: parse_optional_number(
-                &self.dpd_interval,
-                DPD_RANGE,
-                OptionField::DpdInterval,
-                "DPD interval",
-            )?,
-            reconnect_timeout: parse_optional_number(
-                &self.reconnect_timeout,
-                RECONNECT_RANGE,
-                OptionField::ReconnectTimeout,
-                "Reconnect timeout",
-            )?,
-            no_dtls: self.no_dtls,
-            disable_ipv6: self.disable_ipv6,
-            no_xmlpost: self.no_xmlpost,
-            local_hostname: self.local_hostname.trim().to_string(),
-            interface: self.interface.trim().to_string(),
-            vpnc_script: self.vpnc_script.trim().to_string(),
-            csc: self.csc,
-            verbose: self.verbose,
-            browser: self.browser,
-            fix_openssl: self.fix_openssl,
-            auth_method: self.auth_method,
-            extra_args: split_extra_args(&self.extra_args),
-            selected_gateway: self.selected_gateway.trim().to_string(),
-            known_gateways: base.known_gateways.clone(),
-        };
-        options.validate()?;
-        Ok(options)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConnectionField {
-    Portal,
-    Gateway,
-    Option(OptionField),
-}
-
-impl From<OptionError> for ConnectionValidationError {
-    fn from(error: OptionError) -> Self {
-        Self {
-            field: ConnectionField::Option(error.field),
-            message: error.message,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConnectionValidationError {
-    pub(crate) field: ConnectionField,
-    pub(crate) message: String,
-}
-
-impl ConnectionDraft {
-    pub(crate) fn validate(&self) -> Result<(), ConnectionValidationError> {
-        let portal = normalize_server(&self.portal);
-        let gateway = normalize_server(&self.gateway);
-        match self.mode {
-            ConnectMode::Portal if portal.is_empty() => Err(ConnectionValidationError {
-                field: ConnectionField::Portal,
-                message: "Portal cannot be empty. Enter a portal host before saving.".to_string(),
-            }),
-            ConnectMode::Gateway if gateway.is_empty() && portal.is_empty() => {
-                Err(ConnectionValidationError {
-                    field: ConnectionField::Gateway,
-                    message: "Gateway cannot be empty. Enter a gateway host before saving."
-                        .to_string(),
-                })
-            }
-            _ => {
-                self.options.to_options(&ConnectionOptions::default())?;
-                Ok(())
-            }
-        }
-    }
-
-    pub(crate) fn validate_with_files(&self) -> Result<(), ConnectionValidationError> {
-        self.validate()?;
-        self.options
-            .to_options(&ConnectionOptions::default())?
-            .validate_with_files()?;
-        Ok(())
-    }
 }
 
 impl ConfigView {
@@ -396,6 +217,15 @@ impl ConfigStore {
         self.commit(next)
     }
 
+    pub(crate) fn set_home_backend(&mut self, backend: BackendPreference) -> Result<(), String> {
+        if BackendPreference::parse(self.view.config().backend()) == backend {
+            return Ok(());
+        }
+        let mut next = self.view.config().clone();
+        next.set_backend(backend.as_str().to_string());
+        self.commit(next)
+    }
+
     pub(crate) fn set_home_mode(&mut self, mode: ConnectMode) -> Result<(), String> {
         if self.view.config().mode() == mode {
             return Ok(());
@@ -440,6 +270,19 @@ impl ConfigStore {
         self.commit(next)
     }
 
+    pub(crate) fn add_organisation_profile(
+        &mut self,
+        name: &str,
+        organisation: &Organisation,
+    ) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        next.add_profile(name.trim().to_string(), String::new())
+            .map_err(profile_error)?;
+        let profile = next.ensure_profile();
+        organisation.apply_to_profile(profile);
+        self.commit(next)
+    }
+
     pub(crate) fn rename_profile(&mut self, old: &str, new: &str) -> Result<(), String> {
         let mut next = self.view.config().clone();
         next.rename_profile(old, new).map_err(profile_error)?;
@@ -447,10 +290,6 @@ impl ConfigStore {
     }
 
     pub(crate) fn delete_profile(&mut self, name: &str) -> Result<(), String> {
-        if self.view.config().profiles.len() <= 1 {
-            return Err(LAST_SERVER_ERROR.to_string());
-        }
-
         let mut next = self.view.config().clone();
         if !next.delete_profile(name) {
             return Err(format!("Server '{name}' not found."));
@@ -541,8 +380,7 @@ fn write_profile_connection(profile: &mut Profile, draft: &ConnectionDraft) {
     }
 }
 
-// Core messages are lowercase because the TUI composes them; capitalize and add a period for the
-// standalone form.
+// Core messages are lowercase; capitalize and add a period for the standalone form.
 fn profile_error(error: String) -> String {
     let trimmed = error.trim();
     if trimmed.is_empty() {

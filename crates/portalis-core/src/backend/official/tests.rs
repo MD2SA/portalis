@@ -1,13 +1,15 @@
 use super::*;
 use crate::backend::test_support::{
-    locator_for, platform_with, FakeNetworkProbe, FakePrivilegeBroker, FakeProcessInspector,
-    FakeServiceManager, ServiceCall,
+    fake_process, locator_for, platform_with, FakeNetworkProbe, FakePrivilegeBroker,
+    FakeProcessInspector, FakeServiceManager, ServiceCall,
 };
 use crate::platform::linux::test_support::{
     fake_output, write_fake_executable, FakeRunner, TempDir,
 };
 use crate::platform::linux::LinuxCommandRunner;
-use crate::platform::{CommandError, CommandRunner, EnvSnapshot, PrivilegeKind, ToolId};
+use crate::platform::{
+    CommandError, CommandRunner, EnvSnapshot, PrivilegeKind, ProcessState, ToolId,
+};
 use std::ffi::OsStr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,19 +21,33 @@ fn args_of(spec: &CommandSpec) -> Vec<String> {
         .collect()
 }
 
-fn platform_with_runner(
+fn platform_with_inspector(
     dir: &TempDir,
     runner: Arc<dyn CommandRunner>,
     services: Arc<FakeServiceManager>,
+    processes: Arc<dyn crate::platform::ProcessInspector>,
 ) -> Arc<Platform> {
     platform_with(
         EnvSnapshot::new(),
         Arc::new(locator_for(dir.path())),
         runner,
-        Arc::new(FakeProcessInspector::new(1000)),
+        processes,
         Arc::new(FakeNetworkProbe::none()),
         Arc::new(FakePrivilegeBroker::new(PrivilegeKind::None, None)),
         services,
+    )
+}
+
+fn platform_with_runner(
+    dir: &TempDir,
+    runner: Arc<dyn CommandRunner>,
+    services: Arc<FakeServiceManager>,
+) -> Arc<Platform> {
+    platform_with_inspector(
+        dir,
+        runner,
+        services,
+        Arc::new(FakeProcessInspector::new(1000)),
     )
 }
 
@@ -76,7 +92,9 @@ fn snapshot_parses_status_details_and_service_state() {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].program, gp_path);
     assert_eq!(args_of(&calls[0]), vec!["show", "--status"]);
-    assert_eq!(calls[0].timeout, Duration::from_secs(60));
+    assert_eq!(calls[0].timeout, Duration::from_secs(10));
+    assert_eq!(args_of(&calls[1]), vec!["show", "--details"]);
+    assert_eq!(calls[1].timeout, Duration::from_secs(10));
     assert_eq!(calls[0].env.get(OsStr::new("LC_ALL")), Some(&"C".into()));
     assert_eq!(services.calls(), vec![ServiceCall::Status(Service::Gpa)]);
 }
@@ -102,10 +120,46 @@ fn snapshot_reports_command_failure_without_faking_active() {
     assert_eq!(snapshot.status, "Error");
     assert!(snapshot.installed);
     assert!(!snapshot.gpa_active);
-    assert!(snapshot
-        .error
-        .as_deref()
-        .is_some_and(|error| error.contains("globalprotect show --status timed out after 60s")));
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
+        .contains("globalprotect show --status timed out after 10s")));
+    assert_eq!(
+        snapshot.error.as_ref().map(|error| error.kind),
+        Some(crate::failure::FailureKind::ClientNotResponding)
+    );
+}
+
+#[test]
+fn snapshot_status_commands_use_short_timeout_while_other_commands_keep_long_timeout() {
+    let dir = TempDir::new("official-timeouts");
+    write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|spec| match args_of(spec).join(" ").as_str() {
+        "show --status" => Ok(fake_output(0, "Disconnected\n", "")),
+        "show --details" => Ok(fake_output(0, "", "")),
+        "show --ssl-only" => Ok(fake_output(0, "SSL only: no\n", "")),
+        _ => Ok(fake_output(0, "", "")),
+    });
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let snapshot = backend.snapshot();
+    assert_eq!(snapshot.status, "Disconnected");
+    backend.collect_log().unwrap();
+    assert!(!backend.ssl_only_status().unwrap());
+
+    let calls = runner.calls();
+    assert_eq!(args_of(&calls[0]), vec!["show", "--status"]);
+    assert_eq!(calls[0].timeout, Duration::from_secs(10));
+    assert_eq!(args_of(&calls[1]), vec!["show", "--details"]);
+    assert_eq!(calls[1].timeout, Duration::from_secs(10));
+    assert_eq!(args_of(&calls[2]), vec!["collect-log"]);
+    assert_eq!(calls[2].timeout, Duration::from_secs(60));
+    assert_eq!(args_of(&calls[3]), vec!["show", "--ssl-only"]);
+    assert_eq!(calls[3].timeout, Duration::from_secs(60));
 }
 
 #[test]
@@ -179,7 +233,10 @@ fn connect_uses_platform_spawn_and_preserves_lines_and_errors() {
 fn connect_cancellation_terminates_and_reaps_child() {
     let dir = TempDir::new("official-connect-cancel");
     let pid_file = dir.join("pid");
-    let script = format!("echo $$ > {}; exec sleep 30", pid_file.display());
+    let script = format!(
+        "case \"$1\" in show) printf 'Disconnected\\n'; exit 0;; esac\necho $$ > {}; exec sleep 30",
+        pid_file.display()
+    );
     dir.write_script("globalprotect", &script);
     let commands: Arc<dyn CommandRunner> = Arc::new(LinuxCommandRunner::new());
     let platform = platform_with_runner(&dir, commands, Arc::new(FakeServiceManager::new()));
@@ -205,6 +262,274 @@ fn connect_cancellation_terminates_and_reaps_child() {
         .expect("pid");
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
     assert_eq!(control.pid(), 0);
+}
+
+#[test]
+fn connect_returns_cancelled_without_spawning_after_preflight() {
+    let dir = TempDir::new("official-cancel-preflight");
+    write_fake_executable(dir.path(), "globalprotect");
+    let control = Arc::new(AuthControl::new());
+    let cancel = Arc::clone(&control);
+    let runner = FakeRunner::new(move |spec| {
+        assert_eq!(args_of(spec), vec!["show", "--status"]);
+        cancel.cancel();
+        Ok(fake_output(0, "Disconnected\n", ""))
+    });
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let error = backend.connect("vpn.example.com", "", control).unwrap_err();
+
+    assert!(matches!(error, BackendError::Cancelled));
+    assert_eq!(runner.calls().len(), 1);
+    assert!(runner.spawn_calls().is_empty());
+}
+
+#[test]
+fn connect_detects_session_conflict_even_when_preflight_exits_zero() {
+    const CONFLICT: &str = "Unable to establish a new GlobalProtect connection as a GlobalProtect connection is already established from this Linux system by the same user or another user.";
+    let dir = TempDir::new("official-conflict-zero-exit");
+    write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|spec| {
+        assert_eq!(args_of(spec), vec!["show", "--status"]);
+        assert_eq!(spec.timeout, Duration::from_secs(10));
+        Ok(fake_output(0, CONFLICT, ""))
+    });
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let error = backend
+        .connect("vpn.example.com", "", Arc::new(AuthControl::new()))
+        .unwrap_err();
+
+    assert!(matches!(error, BackendError::Failed { .. }));
+    assert!(error.message().contains("already running for another user"));
+    assert!(error.message().contains(CONFLICT));
+    assert!(runner.spawn_calls().is_empty());
+}
+
+#[test]
+fn connect_rejects_a_session_owned_by_another_user_before_spawning() {
+    const CONFLICT: &str = "Unable to establish a new GlobalProtect connection as a GlobalProtect connection is already established from this Linux system by the same user or another user.";
+    let dir = TempDir::new("official-session-conflict");
+    write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|spec| {
+        assert_eq!(args_of(spec), vec!["show", "--status"]);
+        Ok(fake_output(1, "", CONFLICT))
+    });
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let started = Instant::now();
+    let error = backend
+        .connect("vpn.example.com", "", Arc::new(AuthControl::new()))
+        .unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(matches!(error, BackendError::Failed { .. }));
+    assert!(error.message().contains("already running for another user"));
+    assert!(error.message().contains("No PanGPA process is visible."));
+    assert!(!error.message().contains("switch Backend to gpclient"));
+    assert!(error.message().contains(CONFLICT));
+    let failure = error.failure();
+    assert_eq!(failure.kind, crate::failure::FailureKind::SessionConflict);
+    assert_eq!(
+        failure.summary,
+        "The VPN client is already in use on this computer, maybe by another user. Ask other users to sign out, or restart the computer."
+    );
+    assert_eq!(failure.action, None);
+    assert_eq!(failure.detail.as_deref(), Some(error.message()));
+    assert!(runner.spawn_calls().is_empty());
+    assert_eq!(runner.calls().len(), 1);
+}
+
+#[test]
+fn session_conflict_error_lists_pan_gpa_owners() {
+    const CONFLICT: &str = "Unable to establish a new GlobalProtect connection as a GlobalProtect connection is already established from this Linux system by the same user or another user.";
+    let dir = TempDir::new("official-pan-gpa-owners");
+    write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|_| Ok(fake_output(1, "", CONFLICT)));
+    let commands: Arc<dyn CommandRunner> = runner;
+    let processes = FakeProcessInspector::new(1000)
+        .with_process(
+            fake_process(
+                4321,
+                "PanGPA",
+                0,
+                ProcessState::Running,
+                &["PanGPA", "start"],
+            ),
+            1,
+        )
+        .with_process(
+            fake_process(
+                5678,
+                "PanGPA",
+                1000,
+                ProcessState::Sleeping,
+                &["PanGPA", "start"],
+            ),
+            2,
+        )
+        .with_process(
+            fake_process(9999, "PanGPA", 1000, ProcessState::Zombie, &["PanGPA"]),
+            3,
+        )
+        .with_process(
+            fake_process(2222, "other", 0, ProcessState::Running, &["other"]),
+            4,
+        );
+    let backend = OfficialBackend::new(platform_with_inspector(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+        Arc::new(processes),
+    ));
+
+    let error = backend
+        .connect("vpn.example.com", "", Arc::new(AuthControl::new()))
+        .unwrap_err();
+
+    assert!(error
+        .message()
+        .contains("Visible PanGPA processes: uid 0 (root) pid 4321, uid 1000 (you) pid 5678."));
+    assert!(!error.message().contains("9999"));
+    assert!(!error.message().contains("2222"));
+    assert!(!error.message().contains("switch Backend to gpclient"));
+}
+
+#[test]
+fn session_conflict_error_suggests_installed_gpclient() {
+    const CONFLICT: &str = "Unable to establish a new GlobalProtect connection as a GlobalProtect connection is already established from this Linux system by the same user or another user.";
+    let dir = TempDir::new("official-gpclient-fallback");
+    write_fake_executable(dir.path(), "globalprotect");
+    write_fake_executable(dir.path(), "gpclient");
+    write_fake_executable(dir.path(), "gpauth");
+    let runner = FakeRunner::new(|_| Ok(fake_output(1, "", CONFLICT)));
+    let commands: Arc<dyn CommandRunner> = runner;
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let error = backend
+        .connect("vpn.example.com", "", Arc::new(AuthControl::new()))
+        .unwrap_err();
+
+    assert!(error
+        .message()
+        .contains("You can also switch Backend to gpclient in Settings › Servers."));
+    let failure = error.failure();
+    assert_eq!(failure.kind, crate::failure::FailureKind::SessionConflict);
+    assert_eq!(
+        failure.summary,
+        "The VPN client is already in use on this computer, maybe by another user."
+    );
+    assert_eq!(
+        failure.action,
+        Some(crate::failure::FailureAction::SwitchToGpclient)
+    );
+    assert!(failure
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.contains(CONFLICT)));
+}
+
+#[test]
+fn permission_denied_is_not_reported_as_a_missing_backend() {
+    use crate::failure::FailureKind;
+
+    let denied = map_command_error(
+        CommandError::PermissionDenied {
+            program: std::path::PathBuf::from("/usr/lib/globalprotect"),
+            detail: "denied".to_string(),
+        },
+        "globalprotect show --status",
+        10,
+    );
+    assert!(matches!(denied, BackendError::Unavailable { .. }));
+    assert_eq!(denied.failure().kind, FailureKind::Unknown);
+    assert!(denied.message().contains("failed to run globalprotect"));
+
+    let missing = map_command_error(
+        CommandError::NotFound {
+            program: std::path::PathBuf::from("/usr/lib/globalprotect"),
+        },
+        "globalprotect show --status",
+        10,
+    );
+    assert_eq!(missing.failure().kind, FailureKind::NoBackend);
+}
+
+#[test]
+fn connect_ignores_unrelated_preflight_failures() {
+    let dir = TempDir::new("official-preflight-unrelated");
+    write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|_| Ok(fake_output(1, "", "service not ready")));
+    let commands: Arc<dyn CommandRunner> = runner.clone();
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let error = backend
+        .connect("vpn.example.com", "", Arc::new(AuthControl::new()))
+        .unwrap_err();
+
+    assert!(error.message().contains("failed to run globalprotect:"));
+    assert_eq!(runner.calls().len(), 1);
+    let spawn_calls = runner.spawn_calls();
+    assert_eq!(spawn_calls.len(), 1);
+    let args: Vec<String> = spawn_calls[0]
+        .1
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args, vec!["connect", "--portal", "vpn.example.com"]);
+}
+
+#[test]
+fn snapshot_explains_an_owned_session_conflict() {
+    let dir = TempDir::new("official-snapshot-conflict");
+    write_fake_executable(dir.path(), "globalprotect");
+    let runner = FakeRunner::new(|_| {
+        Ok(fake_output(
+            1,
+            "",
+            "Unable to establish a new GlobalProtect connection as a GlobalProtect connection is already established from this Linux system by the same user or another user.",
+        ))
+    });
+    let commands: Arc<dyn CommandRunner> = runner;
+    let backend = OfficialBackend::new(platform_with_runner(
+        &dir,
+        commands,
+        Arc::new(FakeServiceManager::new()),
+    ));
+
+    let snapshot = backend.snapshot();
+
+    assert_eq!(snapshot.status, "Error");
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
+        .contains("already running for another user")));
+    assert_eq!(
+        snapshot.error.as_ref().map(|error| error.kind),
+        Some(crate::failure::FailureKind::SessionConflict)
+    );
 }
 
 #[test]

@@ -96,6 +96,26 @@ cargo build -p portalis
 The app has a Home window, a Settings window and a separate Logs window.
 Connection details and quit confirmation are sheets over Home.
 
+### Keyboard and screen reader use
+
+Every window works with the keyboard alone.
+
+- `Tab` and `Shift+Tab` move through controls in visual order. Disabled
+  controls are skipped.
+- `Enter` and `Space` activate the focused button, link, row or option.
+- Arrow keys move through mode choices, profile choices, segmented options,
+  server tabs and the remembered gateway list.
+- `Escape` closes the open menu or dialog. It returns focus to the control
+  that opened it.
+- Keyboard focus shows a focus ring. Mouse clicks do not.
+- On Home, `Enter` still connects or commits the address. In Logs, `Ctrl+F`
+  focuses search and `Escape` closes the window. In the Servers editor, `Tab`
+  still moves between the form fields and now reaches the dialog buttons and
+  wraps inside the dialog.
+- Password prompts never expose the password to assistive technology.
+- Orca and other screen readers can read the controls and their states. VPN
+  status changes, errors and operation results are announced as live regions.
+
 ### Home
 
 Home opens at 300x420 and is resizable, with a minimum size of 300x420. Its

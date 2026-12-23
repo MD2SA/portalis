@@ -16,6 +16,7 @@ impl HomeView {
                     .child(ui::icon_button(
                         "home-settings",
                         "icons/settings.svg",
+                        "Open Settings",
                         false,
                         cx.listener(|this, _, _, cx| {
                             this.close_overlays();
@@ -41,6 +42,7 @@ impl HomeView {
                         .justify_center()
                         .rounded(px(8.0))
                         .cursor_pointer()
+                        .a11y_link("Open the Portalis GitHub repository")
                         .hover(|this| this.bg(theme::surface_raised()))
                         .child(ui::icon("icons/star.svg", 15.0, theme::muted().alpha(0.6)))
                         .on_click(cx.listener(|_, _, _, cx| {
@@ -79,9 +81,41 @@ impl HomeView {
                     .child(self.mode_pill(mode, editing, cx)),
             )
             .child(self.address_card(mode, editing, window, cx))
+            .when(
+                choose_organisation_visible(
+                    self.state(),
+                    self.snapshot.has_child,
+                    self.address.value(),
+                ),
+                |this| {
+                    this.child(
+                        div()
+                            .id("home-choose-organisation")
+                            .h(px(14.0))
+                            .flex()
+                            .items_center()
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::accent())
+                            .cursor_pointer()
+                            .a11y_link("Choose your organisation")
+                            .hover(|this| this.text_color(theme::accent_hover()))
+                            .child("Choose your organisation")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_overlays();
+                                crate::open_settings_servers_add(cx, this.store.clone());
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             .when_some(self.address.error.clone(), |this, error| {
                 this.child(
                     div()
+                        .id("home-address-error")
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .a11y_live(accesskit::Live::Assertive)
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
@@ -235,6 +269,7 @@ impl HomeView {
                 .text_size(px(12.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(text_color)
+                .a11y_button(action.label, action.enabled)
                 .when(action.enabled, |this| {
                     this.cursor_pointer()
                         .hover(move |this| this.bg(hover_background))
@@ -252,9 +287,16 @@ impl HomeView {
             .inset_0()
             .occlude()
             .bg(theme::bg().alpha(0.22))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.close_overlays();
-                cx.notify();
+            .a11y_role_label(Role::Button, "Close dialog")
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.profile_popover_open {
+                    this.close_profile_popover(window, cx);
+                } else if this.details_open {
+                    this.close_details(window, cx);
+                } else {
+                    this.close_overlays();
+                    cx.notify();
+                }
             }))
     }
 
@@ -287,8 +329,9 @@ impl HomeView {
             .pt(px(BODY_PADDING_TOP))
             .when_some(self.update_notice(cx), |this, notice| this.child(notice))
             .child(
-                div()
+                follow_focus(div(), &self.backend_scroll)
                     .id("home-backend-scroll")
+                    .track_scroll(&self.backend_scroll)
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
@@ -360,6 +403,9 @@ impl Render for HomeView {
         let quit_open = self.quit_prompt;
 
         div()
+            .id("home-root")
+            .role(Role::Application)
+            .aria_label("Portalis")
             .relative()
             .size_full()
             .overflow_hidden()

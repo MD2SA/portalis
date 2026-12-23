@@ -3,6 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use portalis_core::engine::EngineEvent;
+use portalis_core::failure::Failure;
 use portalis_core::vpn_state::VpnState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +56,7 @@ impl Notice {
 pub(crate) struct NoticeTracker {
     connected: bool,
     // A persistent error repeated by consecutive updates is reported once.
-    last_failure: Option<String>,
+    last_failure: Option<Failure>,
     // Set by `UserStop`: its teardown error stays silent until Disconnected or a new sign-in attempt
     // after the teardown (Retry, gateway switch and credential clears start one without Connect).
     user_stop: bool,
@@ -84,7 +85,7 @@ impl NoticeTracker {
         }
         let user_stop = self.user_stop;
         let error = events.iter().rev().find_map(|event| match event {
-            EngineEvent::Error(message) => Some(message.clone()),
+            EngineEvent::Error(failure) => Some(failure.clone()),
             _ => None,
         });
         let connected_event = events
@@ -96,16 +97,16 @@ impl NoticeTracker {
 
         if lost && !user_stop {
             notices.push(Notice::Dropped {
-                reason: error.clone(),
+                reason: error.as_ref().map(|failure| failure.summary.clone()),
             });
             self.last_failure = error;
-        } else if let Some(message) = error {
-            if !user_stop && self.last_failure.as_deref() != Some(message.as_str()) {
+        } else if let Some(failure) = error {
+            if !user_stop && self.last_failure.as_ref() != Some(&failure) {
                 notices.push(Notice::Failed {
-                    message: message.clone(),
+                    message: failure.summary.clone(),
                 });
             }
-            self.last_failure = Some(message);
+            self.last_failure = Some(failure);
         }
 
         if gained && now_connected {

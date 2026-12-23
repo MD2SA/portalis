@@ -47,7 +47,7 @@ impl ServerEntry {
 
 pub(super) fn delete_notice(name: &str, active: &str, no_profile: bool) -> String {
     if no_profile {
-        format!("Deleted '{name}'. No profile remains active.")
+        format!("Deleted '{name}'. Home now uses No profile.")
     } else {
         format!("Deleted '{name}'. Active server is now '{active}'.")
     }
@@ -65,14 +65,6 @@ pub(super) fn footer_message(connected: bool) -> &'static str {
 
 pub(super) fn edit_block_message(connected: bool) -> Option<&'static str> {
     connected.then_some(CONNECTED_EDIT_NOTICE)
-}
-
-// The connected rule wins so the user is never told to add a server when disconnecting is the fix.
-pub(super) fn delete_block_message(connected: bool, server_count: usize) -> Option<&'static str> {
-    if let Some(message) = edit_block_message(connected) {
-        return Some(message);
-    }
-    (server_count <= 1).then_some(LAST_SERVER_ERROR)
 }
 
 // A failed atomic write is not a name error: the name is still valid and a retry may succeed.
@@ -97,10 +89,10 @@ impl NoticeTone {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Notice {
     pub(super) text: String,
     pub(super) tone: NoticeTone,
+    pub(super) dismissal: Option<Task<()>>,
 }
 
 impl Notice {
@@ -108,6 +100,7 @@ impl Notice {
         Self {
             text: text.into(),
             tone: NoticeTone::Success,
+            dismissal: None,
         }
     }
 
@@ -115,6 +108,7 @@ impl Notice {
         Self {
             text: text.into(),
             tone: NoticeTone::Info,
+            dismissal: None,
         }
     }
 
@@ -122,6 +116,7 @@ impl Notice {
         Self {
             text: text.into(),
             tone: NoticeTone::Error,
+            dismissal: None,
         }
     }
 }

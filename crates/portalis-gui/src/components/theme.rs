@@ -61,6 +61,7 @@ struct Palette {
     success: u32,
     warning: u32,
     error: u32,
+    focus_ring: u32,
     shadow_alpha: f32,
 }
 
@@ -76,6 +77,7 @@ const DARK: Palette = Palette {
     success: 0x22c55e,
     warning: 0xeab308,
     error: 0xef4444,
+    focus_ring: 0xfafafa,
     shadow_alpha: 0.35,
 };
 
@@ -91,6 +93,7 @@ const LIGHT: Palette = Palette {
     success: 0x15803d,
     warning: 0x9a5b05,
     error: 0xc81e1e,
+    focus_ring: 0x09090b,
     shadow_alpha: 0.12,
 };
 
@@ -164,6 +167,10 @@ pub(crate) fn warning() -> Hsla {
 
 pub(crate) fn error() -> Hsla {
     rgb(palette().error).into()
+}
+
+pub(crate) fn focus_ring() -> Hsla {
+    rgb(palette().focus_ring).into()
 }
 
 pub(crate) fn white() -> Hsla {

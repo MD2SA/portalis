@@ -10,16 +10,18 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, Render, ScrollStrategy, Stateful, Subscription, Task, UniformListScrollHandle,
-    Window,
+    accesskit, div, px, uniform_list, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle,
+    Hsla, KeyDownEvent, Render, Role, ScrollStrategy, Stateful, Subscription, Task,
+    UniformListScrollHandle, Window,
 };
 use portalis_core::engine::EngineSnapshot;
 use portalis_core::logtail::{LogTailer, TailNotice};
 
+use crate::components::a11y::{self, A11yExt};
 use crate::components::theme;
 use crate::components::ui;
 
+mod actions;
 mod buffer;
 mod filter;
 mod search;
@@ -109,7 +111,7 @@ impl LogsView {
             store,
             scroll: UniformListScrollHandle::new(),
             root_focus: cx.focus_handle(),
-            search_focus: cx.focus_handle(),
+            search_focus: cx.focus_handle().tab_stop(true),
             query_cursor: 0,
             filter: LogFilter::default(),
             view: None,
@@ -118,6 +120,10 @@ impl LogsView {
             exporting: false,
             _store_subscription: store_subscription,
         }
+    }
+
+    pub(crate) fn root_focus(&self) -> FocusHandle {
+        self.root_focus.clone()
     }
 
     fn filtered(&mut self, cx: &mut Context<Self>) -> Rc<Vec<LogEntry>> {
@@ -144,6 +150,10 @@ impl LogsView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if a11y::handle_tab_key(event, None, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.control || keystroke.modifiers.platform;
         if command && keystroke.key.eq_ignore_ascii_case("f") {
@@ -154,126 +164,6 @@ impl LogsView {
         if keystroke.key == "escape" {
             window.remove_window();
         }
-    }
-
-    fn toggle_follow(&mut self, cx: &mut Context<Self>) {
-        let following = self
-            .store
-            .update(cx, |store, cx| store.mutate(cx, LogBuffer::toggle_follow));
-        if following {
-            // Follow was just re-enabled: jump to the newest line now instead
-            // of waiting for the next append.
-            self.scroll.scroll_to_bottom();
-        }
-        cx.notify();
-    }
-
-    fn clear(&mut self, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| {
-            store.mutate(cx, LogBuffer::clear);
-        });
-        self.selected = None;
-        self.feedback = Some(Feedback::info(
-            "View cleared. New lines keep arriving and log files stay on disk.",
-        ));
-        cx.notify();
-    }
-
-    fn export_text(&mut self, cx: &mut Context<Self>) -> (String, usize) {
-        let entries = self.filtered(cx);
-        let context = self.store.read(cx).report_context();
-        let text = format_export(
-            context.as_deref(),
-            &self.filter,
-            &portalis_core::clock::datetime(),
-            entries.iter(),
-        );
-        (text, entries.len())
-    }
-
-    fn copy_all(&mut self, cx: &mut Context<Self>) {
-        let (text, count) = self.export_text(cx);
-        if count == 0 {
-            return;
-        }
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.feedback = Some(Feedback::success(format!(
-            "Copied {count} line(s) with context to the clipboard (secrets redacted)"
-        )));
-        cx.notify();
-    }
-
-    fn copy_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(seq) = self.selected else {
-            return;
-        };
-        let entries = self.filtered(cx);
-        let Some(entry) = entries.iter().find(|entry| entry.seq == seq) else {
-            return;
-        };
-        let text = portalis_core::redact::redact(&entry.export_line());
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.feedback = Some(Feedback::success("Copied the selected line (redacted)"));
-        cx.notify();
-    }
-
-    fn export(&mut self, cx: &mut Context<Self>) {
-        if self.exporting {
-            return;
-        }
-        let (text, count) = self.export_text(cx);
-        let file_name = format!("portalis-logs-{}.log", portalis_core::clock::file_stamp());
-        let fallback_dir = portalis_core::backend_api::download_dir();
-        let start_dir = fallback_dir
-            .clone()
-            .filter(|dir| dir.is_dir())
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("/"));
-        let prompt = cx.prompt_for_new_path(&start_dir, Some(&file_name));
-        self.exporting = true;
-        self.feedback = Some(Feedback::info("Choose where to save the log…"));
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let (target, via_fallback) = match prompt.await {
-                Ok(Ok(Some(path))) => (Some(path), false),
-                Ok(Ok(None)) => (None, false),
-                Ok(Err(_)) | Err(_) => (fallback_dir.map(|dir| dir.join(&file_name)), true),
-            };
-            let result = match &target {
-                Some(path) => {
-                    let path = path.clone();
-                    let text = text.clone();
-                    Some(
-                        cx.background_executor()
-                            .spawn(async move { write_export(&path, &text) })
-                            .await,
-                    )
-                }
-                None => None,
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.exporting = false;
-                this.feedback = Some(match (target, result) {
-                    (Some(path), Some(Ok(()))) if via_fallback => Feedback::success(format!(
-                        "No save dialog available · saved {count} line(s) to {}",
-                        path.display()
-                    )),
-                    (Some(path), Some(Ok(()))) => {
-                        Feedback::success(format!("Saved {count} line(s) to {}", path.display()))
-                    }
-                    (Some(path), Some(Err(error))) => {
-                        Feedback::warning(format!("Could not save {}: {error}", path.display()))
-                    }
-                    (None, _) if via_fallback => {
-                        Feedback::warning("No save dialog and no download directory available")
-                    }
-                    _ => Feedback::info("Export cancelled"),
-                });
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn row(entry: &LogEntry, selected: bool) -> Div {
@@ -321,7 +211,7 @@ impl LogsView {
             )
     }
 
-    fn list(&self, entries: Rc<Vec<LogEntry>>, cx: &mut Context<Self>) -> Div {
+    fn list(&self, entries: Rc<Vec<LogEntry>>, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.selected;
         let count = entries.len();
         let widest = entries
@@ -337,8 +227,10 @@ impl LogsView {
                     .filter_map(|index| entries.get(index))
                     .map(|entry| {
                         let seq = entry.seq;
-                        Self::row(entry, selected == Some(seq))
+                        let is_selected = selected == Some(seq);
+                        Self::row(entry, is_selected)
                             .id(("log-row", seq))
+                            .a11y_option(Role::ListItem, log_row_label(entry), is_selected, true)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = if this.selected == Some(seq) {
                                     None
@@ -358,6 +250,9 @@ impl LogsView {
         .py(px(4.0));
 
         div()
+            .id("logs-list-container")
+            .role(Role::List)
+            .aria_label("Log lines")
             .mt(px(10.0))
             .flex()
             .flex_col()
@@ -510,6 +405,9 @@ impl Render for LogsView {
         };
 
         div()
+            .id("logs-root")
+            .role(Role::Application)
+            .aria_label("Logs")
             .relative()
             .flex()
             .flex_col()
@@ -572,6 +470,16 @@ fn tilde(path: &Path) -> String {
         }
     }
     path.display().to_string()
+}
+
+fn log_row_label(entry: &LogEntry) -> String {
+    format!(
+        "{} {}. {}. {}",
+        entry.at,
+        entry.source.label(),
+        entry.level.label(),
+        entry.text
+    )
 }
 
 #[cfg(test)]

@@ -45,7 +45,7 @@ optional rather than required.
   right glib package on Fedora, RHEL and openSUSE.
 - Arch (`packaging/aur/portalis/PKGBUILD` and
   `packaging/aur/portalis-git/PKGBUILD`): depends on `polkit` in addition to the
-  GPUI libraries. `optdepends` list the AUR `globalprotect-openconnect` backend,
+  GPUI libraries. `optdepends` list the `globalprotect-openconnect` backend,
   a Vulkan driver, `sudo`, `doas`, `curl` and `glib2`.
 - Tarball (`packaging/tarball/install.sh`): never installs packages. It warns
   when `pkexec`, a GlobalProtect backend or a shared library is missing.
@@ -78,8 +78,9 @@ regressing. The first build compiles GPUI and takes several minutes.
 
 The release also publishes `portalis-$version-1-x86_64.pkg.tar.zst`, built in an
 Arch Linux container from the tagged source. The AUR packages are prepared in
-`packaging/aur/` but are not published yet. Upload instructions are in
-[`packaging/aur/README.md`](../packaging/aur/README.md).
+`packaging/aur/` but are not published yet. Publishing is on hold because the
+AUR does not accept new maintainers, so the packages cannot be published. Upload
+instructions are in [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 - `packaging/aur/portalis/PKGBUILD`: AUR `portalis`, builds from the GitHub tag
   tarball `v$pkgver`. After the tag exists, run `updpkgsums` to replace the
@@ -116,12 +117,21 @@ Arch Linux container from the tagged source. The AUR packages are prepared in
 
 5. `.github/workflows/release.yml` checks the tag against the workspace version,
    builds the Rocky Linux artifacts and the Arch `.pkg.tar.zst` (with
-   `PORTALIS_ARCH_REF` set to the tag), verifies `SHA256SUMS`, and publishes the
-   GitHub release with the matching `CHANGELOG.md` section as notes and the
-   universal `install.sh` asset.
-6. Update `packaging/aur/portalis`: run `updpkgsums`, regenerate `.SRCINFO`
-   with `makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO`
-   to the AUR `portalis` repository. See
+   `PORTALIS_ARCH_REF` set to the tag), verifies `SHA256SUMS`, and creates the
+   GitHub release as a draft with the matching `CHANGELOG.md` section as notes.
+   It uploads all assets, the universal `install.sh` and `SHA256SUMS`. It then
+   creates keyless signed build provenance attestations for every asset with
+   `actions/attest`, including `install.sh` and `SHA256SUMS`, before it
+   publishes the release. A failed attestation leaves the release as a draft.
+   Re-runs update the assets of a draft or published release without turning a
+   published release back into a draft, and attest the updated assets again.
+   The in-app updater still checks `SHA256SUMS` only and does not verify
+   attestations.
+6. Update `packaging/aur/portalis` when AUR publishing can resume: run
+   `updpkgsums`, regenerate `.SRCINFO` with
+   `makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO` to
+   the AUR `portalis` repository. This step is on hold because the AUR does not
+   accept new maintainers, so the AUR packages cannot be published. See
    [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 Install results for every target are kept in

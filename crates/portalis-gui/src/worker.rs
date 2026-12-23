@@ -9,6 +9,7 @@ use portalis_core::platform::{
     LinuxSystemEvents, SystemEvent, SystemEventSource, SystemEventWatch,
 };
 use portalis_core::vpn_state::VpnState;
+use zeroize::Zeroizing;
 
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -40,8 +41,8 @@ enum HomeCommand {
     Connect,
     Disconnect,
     CancelAuth,
-    SubmitSudo(Vec<u8>),
-    SubmitVpnPassword(Vec<u8>),
+    SubmitSudo(Zeroizing<Vec<u8>>),
+    SubmitVpnPassword(Zeroizing<Vec<u8>>),
     Retry,
     SwitchGateway(String),
     ExtendSession,
@@ -114,19 +115,15 @@ impl WorkerHandle {
 
     /// Hand the password to the worker; zero it if the channel is closed.
     pub(crate) fn submit_sudo(&self, password: Vec<u8>) {
-        if let Err(error) = self.commands.send(HomeCommand::SubmitSudo(password)) {
-            if let HomeCommand::SubmitSudo(mut bytes) = error.0 {
-                bytes.fill(0);
-            }
-        }
+        let _ = self
+            .commands
+            .send(HomeCommand::SubmitSudo(Zeroizing::new(password)));
     }
 
     pub(crate) fn submit_vpn_password(&self, password: Vec<u8>) {
-        if let Err(error) = self.commands.send(HomeCommand::SubmitVpnPassword(password)) {
-            if let HomeCommand::SubmitVpnPassword(mut bytes) = error.0 {
-                bytes.fill(0);
-            }
-        }
+        let _ = self
+            .commands
+            .send(HomeCommand::SubmitVpnPassword(Zeroizing::new(password)));
     }
 
     pub(crate) fn refresh(&self) {
@@ -297,12 +294,14 @@ fn handle_command(engine: &mut Engine, command: HomeCommand, messages: &Sender<W
         HomeCommand::Connect => engine.connect(),
         HomeCommand::Disconnect => engine.disconnect(),
         HomeCommand::CancelAuth => engine.cancel_auth(),
-        HomeCommand::SubmitSudo(password) => {
+        HomeCommand::SubmitSudo(mut password) => {
+            let password = std::mem::take(&mut *password);
             if let Err(error) = engine.submit_sudo(password) {
                 let _ = messages.send(WorkerMessage::CommandFailed(error));
             }
         }
-        HomeCommand::SubmitVpnPassword(password) => {
+        HomeCommand::SubmitVpnPassword(mut password) => {
+            let password = std::mem::take(&mut *password);
             if let Err(error) = engine.submit_vpn_password(password) {
                 let _ = messages.send(WorkerMessage::CommandFailed(error));
             }

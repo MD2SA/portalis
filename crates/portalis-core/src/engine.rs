@@ -3,6 +3,7 @@ use crate::backend::{
 };
 use crate::config::{normalize_server, AuthMethod, ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::{AuthCancelReason, ChildGuard, Connection, ReconcileOutcome, SudoAction};
+use crate::failure::Failure;
 use crate::platform::SystemEvent;
 use crate::session::{
     self, CredentialClearReport, ExpiryWarning, GatewayInfo, ReconnectReason, SessionInfo,
@@ -14,6 +15,7 @@ use std::fmt;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use zeroize::Zeroize;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
 // A cancelled auth worker that never confirms exit would leave the UI stuck on "Cancelling...".
@@ -36,8 +38,7 @@ pub use snapshot::{EngineSnapshot, ReconnectStatus};
 use worker::*;
 
 fn zero_string(value: &mut String) {
-    let mut bytes = std::mem::take(value).into_bytes();
-    bytes.fill(0);
+    value.zeroize();
 }
 
 fn log_hint(path: Option<&std::path::Path>) -> String {
@@ -305,10 +306,13 @@ impl Engine {
         }
     }
 
+    fn set_failure(&mut self, failure: Failure) {
+        self.snapshot.error = Some(failure.clone());
+        self.events.push_back(EngineEvent::Error(failure));
+    }
+
     fn set_error(&mut self, message: impl Into<String>) {
-        let message = message.into();
-        self.snapshot.error = Some(message.clone());
-        self.events.push_back(EngineEvent::Error(message));
+        self.set_failure(Failure::local(message));
     }
 
     fn clear_error(&mut self) {

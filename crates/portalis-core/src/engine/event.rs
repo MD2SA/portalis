@@ -34,7 +34,7 @@ pub enum EngineEvent {
     PasswordRequired,
     Connected,
     Disconnected,
-    Error(String),
+    Error(Failure),
     // Belongs to the open sudo prompt, not a connection error.
     SudoAuthFailed(String),
     // Expected teardown, not a tunnel loss.

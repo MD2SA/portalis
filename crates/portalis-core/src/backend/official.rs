@@ -1,8 +1,9 @@
 use crate::backend::{
-    combine_bytes, error_message, lines, parse_details, parse_ssl_only, parse_status, Backend,
-    BackendError, BackendLogFile, Details, Snapshot, VpnBackend,
+    combine_bytes, error_message, lines, parse_details, parse_ssl_only, parse_status,
+    tool_unavailable_error, Backend, BackendError, BackendLogFile, Details, Snapshot, VpnBackend,
 };
 use crate::connection::AuthControl;
+use crate::failure::Failure;
 use crate::platform::{
     CommandError, CommandSpec, Platform, Service, ServiceError, ServiceState, SpawnSpec,
     SpawnStdio, StdioConfig, ToolId,
@@ -13,8 +14,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const RUN_TIMEOUT_SECS: u64 = 60;
+const STATUS_TIMEOUT_SECS: u64 = 10;
 const CONNECT_TIMEOUT_SECS: u64 = 300;
 const DISCONNECT_TIMEOUT_SECS: u64 = 60;
+
+fn is_session_conflict(message: &str) -> bool {
+    message
+        .to_ascii_lowercase()
+        .contains("already established from this linux system")
+}
 
 pub struct OfficialBackend {
     platform: Arc<Platform>,
@@ -38,9 +46,7 @@ impl OfficialBackend {
             .tools
             .resolve(ToolId::Globalprotect)
             .map(|tool| tool.path)
-            .map_err(|error| {
-                BackendError::unavailable(format!("failed to run globalprotect: {error}"))
-            })
+            .map_err(|error| tool_unavailable_error("globalprotect", error))
     }
 
     fn command_spec(&self, args: &[&str], timeout_secs: u64) -> Result<CommandSpec, BackendError> {
@@ -50,6 +56,67 @@ impl OfficialBackend {
             .timeout(Duration::from_secs(timeout_secs))
             .stdio(StdioConfig::Null)
             .env("LC_ALL", "C"))
+    }
+
+    fn cli_failure(&self, text: &str, label: &str) -> BackendError {
+        let message = error_message(text, label);
+        if is_session_conflict(&message) {
+            self.session_conflict_error(&message)
+        } else {
+            BackendError::failed(message)
+        }
+    }
+
+    fn session_conflict_error(&self, raw: &str) -> BackendError {
+        let mut detail = String::from(
+            "GlobalProtect is already running for another user or a stale session on this Linux system.",
+        );
+        detail.push(' ');
+        detail.push_str(&self.pan_gpa_diagnostic());
+        detail.push_str(" Sign out other users or reboot, then retry.");
+        if self.gpclient_installed() {
+            detail.push_str(" You can also switch Backend to gpclient in Settings › Servers.");
+        }
+        detail.push_str(&format!(" The official CLI said: {raw}"));
+        BackendError::classified(Failure::session_conflict(detail, self.gpclient_installed()))
+    }
+
+    fn pan_gpa_diagnostic(&self) -> String {
+        let processes = match self.platform.processes.list_named("PanGPA") {
+            Ok(processes) => processes,
+            Err(error) => {
+                return format!("Could not inspect PanGPA processes: {error}.");
+            }
+        };
+        let current_uid = self.platform.processes.current_uid();
+        let mut owners: Vec<_> = processes
+            .into_iter()
+            .filter(|process| process.state.is_alive())
+            .collect();
+        owners.sort_by_key(|process| (process.uid, process.pid));
+        if owners.is_empty() {
+            return "No PanGPA process is visible.".to_string();
+        }
+        let list = owners
+            .into_iter()
+            .map(|process| {
+                let label = if process.uid == 0 {
+                    "uid 0 (root)".to_string()
+                } else if process.uid == current_uid {
+                    format!("uid {} (you)", process.uid)
+                } else {
+                    format!("uid {}", process.uid)
+                };
+                format!("{label} pid {}", process.pid)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Visible PanGPA processes: {list}.")
+    }
+
+    fn gpclient_installed(&self) -> bool {
+        self.platform.tools.is_available(ToolId::Gpclient)
+            && self.platform.tools.is_available(ToolId::Gpauth)
     }
 
     fn run_command(
@@ -70,8 +137,23 @@ impl OfficialBackend {
         if output.status.success() {
             Ok(text)
         } else {
-            Err(BackendError::failed(error_message(&text, label)))
+            Err(self.cli_failure(&text, label))
         }
+    }
+
+    // GlobalProtect can reject every command when PanGPA belongs to another user. Check
+    // before spawning connect, because connect can otherwise hang until the auth timeout.
+    fn check_session_conflict(&self) -> Result<(), BackendError> {
+        let spec = self.command_spec(&["show", "--status"], STATUS_TIMEOUT_SECS)?;
+        let Ok(output) = self.platform.commands.run(&spec) else {
+            return Ok(());
+        };
+        let text = combine_bytes(&output.stdout, &output.stderr);
+        let message = error_message(&text, "globalprotect show --status");
+        if is_session_conflict(&message) {
+            return Err(self.session_conflict_error(&message));
+        }
+        Ok(())
     }
 
     pub fn describe_command(&self, args: &[&str]) -> String {
@@ -100,12 +182,12 @@ impl OfficialBackend {
                 status: "Not installed".to_string(),
                 details: Details::default(),
                 gpa_active: self.gpa_active(),
-                error: Some(error),
+                error: Some(Failure::no_backend(error)),
                 tunnel_process: None,
             };
         }
 
-        let status_text = match self.run_command(&["show", "--status"], RUN_TIMEOUT_SECS, None) {
+        let status_text = match self.run_command(&["show", "--status"], STATUS_TIMEOUT_SECS, None) {
             Ok(text) => text,
             Err(error) => {
                 return Snapshot {
@@ -114,14 +196,14 @@ impl OfficialBackend {
                     status: "Error".to_string(),
                     details: Details::default(),
                     gpa_active: self.gpa_active(),
-                    error: Some(error.to_string()),
+                    error: Some(error.failure()),
                     tunnel_process: None,
                 };
             }
         };
 
         let details = self
-            .run_command(&["show", "--details"], RUN_TIMEOUT_SECS, None)
+            .run_command(&["show", "--details"], STATUS_TIMEOUT_SECS, None)
             .map(|text| parse_details(&text))
             .unwrap_or_default();
 
@@ -143,6 +225,14 @@ impl OfficialBackend {
         control: Arc<AuthControl>,
     ) -> Result<Vec<String>, BackendError> {
         let binary = self.resolve_binary()?;
+        if control.is_cancelled() {
+            return Err(BackendError::Cancelled);
+        }
+        let preflight = self.check_session_conflict();
+        if control.is_cancelled() {
+            return Err(BackendError::Cancelled);
+        }
+        preflight?;
         let mut args = vec![
             "connect".to_string(),
             "--portal".to_string(),
@@ -175,7 +265,7 @@ impl OfficialBackend {
             Ok(output) => output,
             Err(crate::backend::ControlledError::Cancelled) => return Err(BackendError::Cancelled),
             Err(crate::backend::ControlledError::TimedOut) => {
-                return Err(BackendError::timeout(format!(
+                return Err(BackendError::sign_in_timed_out(format!(
                     "globalprotect connect timed out after {CONNECT_TIMEOUT_SECS}s"
                 )))
             }
@@ -189,7 +279,7 @@ impl OfficialBackend {
         if output.status.success() {
             Ok(lines(&text))
         } else {
-            Err(BackendError::failed(error_message(&text, "connect")))
+            Err(self.cli_failure(&text, "connect"))
         }
     }
 
@@ -341,12 +431,16 @@ impl VpnBackend for OfficialBackend {
 }
 
 fn map_command_error(error: CommandError, action: &str, timeout_secs: u64) -> BackendError {
+    let rendered = error.to_string();
     match error {
         CommandError::Timeout { .. } => {
             BackendError::timeout(format!("{action} timed out after {timeout_secs}s"))
         }
-        CommandError::NotFound { .. } | CommandError::PermissionDenied { .. } => {
-            BackendError::unavailable(format!("failed to run globalprotect: {error}"))
+        CommandError::NotFound { .. } => {
+            BackendError::no_backend(format!("failed to run globalprotect: {rendered}"))
+        }
+        CommandError::PermissionDenied { .. } => {
+            BackendError::unavailable(format!("failed to run globalprotect: {rendered}"))
         }
         other => BackendError::failed(format!("failed to run globalprotect: {other}")),
     }

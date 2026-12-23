@@ -1,4 +1,5 @@
 use super::*;
+use zeroize::Zeroize;
 
 impl HomeView {
     fn submit_sudo(&mut self, cx: &mut Context<Self>) {
@@ -16,7 +17,7 @@ impl HomeView {
 
         // Move the buffer into the worker so no copy lingers; the engine zeroes it after use.
         let kind = prompt.kind;
-        let password = std::mem::take(&mut prompt.password);
+        let password = prompt.take_password();
         prompt.busy = true;
         prompt.error = None;
         match kind {
@@ -33,7 +34,7 @@ impl HomeView {
         cx.notify();
     }
 
-    fn cancel_sudo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cancel_sudo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_prompt(cx);
         window.focus(&self.root_focus, cx);
     }
@@ -50,12 +51,14 @@ impl HomeView {
         let command = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
         if command {
             if event.keystroke.key.eq_ignore_ascii_case("v") {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                    if !printable.is_empty() {
-                        if let Some(prompt) = self.events.prompt.as_mut() {
-                            prompt.password.push_str(&printable);
-                        }
+                if let Some(mut text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let changed = self
+                        .events
+                        .prompt
+                        .as_mut()
+                        .is_some_and(|prompt| prompt.add_text(&text));
+                    text.zeroize();
+                    if changed {
                         cx.notify();
                     }
                 }
@@ -81,14 +84,14 @@ impl HomeView {
                 let Some(text) = event.keystroke.key_char.as_deref() else {
                     return;
                 };
-                let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                if printable.is_empty() {
-                    return;
+                let changed = self
+                    .events
+                    .prompt
+                    .as_mut()
+                    .is_some_and(|prompt| prompt.add_text(text));
+                if changed {
+                    cx.notify();
                 }
-                if let Some(prompt) = self.events.prompt.as_mut() {
-                    prompt.password.push_str(&printable);
-                }
-                cx.notify();
             }
         }
     }
@@ -114,10 +117,16 @@ impl HomeView {
             return div();
         };
 
-        let masked = "•".repeat(prompt.password.chars().count());
-        let empty = prompt.password.is_empty();
+        let can_submit = !prompt.busy && !prompt.password.is_empty();
         let busy = prompt.busy;
-        let can_submit = !busy && !empty;
+        let busy_label = match prompt.kind {
+            PromptKind::Sudo => "Authenticating…",
+            PromptKind::VpnPassword => "Signing in…",
+        };
+        let submit_label = match prompt.kind {
+            PromptKind::Sudo => "Continue",
+            PromptKind::VpnPassword => "Sign in",
+        };
         let kind = prompt.kind;
         let purpose = prompt.purpose.label();
         let title = match kind {
@@ -128,15 +137,6 @@ impl HomeView {
             PromptKind::Sudo => format!("Required to {purpose} the tunnel"),
             PromptKind::VpnPassword => self.vpn_password_description(),
         };
-        let busy_label = match kind {
-            PromptKind::Sudo => "Authenticating…",
-            PromptKind::VpnPassword => "Signing in…",
-        };
-        let submit_label = match kind {
-            PromptKind::Sudo => "Continue",
-            PromptKind::VpnPassword => "Sign in",
-        };
-        let focused = self.sudo_focus.is_focused(window);
 
         div()
             .absolute()
@@ -150,6 +150,11 @@ impl HomeView {
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .child(
                 div()
+                    .id("sudo-modal-card")
+                    .track_focus(&self.sudo_modal_focus)
+                    .tab_group()
+                    .role(Role::Dialog)
+                    .aria_label(title)
                     .w(px(width))
                     .max_h(px(max_height))
                     .p(px(14.0))
@@ -162,8 +167,8 @@ impl HomeView {
                     .bg(theme::surface())
                     .shadow(ui::modal_shadow())
                     .overflow_y_hidden()
-                    .child(self.sudo_header(kind, title, description, cx))
-                    .child(self.sudo_password_field(focused, busy, empty, busy_label, masked, cx))
+                    .child(self.sudo_header(kind, title, description.clone(), cx))
+                    .child(self.sudo_password_field(kind, description.clone(), window, cx))
                     .when_some(prompt.error.clone(), |this, error| {
                         this.child(
                             div()
@@ -252,16 +257,35 @@ impl HomeView {
 
     fn sudo_password_field(
         &self,
-        focused: bool,
-        busy: bool,
-        empty: bool,
-        busy_label: &'static str,
-        masked: String,
+        kind: PromptKind,
+        description: String,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let Some(prompt) = self.events.prompt.as_ref() else {
+            return div().id("sudo-password");
+        };
+        let title = match kind {
+            PromptKind::Sudo => "sudo password",
+            PromptKind::VpnPassword => "VPN password",
+        };
+        let busy_label = match kind {
+            PromptKind::Sudo => "Authenticating…",
+            PromptKind::VpnPassword => "Signing in…",
+        };
+        let busy = prompt.busy;
+        let empty = prompt.password.is_empty();
+        let masked = "•".repeat(prompt.password.chars().count());
+        let focused = self.sudo_focus.is_focused(window);
         div()
             .id("sudo-password")
             .track_focus(&self.sudo_focus)
+            .role(Role::PasswordInput)
+            .aria_label(title)
+            .aria_description(description)
+            .aria_placeholder("Password")
+            .a11y_busy(busy)
+            .a11y_focus_ring()
             .h(px(36.0))
             .px(px(10.0))
             .flex()
@@ -332,6 +356,7 @@ impl HomeView {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme::muted())
                     .cursor_pointer()
+                    .a11y_button("Cancel", true)
                     .hover(|this| this.text_color(theme::text()))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.cancel_sudo(window, cx);
@@ -359,6 +384,7 @@ impl HomeView {
                     } else {
                         theme::muted().alpha(0.65)
                     })
+                    .a11y_button(if busy { busy_label } else { submit_label }, can_submit)
                     .when(can_submit, |this| {
                         this.cursor_pointer()
                             .hover(|this| this.bg(theme::accent_hover()))

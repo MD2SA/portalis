@@ -85,10 +85,13 @@ fn catalog_snapshots_selected_backend_or_reports_not_installed() {
     assert_eq!(snapshot.backend, Backend::None);
     assert!(!snapshot.installed);
     assert_eq!(snapshot.status, "Not installed");
-    assert!(snapshot
-        .error
-        .as_deref()
-        .is_some_and(|error| error.contains("no usable backend for 'auto'")));
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
+        .contains("no usable backend for 'auto'")));
+    assert_eq!(
+        snapshot.error.as_ref().map(|error| error.kind),
+        Some(crate::failure::FailureKind::NoBackend)
+    );
 
     let dir = TempDir::new("backend-catalog-official");
     write_fake_executable(dir.path(), "globalprotect");
@@ -211,6 +214,44 @@ fn controlled_child_joins_readers_on_normal_exit() {
 }
 
 #[test]
+fn controlled_child_returns_captured_output_when_a_descendant_holds_pipes() {
+    let control = Arc::new(AuthControl::new());
+    let child = spawn_script("printf cookie; sleep 5 &");
+    assert!(!control.register_child(child.pid()));
+    let started = Instant::now();
+    let output =
+        run_controlled_child(child, &control, Duration::from_secs(30)).expect("normal exit");
+    control.complete();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"cookie");
+    assert!(output.stderr.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn parse_status_maps_disconnecting_and_not_connected() {
+    let disconnecting = parse_status("GlobalProtect status: Disconnecting");
+    assert_eq!(disconnecting, "Unknown");
+    assert_eq!(
+        crate::vpn_state::VpnState::from_snapshot(&disconnecting),
+        crate::vpn_state::VpnState::Unknown
+    );
+    assert_eq!(
+        parse_status("GlobalProtect status: Not connected"),
+        "Disconnected"
+    );
+    assert_eq!(
+        parse_status("GlobalProtect status: Disconnected"),
+        "Disconnected"
+    );
+    assert_eq!(parse_status("GlobalProtect status: Connected"), "Connected");
+    assert_eq!(
+        parse_status("GlobalProtect status: Connecting"),
+        "Connecting"
+    );
+}
+
+#[test]
 fn auth_result_debug_redacts_cookie() {
     let result = AuthResult {
         cookie: "super-secret".to_string(),
@@ -239,4 +280,98 @@ fn backend_error_display_and_cancelled_constant() {
         options: Default::default(),
     };
     assert!(gpclient::gpclient_connect_args(&target).contains(&"connect".to_string()));
+}
+
+#[test]
+fn backend_errors_map_to_typed_failures_and_keep_raw_details() {
+    use crate::failure::FailureKind;
+
+    let timeout =
+        BackendError::timeout("globalprotect show --status timed out after 10s").failure();
+    assert_eq!(timeout.kind, FailureKind::ClientNotResponding);
+    assert_eq!(
+        timeout.summary,
+        "The VPN client is not responding. Try again or restart the computer."
+    );
+    assert_eq!(
+        timeout.detail.as_deref(),
+        Some("globalprotect show --status timed out after 10s")
+    );
+
+    let sign_in_timeout = BackendError::sign_in_timed_out("gpauth timed out after 300s").failure();
+    assert_eq!(sign_in_timeout.kind, FailureKind::SignInTimedOut);
+    assert_eq!(
+        sign_in_timeout.detail.as_deref(),
+        Some("gpauth timed out after 300s")
+    );
+
+    let missing = BackendError::no_backend("failed to run gpclient: not found").failure();
+    assert_eq!(missing.kind, FailureKind::NoBackend);
+    assert_eq!(
+        missing.detail.as_deref(),
+        Some("failed to run gpclient: not found")
+    );
+
+    let raw = BackendError::failed("Could not resolve host: vpn.example.com").failure();
+    assert_eq!(raw.kind, FailureKind::ServerUnavailable);
+    assert_eq!(
+        raw.detail.as_deref(),
+        Some("Could not resolve host: vpn.example.com")
+    );
+
+    let unknown = BackendError::failed("unexpected CLI output").failure();
+    assert_eq!(unknown.kind, FailureKind::Unknown);
+    assert_eq!(unknown.summary, "Could not connect to the VPN.");
+    assert_eq!(unknown.detail.as_deref(), Some("unexpected CLI output"));
+}
+
+#[test]
+fn tool_resolution_only_reports_missing_backend_when_the_tool_is_missing() {
+    use crate::failure::FailureKind;
+    use crate::platform::{Unavailable, UnavailableReason};
+
+    let missing = tool_unavailable_error(
+        "gpclient",
+        Unavailable::new(
+            ToolId::Gpclient,
+            UnavailableReason::NotFound {
+                searched: Vec::new(),
+            },
+        ),
+    );
+    assert!(matches!(missing, BackendError::Unavailable { .. }));
+    assert_eq!(missing.failure().kind, FailureKind::NoBackend);
+    assert_eq!(
+        missing.failure().detail.as_deref(),
+        Some("failed to run gpclient: gpclient not found in any directory")
+    );
+
+    let denied = tool_unavailable_error(
+        "gpclient",
+        Unavailable::new(
+            ToolId::Gpclient,
+            UnavailableReason::PermissionDenied {
+                path: std::path::PathBuf::from("/usr/bin/gpclient"),
+                detail: "denied".to_string(),
+            },
+        ),
+    );
+    assert!(matches!(denied, BackendError::Unavailable { .. }));
+    assert_eq!(denied.failure().kind, FailureKind::Unknown);
+    assert!(denied.message().contains("permission denied"));
+
+    let not_executable = tool_unavailable_error(
+        "gpclient",
+        Unavailable::new(
+            ToolId::Gpclient,
+            UnavailableReason::NotExecutable {
+                path: std::path::PathBuf::from("/usr/bin/gpclient"),
+                detail: "not executable".to_string(),
+            },
+        ),
+    );
+    assert!(!matches!(
+        not_executable.failure().kind,
+        FailureKind::NoBackend
+    ));
 }

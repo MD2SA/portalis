@@ -2,23 +2,26 @@
 // through the shared Home entity); activation applies to the next connection.
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Stateful, Subscription, WeakEntity, Window,
+    accesskit, div, px, AnyElement, App, BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle,
+    Hsla, KeyDownEvent, MouseButton, Role, Stateful, Subscription, Task, WeakEntity, Window,
 };
 use portalis_core::config::{Config, ConnectMode};
 
+use crate::components::a11y::{self, A11yExt};
+use crate::components::auto_dismiss::dismiss_later;
 use crate::components::text_field::{
     caret_scroll, TextField, CARET_WIDTH, FIELD_PAD_X, FIELD_TEXT_SIZE,
 };
 use crate::components::theme;
 use crate::components::ui;
-use crate::config_store::{ConfigStore, LAST_SERVER_ERROR};
+use crate::config_store::ConfigStore;
 
 mod actions;
 mod dialogs;
 mod form;
 mod list;
 mod model;
+mod organisations;
 
 use form::*;
 use model::*;
@@ -34,6 +37,9 @@ pub(crate) struct ServersView {
     notice: Option<Notice>,
     dialog: Option<Dialog>,
     dialog_focus: FocusHandle,
+    dialog_return_focus: Option<FocusHandle>,
+    dialog_cancel_focus: FocusHandle,
+    dialog_primary_focus: FocusHandle,
     _store_subscription: Subscription,
     _home_subscription: Option<Subscription>,
 }
@@ -52,6 +58,8 @@ impl ServersView {
             .map(|handle| handle.0.clone());
         let home_subscription = home.map(|home| cx.observe(&home, |_, _, cx| cx.notify()));
         let dialog_focus = cx.focus_handle();
+        let dialog_cancel_focus = cx.focus_handle().tab_stop(true);
+        let dialog_primary_focus = cx.focus_handle().tab_stop(true);
 
         Self {
             store,
@@ -59,6 +67,9 @@ impl ServersView {
             notice: None,
             dialog: None,
             dialog_focus,
+            dialog_return_focus: None,
+            dialog_cancel_focus,
+            dialog_primary_focus,
             _store_subscription: store_subscription,
             _home_subscription: home_subscription,
         }
@@ -82,7 +93,7 @@ impl ServersView {
             )
         };
         let connected = self.connected(cx);
-        let notice = self.notice.clone();
+        let notice = self.notice_banner(cx);
         let add = self.add_button("servers-add", connected, cx);
         let unsaved = no_profile.then(|| self.unsaved_connection_row(cx));
 
@@ -95,6 +106,9 @@ impl ServersView {
                 .map(|(index, entry)| self.row(entry, index, cx).into_any_element())
                 .collect();
             div()
+                .id("servers-list")
+                .role(Role::List)
+                .aria_label("Saved servers")
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
@@ -120,20 +134,30 @@ impl ServersView {
                             .child(ui::section_heading(
                                 "Saved servers",
                                 "Select a server to view and edit its settings. Home uses the active server for the next connection.",
-                            ))
+                            ).flex_1().min_w(px(0.0)))
                             .child(add),
                     )
                     .when_some(unsaved, |this, unsaved| this.child(unsaved))
                     .when_some(notice, |this, notice| {
-                        this.child(Self::notice_banner(&notice))
+                        this.child(notice)
                     })
                     .child(list),
             )
             .child(self.status_line(connected))
     }
 
-    pub(crate) fn current_notice_banner(&self) -> Option<Div> {
-        self.notice.as_ref().map(Self::notice_banner)
+    pub(crate) fn schedule_notice_dismissal(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = self.notice.as_mut() {
+            if notice.tone != NoticeTone::Error && notice.dismissal.is_none() {
+                notice.dismissal = Some(dismiss_later(cx, |this: &mut Self| this.notice = None));
+            }
+        }
+    }
+
+    pub(crate) fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn unsaved_connection_row(&self, cx: &mut Context<Self>) -> Div {
@@ -153,9 +177,10 @@ impl ServersView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme::accent())
             .cursor_pointer()
+            .a11y_button("Save current connection as a server", true)
             .hover(|this| this.bg(theme::accent().alpha(0.18)))
             .child("Save as server")
-            .on_click(cx.listener(|this, _, _, cx| this.save_manual_as_server(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.save_manual_as_server(window, cx)));
 
         div()
             .w_full()

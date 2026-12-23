@@ -134,7 +134,16 @@ pub(crate) fn should_check_now(
 ) -> bool {
     enabled
         && !vpn_active
-        && last_check_secs.is_none_or(|last| now_secs.saturating_sub(last) >= CHECK_INTERVAL_SECS)
+        && last_check_secs
+            .is_none_or(|last| last > now_secs || now_secs - last >= CHECK_INTERVAL_SECS)
+}
+
+fn latest_attempt(persisted: Option<u64>, memory: Option<u64>, now: u64) -> Option<u64> {
+    [persisted, memory]
+        .into_iter()
+        .flatten()
+        .filter(|&attempt| attempt <= now)
+        .max()
 }
 
 pub(crate) fn unix_now() -> u64 {
@@ -243,12 +252,7 @@ impl Checker {
         if self.receiver.is_some() {
             return false;
         }
-        let last = match (persisted_last, self.last_attempt) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
+        let last = latest_attempt(persisted_last, self.last_attempt, now);
         should_check_now(enabled, last, now, vpn_active)
     }
 

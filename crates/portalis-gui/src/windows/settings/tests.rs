@@ -1,6 +1,7 @@
 use super::{
-    draft_is_dirty, navigation_guard, passwordless_feedback, toggle_help, ConnectionField,
-    ConnectionForm, FeedbackKind, Field, NavigationGuard, Section, ServerTab, SIDEBAR_GROUPS,
+    can_open_add_dialog, draft_is_dirty, navigation_guard, passwordless_feedback, toggle_help,
+    ConnectionField, ConnectionForm, FeedbackKind, Field, NavigationGuard, Section, ServerTab,
+    SIDEBAR_GROUPS,
 };
 use crate::config_store::{ConnectionDraft, OptionsDraft};
 use portalis_core::backend_api::BackendPreference;
@@ -145,6 +146,12 @@ fn dirty_draft_guard_confirms_only_an_open_dirty_server() {
 }
 
 #[test]
+fn add_dialog_waits_for_a_pending_navigation_confirmation() {
+    assert!(!can_open_add_dialog(true));
+    assert!(can_open_add_dialog(false));
+}
+
+#[test]
 fn dirty_draft_helper_compares_the_form_with_its_baseline() {
     let baseline = ConnectionDraft {
         portal: "vpn.example.com".to_string(),
@@ -219,4 +226,22 @@ fn help_toggle_opens_closes_and_switches_popovers() {
     assert_eq!(toggle_help(None, "first"), Some("first"));
     assert_eq!(toggle_help(Some("first"), "first"), None);
     assert_eq!(toggle_help(Some("first"), "second"), Some("second"));
+}
+
+#[test]
+fn every_field_has_a_short_label() {
+    for field in Field::ALL {
+        let label = field.label();
+        assert!(!label.is_empty());
+        assert!(!label.contains(';'));
+        assert!(!label.contains('—'));
+    }
+}
+
+#[test]
+fn fields_shrink_only_when_the_window_is_too_narrow() {
+    assert_eq!(super::controls::fitted_field_width(360.0, 1150.0), 360.0);
+    assert_eq!(super::controls::fitted_field_width(360.0, 640.0), 284.0);
+    assert_eq!(super::controls::fitted_field_width(120.0, 640.0), 120.0);
+    assert_eq!(super::controls::fitted_field_width(360.0, 200.0), 120.0);
 }

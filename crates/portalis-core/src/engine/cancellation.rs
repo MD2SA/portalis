@@ -135,7 +135,7 @@ impl Engine {
         } else if self.connection.state() != previous {
             self.pending_connect_target = None;
             self.password_pending = None;
-            self.set_error("authentication timed out");
+            self.set_failure(Failure::sign_in_timed_out("authentication timed out"));
             self.sync_state();
         }
     }
@@ -154,7 +154,7 @@ impl Engine {
         match reason {
             AuthCancelReason::Timeout => {
                 self.push_log("Authentication timed out");
-                self.set_error("authentication timed out");
+                self.set_failure(Failure::sign_in_timed_out("authentication timed out"));
             }
             AuthCancelReason::User => self.push_log("Authentication cancelled"),
         }

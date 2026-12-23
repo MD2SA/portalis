@@ -15,7 +15,7 @@ pub struct EngineSnapshot {
     pub username: String,
     pub details: Details,
     pub gpa_active: bool,
-    pub error: Option<String>,
+    pub error: Option<Failure>,
     // Offer Disconnect even in Error while a child is still tracked.
     pub has_child: bool,
     pub auth_cancelling: bool,

@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, svg, App, BoxShadow, ClickEvent, Context, Div, ElementId, Hsla, SharedString,
-    Stateful, Window,
+    div, px, svg, App, BoxShadow, ClickEvent, Context, Div, ElementId, Hsla, KeyDownEvent, Role,
+    SharedString, Stateful, Window,
 };
 use portalis_core::config::ConnectMode;
 
+use crate::components::a11y::{self, A11yExt};
 use crate::components::theme;
 
 pub(crate) const PAGE_GAP: f32 = 22.0;
@@ -36,6 +37,7 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoEleme
 pub(crate) fn icon_button(
     id: &'static str,
     path: &'static str,
+    label: &'static str,
     active: bool,
     listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -47,7 +49,10 @@ pub(crate) fn icon_button(
         .justify_center()
         .rounded(px(8.0))
         .cursor_pointer()
-        .when(active, |this| this.bg(theme::surface_raised()))
+        .a11y_button(label, true)
+        .when(active, |this| {
+            this.bg(theme::surface_raised()).a11y_toggled_state(true)
+        })
         .hover(|this| this.bg(theme::surface_raised()))
         .child(icon(
             path,
@@ -137,6 +142,8 @@ pub(crate) fn section_with_heading(heading: impl IntoElement, rows: Vec<gpui::An
     div().flex().flex_col().child(heading).child(card(rows))
 }
 
+pub(crate) const CARD_PAD_X: f32 = 16.0;
+
 pub(crate) fn setting_row(
     title: &'static str,
     description: &'static str,
@@ -153,7 +160,7 @@ pub(crate) fn setting_row(
         .justify_between()
         .gap_x(px(28.0))
         .gap_y(px(10.0))
-        .px(px(16.0))
+        .px(px(CARD_PAD_X))
         .py(px(12.0))
         .when(!last, |this| {
             this.border_b_1().border_color(theme::divider())
@@ -191,17 +198,31 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static, V: 'static>(
     cx: &mut Context<V>,
     apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
 ) -> Div {
-    segmented_inner(id, options, selected, false, cx, apply)
+    segmented_inner(
+        id,
+        options,
+        selected,
+        false,
+        SegmentedRole::Radio,
+        cx,
+        apply,
+    )
 }
 
-pub(crate) fn segmented_full<T: Copy + PartialEq + 'static, V: 'static>(
+pub(crate) fn segmented_tabs_full<T: Copy + PartialEq + 'static, V: 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
     selected: T,
     cx: &mut Context<V>,
     apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
 ) -> Div {
-    segmented_inner(id, options, selected, true, cx, apply)
+    segmented_inner(id, options, selected, true, SegmentedRole::Tab, cx, apply)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SegmentedRole {
+    Radio,
+    Tab,
 }
 
 fn segmented_inner<T: Copy + PartialEq + 'static, V: 'static>(
@@ -209,51 +230,93 @@ fn segmented_inner<T: Copy + PartialEq + 'static, V: 'static>(
     options: &[(T, &'static str)],
     selected: T,
     fill: bool,
+    role: SegmentedRole,
     cx: &mut Context<V>,
     apply: impl Fn(&mut V, T, &mut Context<V>) + 'static,
 ) -> Div {
     let apply = Rc::new(apply);
+    let option_values: Vec<(T, &'static str, bool)> = options
+        .iter()
+        .map(|(value, label)| (*value, *label, *value == selected))
+        .collect();
+    let values: Vec<(T, &'static str)> = options.to_vec();
     let mut children = Vec::with_capacity(options.len());
-    for (index, (value, label)) in options.iter().enumerate() {
-        let value = *value;
-        let label = *label;
-        let active = value == selected;
+    for (index, (value, label, active)) in option_values.into_iter().enumerate() {
         let apply = apply.clone();
-        let listener = cx.listener(move |view, _, window, cx| {
-            window.blur(cx);
-            apply(view, value, cx);
+        let apply_click = apply.clone();
+        let listener = cx.listener(move |view, event: &ClickEvent, window, cx| {
+            if matches!(event, ClickEvent::Mouse(_) | ClickEvent::Touch(_)) {
+                window.blur(cx);
+            }
+            apply_click(view, value, cx);
             cx.notify();
         });
-        children.push(
-            div()
-                .id(ElementId::named_usize(id, index))
-                .h(px(if fill { 28.0 } else { 24.0 }))
-                .px(px(10.0))
-                .when(fill, |this| this.flex_1().min_w(px(0.0)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .text_size(px(10.5))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .when(active, |this| {
-                    this.bg(theme::accent_soft()).text_color(theme::accent())
-                })
-                .when(!active, |this| {
-                    this.text_color(theme::muted())
-                        .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
-                })
-                .child(label)
-                .on_click(listener)
-                .into_any_element(),
-        );
+        let option_role = match role {
+            SegmentedRole::Radio => Role::RadioButton,
+            SegmentedRole::Tab => Role::Tab,
+        };
+        let mut option = div()
+            .id(ElementId::named_usize(id, index))
+            .h(px(if fill { 28.0 } else { 24.0 }))
+            .px(px(if fill { 4.0 } else { 10.0 }))
+            .when(fill, |this| this.flex_1().whitespace_nowrap())
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .text_size(px(10.5))
+            .font_weight(gpui::FontWeight::MEDIUM);
+        if role == SegmentedRole::Tab {
+            option = option.a11y_option(option_role, label, active, true);
+        } else {
+            option = option.a11y_toggle(option_role, label, active, true);
+        }
+        let key_values = values.clone();
+        let apply_key = apply.clone();
+        option = option
+            .when(active, |this| {
+                this.bg(theme::accent_soft()).text_color(theme::accent())
+            })
+            .when(!active, |this| {
+                this.text_color(theme::muted())
+                    .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
+            })
+            .child(label)
+            .on_click(listener)
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.modifiers.control
+                    || keystroke.modifiers.alt
+                    || keystroke.modifiers.platform
+                    || keystroke.modifiers.function
+                {
+                    return;
+                }
+                let Some(forward) = a11y::arrow_direction(&keystroke.key) else {
+                    return;
+                };
+                let Some(next) = a11y::adjacent_index(key_values.len(), index, forward) else {
+                    return;
+                };
+                if forward {
+                    window.focus_next(cx);
+                } else {
+                    window.focus_prev(cx);
+                }
+                let (next_value, _) = key_values[next];
+                apply_key(view, next_value, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        children.push(option.into_any_element());
     }
 
     div()
         .flex()
         .items_center()
         .when(fill, |this| this.w_full())
+        .when(!fill, |this| this.flex_wrap())
         .gap(px(2.0))
         .p(px(3.0))
         .rounded(px(8.0))
@@ -289,6 +352,7 @@ pub(crate) fn close_button<V: 'static>(
         .justify_center()
         .rounded(px(5.0))
         .cursor_pointer()
+        .a11y_button("Close", true)
         .hover(|this| this.bg(theme::surface_raised()))
         .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
         .child(icon("icons/x.svg", 13.0, theme::muted()))
@@ -314,6 +378,7 @@ pub(crate) fn link_button(
         .text_size(px(11.5))
         .text_color(theme::text())
         .cursor_pointer()
+        .a11y_link(label)
         .hover(|this| this.bg(theme::surface_raised()))
         .on_click(listener)
         .child(icon(glyph, 12.0, theme::muted()))

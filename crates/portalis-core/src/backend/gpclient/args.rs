@@ -4,7 +4,7 @@ pub(crate) fn gpauth_args(target: &ConnectTarget) -> Vec<String> {
     let mut args = vec![target.host.trim().to_string()];
     if target.options.browser == AuthBrowser::Auto {
         args.push("--browser".to_string());
-    } else {
+    } else if target.options.browser != AuthBrowser::Embedded {
         args.push(format!("--browser={}", target.options.browser.as_arg()));
     }
     if target.mode == ConnectMode::Gateway {
@@ -96,6 +96,19 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
     gpclient_connect_args_for(target, current_username())
 }
 
+pub(super) fn gpclient_sudo_connect_args(
+    target: &ConnectTarget,
+    hip_user: Option<String>,
+) -> Result<Vec<String>, BackendError> {
+    let hip_user = hip_user.filter(|user| !user.is_empty());
+    if target.options.hip && !target.options.hip_script.trim().is_empty() && hip_user.is_none() {
+        return Err(BackendError::failed(
+            "Cannot determine the current user for the custom HIP script. Clear it in Settings › Servers.",
+        ));
+    }
+    Ok(gpclient_connect_args_for(target, hip_user))
+}
+
 pub(crate) fn gpclient_connect_args_for(
     target: &ConnectTarget,
     hip_user: Option<String>,
@@ -113,9 +126,9 @@ pub(crate) fn gpclient_connect_args_for(
         if script.is_empty() {
             // Bare `--hip` takes an optional value, so the stdin flag must follow it before the server.
             args.push("--hip".to_string());
-        } else {
+        } else if let Some(user) = hip_user.filter(|user| !user.is_empty()) {
             args.push(format!("--hip={}", expand_home(script)));
-            if let Some(user) = hip_user.filter(|user| user != "root") {
+            if user != "root" {
                 args.push(format!("--hip-user={user}"));
             }
         }
@@ -128,8 +141,7 @@ pub(crate) fn gpclient_connect_args_for(
     }
     match target.mode {
         ConnectMode::Portal => {
-            // Reuse gpauth's external browser so a second SAML login sees its SSO session.
-            if !password_auth {
+            if !password_auth && options.browser != AuthBrowser::Embedded {
                 args.push(format!("--browser={}", options.browser.as_arg()));
             }
             let gateway = options.selected_gateway.trim();
@@ -195,7 +207,7 @@ pub(crate) fn gpclient_connect_args_for(
         // `--browser` takes an optional value, so place it after the server or clap eats the host.
         if options.browser == AuthBrowser::Auto {
             args.push("--browser".to_string());
-        } else {
+        } else if options.browser != AuthBrowser::Embedded {
             args.push(format!("--browser={}", options.browser.as_arg()));
         }
     }

@@ -11,6 +11,9 @@ Attach logs from **Settings › Privileges & diagnostics › Open logs**. Copy a
 export redact secrets, but check them before posting. See
 [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#how-do-i-report-a-bug).
 
+Report security vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md), not in public issues.
+
 ## Making a change
 
 1. Fork the repository and create your branch from `develop`:
@@ -62,3 +65,13 @@ untrusted and expect a careful review.
 
 Only the maintainer cuts releases. The flow is described in
 [PACKAGING.md](docs/PACKAGING.md#release).
+
+## Adding an organisation
+
+Edit `crates/portalis-core/src/organisations.toml` and add an
+`[[organisations]]` entry with `name`, `country`, `address`, `mode` (`portal`
+or `gateway`), `sign-in` (`sso` or `password`), `source` and optional `aliases`
+for common short names. Put the official university or IT page that shows the
+server address in `source`, and use `https://`. Do not add an address without
+that page or contact the server to test it. Run the checks above before
+opening a pull request.

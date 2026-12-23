@@ -1,8 +1,9 @@
 use gpui::prelude::*;
-use gpui::{div, px, Context, Div, Stateful};
+use gpui::{div, px, Context, Div, FocusHandle, Stateful, Window};
 use portalis_core::backend::BackendSet;
 
 use super::{Feedback, SettingsView};
+use crate::components::a11y::A11yExt;
 use crate::components::theme;
 use crate::components::ui;
 
@@ -24,8 +25,9 @@ impl SettingsView {
                 .child(Self::session_button(
                     "session-clear-confirm",
                     "Delete",
+                    None,
                     cx,
-                    |this, cx| {
+                    |this, window, cx| {
                         this.clear_confirm = false;
                         this.store
                             .update(cx, |store, _| store.request_credential_clear());
@@ -33,15 +35,18 @@ impl SettingsView {
                             Ok(summary) => Feedback::success(format!("Credentials: {summary}")),
                             Err(error) => Feedback::error(format!("Clear credentials: {error}")),
                         });
+                        window.focus(&this.session_clear_focus, cx);
                         cx.notify();
                     },
                 ))
                 .child(Self::session_button(
                     "session-clear-cancel",
                     "Keep",
+                    Some(&self.session_keep_focus),
                     cx,
-                    |this, cx| {
+                    |this, window, cx| {
                         this.clear_confirm = false;
+                        window.focus(&this.session_clear_focus, cx);
                         cx.notify();
                     },
                 ))
@@ -49,9 +54,11 @@ impl SettingsView {
             div().child(Self::session_button(
                 "session-clear",
                 "Clear credentials",
+                Some(&self.session_clear_focus),
                 cx,
-                |this, cx| {
+                |this, window, cx| {
                     this.clear_confirm = true;
+                    window.focus(&this.session_keep_focus, cx);
                     cx.notify();
                 },
             ))
@@ -128,11 +135,14 @@ impl SettingsView {
     fn session_button(
         id: &'static str,
         label: &'static str,
+        focus: Option<&FocusHandle>,
         cx: &mut Context<Self>,
-        action: fn(&mut SettingsView, &mut Context<SettingsView>),
+        action: fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>),
     ) -> Stateful<Div> {
-        div()
+        let button = div()
             .id(id)
+            .when_some(focus.cloned(), |this, focus| this.track_focus(&focus))
+            .a11y_button(label, true)
             .h(px(26.0))
             .px(px(10.0))
             .flex()
@@ -145,8 +155,8 @@ impl SettingsView {
             .text_color(theme::text())
             .cursor_pointer()
             .hover(|this| this.bg(theme::surface_raised()))
-            .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            .child(label);
+        button.on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
     }
 }
 

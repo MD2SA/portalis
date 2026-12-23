@@ -1,12 +1,13 @@
 use crate::backend::{
-    clean_output, lines, plain_command, run_controlled_child, AuthResult, Backend, BackendError,
-    ControlledError, GpclientEarlyExit, GpclientStart, Snapshot, VpnBackend,
+    clean_output, lines, plain_command, run_controlled_child, tool_unavailable_error, AuthResult,
+    Backend, BackendError, ControlledError, GpclientEarlyExit, GpclientStart, Snapshot, VpnBackend,
 };
 use crate::config::{
     AuthBrowser, AuthMethod, ClientOs, ConnectMode, ConnectTarget, ConnectionOptions, CscMode,
     KnownGateway,
 };
 use crate::connection::{process_identity, AuthControl, ChildGuard, ProcessIdentity};
+use crate::failure::Failure;
 use crate::helper::{
     encode_hex, find_pkexec, helper_available_for, ConnectRequest, HelperChild, HELPER_PATH,
     MAX_PAYLOAD_BYTES,
@@ -78,7 +79,7 @@ impl GpclientBackend {
             .tools
             .resolve(tool)
             .map(|resolved| resolved.path)
-            .map_err(|error| BackendError::unavailable(format!("failed to run {action}: {error}")))
+            .map_err(|error| tool_unavailable_error(action, error))
     }
 
     fn resolve_gpclient(&self) -> Result<PathBuf, BackendError> {

@@ -50,7 +50,7 @@ GPUI also needs a working Vulkan driver (Mesa `vulkan-radeon` or
 session, a browser for SSO/MFA, and one supported backend:
 
 - `globalprotect-openconnect` (free backend), providing `gpclient` and
-  `gpauth`. Install it from your distribution, the AUR or the
+  `gpauth`. Install it from your distribution or the
   [upstream releases](https://github.com/yuezk/GlobalProtect-openconnect/releases).
 - the official GlobalProtect CLI, providing `globalprotect`, from your
   organisation's vendor packages.

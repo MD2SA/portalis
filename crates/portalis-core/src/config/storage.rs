@@ -21,8 +21,8 @@ impl Config {
 
     pub(crate) fn load_from(path: &Path) -> (Self, Option<String>) {
         let path = Self::resolve_destination(path);
-        let contents = match std::fs::read_to_string(&path) {
-            Ok(contents) => contents,
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return (Self::with_source(&path), None);
             }
@@ -32,6 +32,20 @@ impl Config {
                     Some(format!(
                         "could not read {}: {error}. Using defaults",
                         path.display()
+                    )),
+                );
+            }
+        };
+        let contents = match String::from_utf8(bytes) {
+            Ok(contents) => contents,
+            Err(error) => {
+                let backup_note = Self::backup_note(&path, error.as_bytes());
+                return (
+                    Self::with_source(&path),
+                    Some(format!(
+                        "could not parse {}: {}. Using defaults ({backup_note})",
+                        path.display(),
+                        error.utf8_error()
                     )),
                 );
             }
@@ -71,10 +85,7 @@ impl Config {
                 )
             }
             Err(error) => {
-                let backup_note = match Self::backup(&path, contents.as_bytes()) {
-                    Ok(backup) => format!("backup saved to {}", backup.display()),
-                    Err(error) => format!("could not back up the file: {error}"),
-                };
+                let backup_note = Self::backup_note(&path, contents.as_bytes());
                 (
                     Self::with_source(&path),
                     Some(format!(
@@ -83,6 +94,13 @@ impl Config {
                     )),
                 )
             }
+        }
+    }
+
+    fn backup_note(path: &Path, contents: &[u8]) -> String {
+        match Self::backup(path, contents) {
+            Ok(backup) => format!("backup saved to {}", backup.display()),
+            Err(error) => format!("could not back up the file: {error}"),
         }
     }
 

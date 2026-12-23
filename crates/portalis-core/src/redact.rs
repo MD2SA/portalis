@@ -73,6 +73,23 @@ pub fn redact_line(line: &str) -> String {
             i += 1;
         }
         let key: String = chars[start..i].iter().collect();
+
+        if key.eq_ignore_ascii_case("globalprotectcallback") && chars.get(i) == Some(&':') {
+            out.push_str("globalprotectcallback:");
+            i += 1;
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(
+                    chars[i],
+                    '&' | ';' | ',' | '"' | '\'' | '}' | ')' | ']' | '>'
+                )
+            {
+                i += 1;
+            }
+            out.push_str(REDACTED);
+            continue;
+        }
+
         out.push_str(&key);
 
         if key.eq_ignore_ascii_case("bearer") || key.eq_ignore_ascii_case("basic") {
@@ -236,6 +253,22 @@ mod tests {
         ] {
             assert_eq!(redact_line(line), line, "{line}");
         }
+    }
+
+    #[test]
+    fn redacts_globalprotectcallback_url_payloads() {
+        assert_eq!(
+            redact_line("globalprotectcallback:PHNhbWw+abc123"),
+            "globalprotectcallback:[REDACTED]"
+        );
+        assert_eq!(
+            redact_line("open \"GlobalProtectCallback:cookie-value\" now"),
+            "open \"globalprotectcallback:[REDACTED]\" now"
+        );
+        assert_eq!(
+            redact_line("url=https://portal.example/?u=GLOBALPROTECTCALLBACK:secret&ok=1"),
+            "url=https://portal.example/?u=globalprotectcallback:[REDACTED]&ok=1"
+        );
     }
 
     #[test]

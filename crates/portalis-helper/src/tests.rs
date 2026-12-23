@@ -591,3 +591,45 @@ fn cleanup_removes_stale_helper_files_and_keeps_other_entries() {
     assert!(!owner_temp.exists());
     assert!(keep.exists());
 }
+
+#[test]
+fn request_line_reader_accepts_max_length_and_rejects_one_more_byte() {
+    let max = vec![b'a'; MAX_REQUEST_LINE_BYTES];
+    let mut reader = Cursor::new(max);
+    assert_eq!(
+        read_request_line(&mut reader).unwrap().len(),
+        MAX_REQUEST_LINE_BYTES
+    );
+
+    let mut too_long = vec![b'a'; MAX_REQUEST_LINE_BYTES + 1];
+    too_long.push(b'\n');
+    let mut reader = Cursor::new(too_long);
+    assert_eq!(
+        read_request_line(&mut reader).unwrap_err(),
+        "request line is too long"
+    );
+}
+
+#[test]
+fn spawn_connect_writes_password_line_to_child_stdin() {
+    let dir = TempDir::new("helper-spawn-password-line");
+    let base = dir.join("run");
+    let run = RunDir::open(&base, current_euid(), true).unwrap();
+    let marker = dir.join("stdin");
+    let script = format!("cat > '{}'", marker.display());
+    let open = Arc::new(AtomicBool::new(false));
+    let code = spawn_connect(
+        Path::new("/bin/sh"),
+        &["-c".to_string(), script],
+        b"secret".to_vec(),
+        true,
+        GateReader {
+            open: Arc::clone(&open),
+        },
+        current_euid(),
+        &run,
+    );
+    open.store(true, Ordering::SeqCst);
+    assert_eq!(code, 0);
+    assert_eq!(fs::read(&marker).unwrap(), b"secret\n");
+}

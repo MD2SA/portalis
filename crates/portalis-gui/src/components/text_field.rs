@@ -66,7 +66,7 @@ impl TextField {
 
     pub(crate) fn ensure_focus(&mut self, cx: &App) {
         if self.focus.is_none() {
-            self.focus = Some(cx.focus_handle());
+            self.focus = Some(cx.focus_handle().tab_stop(true));
         }
     }
 

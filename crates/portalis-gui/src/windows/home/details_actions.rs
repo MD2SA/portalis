@@ -1,7 +1,67 @@
 use super::details::format_error_report;
 use super::*;
 
+pub(super) fn notification_copy_text(notification: &HomeNotification) -> String {
+    let failure = &notification.failure;
+    let mut text = failure.summary.clone();
+    if let Some(detail) = &failure.detail {
+        text.push('\n');
+        text.push_str(detail);
+    }
+    portalis_core::redact::redact(&text)
+}
+
 impl HomeView {
+    pub(super) fn copy_notification(&mut self, cx: &mut Context<Self>) {
+        let Some(notification) = self.notification.as_ref() else {
+            return;
+        };
+        let report = notification_copy_text(notification);
+        cx.write_to_clipboard(ClipboardItem::new_string(report));
+        self.notification_copied = true;
+        self.details_feedback = Some("Error copied to clipboard".to_string());
+        cx.notify();
+    }
+
+    pub(super) fn notification_action(&mut self, cx: &mut Context<Self>) {
+        let action = self
+            .notification
+            .as_ref()
+            .and_then(|notification| notification.failure.action);
+        match action {
+            Some(FailureAction::SwitchToGpclient) => self.switch_to_gpclient(cx),
+            None => {}
+        }
+    }
+
+    fn switch_to_gpclient(&mut self, cx: &mut Context<Self>) {
+        let result = self.store.update(cx, |store, cx| {
+            let result = store.set_home_backend(BackendPreference::Gpclient);
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(()) => {
+                let store = self.store.clone();
+                self.apply_config(&store, cx);
+                self.notification = None;
+                self.notification_copied = false;
+                self.notification_details_open = false;
+            }
+            Err(error) => {
+                self.notification = Some(HomeNotification::from_failure(
+                    self.state(),
+                    Failure::local(error),
+                ));
+                self.notification_copied = false;
+                self.notification_details_open = false;
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn copy_error(&mut self, cx: &mut Context<Self>) {
         if self.snapshot.error.is_none() {
             return;
@@ -39,6 +99,7 @@ impl HomeView {
             } else {
                 theme::muted().alpha(0.5)
             })
+            .a11y_button(label, enabled)
             .when(enabled, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.border_color(theme::accent_line()))
@@ -141,8 +202,10 @@ impl HomeView {
                 .gap(px(6.0))
                 .children(gateways.into_iter().enumerate().map(|(index, gateway)| {
                     let host = gateway.host.clone();
+                    let label = format!("Switch to {}", gateway.name);
                     div()
                         .id(gpui::ElementId::named_usize("recovery-gateway", index))
+                        .a11y_button(label.clone(), true)
                         .h(px(22.0))
                         .px(px(7.0))
                         .flex()
@@ -159,7 +222,7 @@ impl HomeView {
                             this.worker.switch_gateway(host.clone());
                             cx.notify();
                         }))
-                        .child(format!("Switch to {}", gateway.name))
+                        .child(label)
                 }));
         if self.snapshot.reconnect.is_some() {
             row = row.child(Self::action_button(
@@ -223,6 +286,7 @@ impl HomeView {
             .text_size(px(9.5))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(tone)
+            .a11y_button(label, enabled)
             .when(enabled, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.border_color(theme::accent_line()))
@@ -244,6 +308,7 @@ impl HomeView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme::muted())
             .cursor_pointer()
+            .a11y_button("View logs", true)
             .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
             .on_click(cx.listener(|this, _, _, cx| {
                 crate::open_logs(cx, this.logs.clone());

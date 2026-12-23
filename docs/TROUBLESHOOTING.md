@@ -24,11 +24,13 @@ If the helper is unavailable, Portalis falls back to `sudo` or `doas` and asks
 for the password. Check that `PORTALIS_PRIVILEGE` is not set to `sudo`, `doas` or
 `none`, since those values disable the helper.
 
-## Why do I see "Polkit authorization was dismissed"?
+## Why do I see "Authorization was not granted"?
 
-That message comes from `pkexec` exiting with code 126. The polkit dialog was
-closed or cancelled before authorization completed. Press Connect again and
-approve the dialog if it appears.
+`pkexec` exited with code 126 or 127, so the polkit dialog was closed, cancelled
+or not authorized before authorization completed. Portalis shows
+**Authorization was not granted. Connect again and approve the prompt.** Press
+**Details** or open the Logs window to see the original `Polkit authorization
+was dismissed` or `Polkit did not authorize the Portalis helper` text.
 
 If the dialog appears even in a local desktop session, check that these files
 exist:
@@ -46,7 +48,7 @@ directly.
 The free backend uses `gpauth` to open the browser. Open the affected server in
 **Settings › Servers**, then the **Authentication** tab, and check the
 **Browser** setting. Try **System default**, **Chrome** or **Firefox** instead
-of **Automatic**.
+of **Automatic**. If no browser is installed, choose **Built-in window**.
 
 Make sure the app runs inside your graphical desktop session with a working
 default browser. Check that a browser is installed and that the desktop knows
@@ -60,6 +62,28 @@ If you launch Portalis from a terminal in an SSH session, the browser cannot
 open on the remote desktop. Run Portalis from the local desktop instead. For
 the official GlobalProtect CLI, follow your organisation's instructions for
 browser sign-in.
+
+If the official CLI fails with "GlobalProtect connection is already
+established" before the browser opens, the GlobalProtect service `PanGPA` is
+running for another Linux user or a stale root session. The official client
+allows only the first signed-in user to connect. Portalis shows **The VPN
+client is already in use on this computer, maybe by another user.** Check which
+user owns the process with:
+
+```bash
+ps -ef | grep PanGPA
+```
+
+If `globalprotect-openconnect` is installed, Portalis offers **Switch to
+gpclient**. That changes the connection's backend preference to `gpclient` in
+**Settings › Servers**. It does not connect for you, so press Connect when you
+are ready.
+
+Without `globalprotect-openconnect`, Portalis adds **Ask other users to sign out,
+or restart the computer** and asks you to connect again. Portalis cannot stop
+another user's GlobalProtect session. Press **Details** on the notice, or open
+the Logs window, to see the visible `PanGPA` owners, process IDs and the
+official CLI output.
 
 ## Portalis connects and then drops
 

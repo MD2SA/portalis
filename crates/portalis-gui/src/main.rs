@@ -83,11 +83,12 @@ pub(crate) fn open_home(cx: &mut App, home: Entity<HomeView>) {
         // Register once here instead of during render: gpui_platform_linux holds
         // its callback RefCell across frame rendering, so registering a platform
         // callback inside render panics with "RefCell already borrowed".
-        window.on_window_should_close(cx, move |_window, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             close_view
-                .update(cx, |this, cx| this.allow_close(cx))
+                .update(cx, |this, cx| this.allow_close(window, cx))
                 .unwrap_or(true)
         });
+        home.update(cx, |this, cx| window.focus(&this.root_focus(), cx));
         home
     });
     cx.spawn(async move |cx| {
@@ -108,6 +109,19 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
 }
 
 pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section: SettingsSection) {
+    open_settings_window(cx, store, section, false);
+}
+
+pub(crate) fn open_settings_servers_add(cx: &mut App, store: Entity<ConfigStore>) {
+    open_settings_window(cx, store, SettingsSection::Servers, true);
+}
+
+fn open_settings_window(
+    cx: &mut App,
+    store: Entity<ConfigStore>,
+    section: SettingsSection,
+    add_server: bool,
+) {
     if let Some(handle) = cx
         .try_global::<SettingsWindow>()
         .and_then(|window| window.handle)
@@ -115,6 +129,9 @@ pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section
         if handle
             .update(cx, |view, window, cx| {
                 view.show_section(section, cx);
+                if add_server {
+                    view.open_add_server(window, cx);
+                }
                 window.activate_window();
             })
             .is_ok()
@@ -145,6 +162,10 @@ pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section
     );
     let task = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| SettingsView::new(store, section, cx));
+        view.update(cx, |view, cx| window.focus(&view.root_focus(), cx));
+        if add_server {
+            view.update(cx, |view, cx| view.open_add_server(window, cx));
+        }
         let close_view = view.downgrade();
         window.on_window_should_close(cx, move |_window, cx| {
             close_view
@@ -185,8 +206,12 @@ pub(crate) fn open_logs(cx: &mut App, logs: Entity<LogStore>) {
         true,
     );
     options.window_background = WindowBackgroundAppearance::Transparent;
-    cx.open_window(options, move |_, cx| cx.new(|cx| LogsView::new(logs, cx)))
-        .detach_and_log_err(cx);
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| LogsView::new(logs, cx));
+        view.update(cx, |view, cx| window.focus(&view.root_focus(), cx));
+        view
+    })
+    .detach_and_log_err(cx);
 }
 
 fn main() {
@@ -202,6 +227,10 @@ fn main() {
             components::assets::load_fonts(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() && !desktop::keep_in_tray(cx) {
+                    if desktop::block_quit_for_update(cx) {
+                        desktop::show_home(cx);
+                        return;
+                    }
                     cx.quit();
                 }
             })

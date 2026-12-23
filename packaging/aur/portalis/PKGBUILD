@@ -6,7 +6,7 @@
 # .SRCINFO with `makepkg --printsrcinfo > .SRCINFO`. See docs/PACKAGING.md.
 
 pkgname=portalis
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)'
 arch=('x86_64')
@@ -30,7 +30,7 @@ depends=(
 )
 makedepends=('cargo' 'pkgconf')
 optdepends=(
-  'globalprotect-openconnect: free backend (gpclient and gpauth, AUR)'
+  'globalprotect-openconnect: free backend (gpclient and gpauth)'
   'vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)'
   'sudo: fallback elevation when the polkit helper is unavailable'
   'doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)'
@@ -39,7 +39,7 @@ optdepends=(
 )
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('fdd679f930d610e2fb5b939a481f1a39fdda107cf642197263eef5b6699ab2ed')
 
 prepare() {
   cd "portalis-$pkgver"

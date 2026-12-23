@@ -1,6 +1,6 @@
 pkgbase = portalis
 	pkgdesc = Unofficial GlobalProtect VPN desktop client (GPUI front end for gpclient/globalprotect)
-	pkgver = 0.2.0
+	pkgver = 0.3.0
 	pkgrel = 1
 	url = https://github.com/MD2SA/portalis
 	arch = x86_64
@@ -21,7 +21,7 @@ pkgbase = portalis
 	depends = polkit
 	depends = vulkan-icd-loader
 	depends = wayland
-	optdepends = globalprotect-openconnect: free backend (gpclient and gpauth, AUR)
+	optdepends = globalprotect-openconnect: free backend (gpclient and gpauth)
 	optdepends = vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)
 	optdepends = sudo: fallback elevation when the polkit helper is unavailable
 	optdepends = doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)
@@ -29,7 +29,7 @@ pkgbase = portalis
 	optdepends = glib2: detect sleep and resume (gdbus)
 	options = !lto
 	options = !debug
-	source = portalis-0.2.0.tar.gz::https://github.com/MD2SA/portalis/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = SKIP
+	source = portalis-0.3.0.tar.gz::https://github.com/MD2SA/portalis/archive/refs/tags/v0.3.0.tar.gz
+	sha256sums = fdd679f930d610e2fb5b939a481f1a39fdda107cf642197263eef5b6699ab2ed
 
 pkgname = portalis

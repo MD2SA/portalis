@@ -54,15 +54,15 @@ impl Engine {
     pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.connection.sudo_action().is_none() {
-            password.fill(0);
+            password.zeroize();
             return Err("no sudo prompt is active".to_string());
         }
         if self.sudo_inflight.is_some() {
-            password.fill(0);
+            password.zeroize();
             return Err("sudo authentication is already running".to_string());
         }
         if password.is_empty() {
-            password.fill(0);
+            password.zeroize();
             return Err("password cannot be empty".to_string());
         }
 
@@ -77,7 +77,7 @@ impl Engine {
                 .gpclient()
                 .sudo_authenticate(&password)
                 .map_err(|error| error.to_string());
-            password.fill(0);
+            password.zeroize();
             let _ = tx.send(WorkerMessage::SudoAuth(epoch, result));
         });
         Ok(())
@@ -87,29 +87,28 @@ impl Engine {
     pub fn submit_vpn_password(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.password_pending.is_none() {
-            password.fill(0);
+            password.zeroize();
             return Err("no password prompt is active".to_string());
         }
         if password.is_empty() {
-            password.fill(0);
+            password.zeroize();
             return Err("password cannot be empty".to_string());
         }
         let Some(target) = self.pending_connect_target.clone() else {
-            password.fill(0);
+            password.zeroize();
             self.password_pending = None;
             return Err("connection target expired. Reconnect".to_string());
         };
-        let password = match String::from_utf8(password) {
+        let mut password = match String::from_utf8(password) {
             Ok(password) => password,
             Err(error) => {
                 let mut bytes = error.into_bytes();
-                bytes.fill(0);
+                bytes.zeroize();
                 return Err("password must be valid UTF-8".to_string());
             }
         };
         let Some(epoch) = self.password_pending.take() else {
-            let mut bytes = password.into_bytes();
-            bytes.fill(0);
+            password.zeroize();
             return Err("no password prompt is active".to_string());
         };
 
@@ -175,10 +174,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .gpclient()
-                .gpclient_auth(&target, control)
-                .map_err(|error| error.to_string());
+            let result = backends.gpclient().gpclient_auth(&target, control);
             send_gpclient_auth_result(&tx, epoch, result);
         });
     }
@@ -222,10 +218,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .official()
-                .connect(&portal, &username, control)
-                .map_err(|error| error.to_string());
+            let result = backends.official().connect(&portal, &username, control);
             let _ = tx.send(WorkerMessage::OfficialConnect(epoch, result));
         });
     }
@@ -239,10 +232,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .gpclient()
-                .gpclient_disconnect()
-                .map_err(|error| error.to_string());
+            let result = backends.gpclient().gpclient_disconnect();
             let _ = tx.send(WorkerMessage::GpclientDisconnected(epoch, result));
         });
     }
@@ -256,10 +246,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .official()
-                .disconnect()
-                .map_err(|error| error.to_string());
+            let result = backends.official().disconnect();
             let _ = tx.send(WorkerMessage::OfficialDisconnect(epoch, result));
         });
     }
@@ -290,11 +277,7 @@ impl Engine {
             self.backends.gpclient().describe_gpclient(&target)
         ));
 
-        let started = self
-            .backends
-            .gpclient()
-            .gpclient_start(&cookie, &target)
-            .map_err(|error| error.to_string());
+        let started = self.backends.gpclient().gpclient_start(&cookie, &target);
         match started {
             Ok(GpclientStart::Running(child)) => {
                 zero_string(&mut cookie);
@@ -323,12 +306,14 @@ impl Engine {
                     zero_string(&mut cookie);
                     let log = log_hint(log_path.as_deref());
                     let message = format!("gpclient exited immediately ({}){log}", exit.status);
+                    let failure =
+                        Failure::from_output_with_detail(&exit.log.join("\n"), message.clone());
                     self.connection.failed();
                     self.pending_connect_target = None;
                     self.sudo_inflight = None;
                     self.sync_state();
-                    self.push_log(message.clone());
-                    self.set_error(message);
+                    self.push_log(message);
+                    self.set_failure(failure);
                 }
             }
             Err(error) => {
@@ -338,7 +323,7 @@ impl Engine {
                 self.sudo_inflight = None;
                 self.sync_state();
                 self.push_log(format!("gpclient connect failed: {error}"));
-                self.set_error(error);
+                self.set_failure(error.failure());
             }
         }
     }

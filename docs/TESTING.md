@@ -199,12 +199,17 @@ Smoke results (`packaging/build.sh smoke`):
 ### CI
 
 Daily work goes on `develop` and `main` holds released code.
-`.github/workflows/ci.yml` runs two jobs:
+`.github/workflows/ci.yml` runs three jobs:
 
 | Job | Runs on | What it does |
 |---|---|---|
 | `portalis` | pull requests to `develop` or `main`, manual runs | `cargo fmt`, Clippy and tests |
+| `audit` | pull requests to `develop` or `main` | installs `cargo-audit` and runs `cargo audit`. Vulnerabilities fail the job. Unmaintained and yanked crate warnings do not fail it |
 | `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+
+The workflow actions are pinned to full commit SHAs. Dependabot checks GitHub
+Actions and Cargo dependencies weekly against `develop` with Conventional
+Commit prefixes.
 
 Pushes run nothing. The release workflow only builds and publishes the
 packages, because the release pull request already ran the install matrix.
@@ -216,6 +221,88 @@ Repository rulesets:
 | `develop` | no deletion or force push, linear history. Pull requests need an up-to-date branch and a passing `portalis` check. The owner can push directly. |
 | `main` | no deletion or force push. Changes only arrive through a pull request with passing `portalis` and `packages` checks, merged with a merge commit. |
 | `v*` tags | cannot be moved or deleted |
+
+## Real gpclient end-to-end tests
+
+`packaging/tests/e2e/run.sh` runs the real `gpclient` binary from the Arch
+`extra` package and the latest upstream `.deb` on Ubuntu 24.04 inside
+rootless containers. Both variants print the detected `gpclient` version. The
+test binary uses the public `portalis-core` API the same way the GUI worker
+does. It starts `packaging/tests/e2e/fake_gp_server.py` from scratch inside the
+container and trusts a throwaway CA created at container start.
+
+The scenarios cover:
+
+- portal prelogin and getconfig, gateway prelogin, login, getconfig.esp, HIP
+  check and logout;
+- `/ssl-tunnel-connect.sslvpn` with `START_TUNNEL`, framed IPv4 tunnel packets
+  and DPD keepalive responses that keep the tunnel open;
+- password sign-in reaching **Connected** with a real `tun` interface, an
+  applied VPN DNS and route, then disconnect returning to **Disconnected**
+  with the DNS file restored and no `gpclient`, tunnel interface or VPN route
+  left behind;
+- a wrong password returning an error without leaking the password in logs or
+  events and without changing system state, classified as
+  `WrongCredentials` or `SignInRejected`;
+- a closed server port and an unresolvable host name both classified as
+  `ServerUnavailable`, and an untrusted server certificate classified as
+  `TlsCertificate`, with the real `gpclient` output printed in the scenario
+  log without cookies or passwords;
+- the fake server going away: engine refresh stays bounded while `gpclient`
+  retries its own reconnect timeout, and disconnect still cleans up;
+- the real `portalis-helper` receiving a stop request, measuring that
+  `gpclient` finishes logout, DNS restore and route cleanup before the 5 second
+  kill delay in `crates/portalis-helper/src/process.rs`.
+
+The test runs as an unprivileged container user with passwordless `sudo`.
+The helper scenario starts the real helper through `sudo` with `PKEXEC_UID`
+set to the test user. Minimal containers have no polkit daemon, so the
+`pkexec` and polkit authorization step itself is not covered by these tests.
+Logs land in `target/e2e/logs/`.
+
+Run it locally with Podman or Docker:
+
+```bash
+packaging/tests/e2e/run.sh
+packaging/tests/e2e/run.sh --variant arch-extra
+packaging/tests/e2e/run.sh --variant ubuntu-deb --no-build
+```
+
+`.github/workflows/compat.yml` runs both variants weekly, by manual dispatch
+and on pull requests to `main`, and uploads logs when a variant fails.
+
+### Not covered by the container test
+
+These need a real desktop, real network path, real identity provider or real
+vendor deployment, so the fake server does not cover them:
+
+- browser SSO with a real identity provider, MFA, SAML redirects and callback
+  handling;
+- sleep and resume with an active tunnel;
+- Wi-Fi to Ethernet changes, roaming and reconnects;
+- the official `globalprotect` CLI backend and its service integration;
+- real GlobalProtect portals, gateway policies, certificates and ESP;
+- polkit `pkexec` prompts on a real desktop session;
+- systemd-resolved, NetworkManager or other live desktop DNS and routing
+  integrations.
+
+### Manual release checklist for those gaps
+
+- [ ] Connect with browser SSO against a real portal and identity provider,
+      including MFA. Confirm Home reaches **Connected** only after `tun0`
+      exists.
+- [ ] Disconnect and confirm `gpclient`, `tun0`, routes and `/etc/resolv.conf`
+      are restored.
+- [ ] Suspend and resume with an active tunnel, then confirm reconnect or a
+      clear error.
+- [ ] Switch between Wi-Fi and Ethernet with the tunnel active, then confirm
+      reconnect and traffic.
+- [ ] Connect and disconnect through the official GlobalProtect CLI backend,
+      including its service status and cleanup.
+- [ ] Connect and disconnect with the installed `pkexec` helper on a real
+      desktop and confirm the polkit prompt and helper clean stop.
+- [ ] Confirm the release notes mention the tested `gpclient` versions and any
+      known incompatibility.
 
 ## Manual validation
 

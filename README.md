@@ -83,8 +83,8 @@ first if you prefer not to run it directly.
 </details>
 
 AUR PKGBUILDs are prepared in [`packaging/aur/`](packaging/aur/), but the AUR
-packages are not published yet. Use the release `.pkg.tar.zst`, the local
-PKGBUILD or the installer until then.
+packages are on hold because the AUR does not accept new maintainers. Use the
+release `.pkg.tar.zst`, the local PKGBUILD or the installer until then.
 
 To uninstall later:
 
@@ -186,6 +186,8 @@ the [user guide](docs/gpui.md#requirements).
 Contributions are welcome. Branch from `develop` and open pull requests against
 it. [CONTRIBUTING.md](CONTRIBUTING.md) explains the checks, the review and the
 project conventions.
+
+Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

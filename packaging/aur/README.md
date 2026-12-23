@@ -11,7 +11,8 @@ Both packages build the same desktop application and install the `portalis`
 binary, helper, polkit action, desktop entry, icons and licences.
 
 These packages are prepared locally but are **not published on the AUR yet**.
-Until the first push, Arch users can install the release
+Publishing is on hold because the AUR does not accept new maintainers, so the
+packages cannot be published. Until then, Arch users can install the release
 `.pkg.tar.zst` asset built in an Arch Linux container or build
 `portalis/PKGBUILD` from a checkout:
 
@@ -55,8 +56,9 @@ by hand.
 
 ## First upload
 
-The first push creates each package on the AUR. The AUR repositories are empty
-at first, which is expected.
+These steps are on hold because the AUR does not accept new maintainers. When
+that changes, the first push creates each package on the AUR. The AUR
+repositories are empty at first, which is expected.
 
 ```bash
 cd /path/to/portalis

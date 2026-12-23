@@ -11,6 +11,9 @@ Attach logs from **Settings › Privileges & diagnostics › Open logs**. Copy a
 export redact secrets, but check them before posting. See
 [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#how-do-i-report-a-bug).
 
+Report security vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md), not in public issues.
+
 ## Making a change
 
 1. Fork the repository and create your branch from `develop`:

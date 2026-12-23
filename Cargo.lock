@@ -3832,7 +3832,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml 0.8.23",
+ "toml 1.2.3+spec-1.1.0",
  "zbus 5.19.0",
  "zeroize",
 ]
@@ -3846,7 +3846,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "toml 0.8.23",
+ "toml 1.2.3+spec-1.1.0",
  "zeroize",
 ]
 

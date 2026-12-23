@@ -3,6 +3,7 @@ use crate::components::text_field::{caret_scroll, CARET_WIDTH, FIELD_TEXT_SIZE};
 use portalis_core::organisations::{self, Organisation};
 
 const SEARCH_HEIGHT: f32 = 30.0;
+const TOGGLE_SIZE: f32 = 22.0;
 const LIST_MAX_HEIGHT: f32 = 168.0;
 
 impl ServersView {
@@ -69,11 +70,11 @@ impl ServersView {
                     .text_size(px(10.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme::muted())
-                    .child("Choose your organisation"),
+                    .child("Choose your organisation (optional)"),
             )
             .child(self.organisation_search_box(form, window, cx))
-            .child(list)
-            .when(no_matches, |this| {
+            .when(form.organisations_open, |this| this.child(list))
+            .when(form.organisations_open && no_matches, |this| {
                 this.child(
                     div()
                         .text_size(px(9.5))
@@ -82,13 +83,15 @@ impl ServersView {
                         .child("Not listed? Enter the server address below."),
                 )
             })
-            .child(
-                div()
-                    .text_size(px(9.5))
-                    .line_height(px(14.0))
-                    .text_color(theme::muted())
-                    .child("Portalis is not affiliated with these organisations."),
-            )
+            .when(form.organisations_open, |this| {
+                this.child(
+                    div()
+                        .text_size(px(9.5))
+                        .line_height(px(14.0))
+                        .text_color(theme::muted())
+                        .child("Portalis is not affiliated with these organisations."),
+                )
+            })
     }
 
     fn organisation_option(
@@ -175,7 +178,7 @@ impl ServersView {
         let (before, after) = input.value.split_at(cursor);
         let empty = input.value.is_empty();
         let input_handle = input.focus_handle();
-        let viewport_width = (EDITOR_FIELD_WIDTH - FIELD_PAD_X * 2.0).max(1.0);
+        let viewport_width = EDITOR_FIELD_WIDTH - FIELD_PAD_X * 2.0 - TOGGLE_SIZE;
         let scroll = if focused {
             caret_scroll(
                 window,
@@ -217,7 +220,7 @@ impl ServersView {
             .role(Role::ComboBox)
             .aria_label("Search organisations")
             .aria_value(input.value.clone())
-            .aria_expanded(true)
+            .aria_expanded(form.organisations_open)
             .aria_placeholder("Search name, country or server")
             .a11y_focus_ring()
             .w(px(EDITOR_FIELD_WIDTH))
@@ -250,7 +253,33 @@ impl ServersView {
             .on_key_down(cx.listener(|this, event, window, cx| {
                 this.handle_organisation_search_key(event, window, cx);
             }))
-            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .child(content),
+            )
+            .child(
+                div()
+                    .id("organisation-toggle")
+                    .size(px(TOGGLE_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(theme::surface_raised()))
+                    .child(ui::icon("icons/chevron-down.svg", 12.0, theme::muted()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(form) = this.editor_mut() {
+                            form.organisations_open = !form.organisations_open;
+                        }
+                        cx.notify();
+                    })),
+            )
     }
 
     pub(super) fn pick_organisation(
@@ -298,15 +327,30 @@ impl ServersView {
             return;
         }
 
+        let open = self.editor().is_some_and(|form| form.organisations_open);
         let results_len = self
             .editor()
             .map(|form| organisations::search(&form.organisation_search.value).len())
             .unwrap_or(0);
 
         match keystroke.key.as_str() {
+            "escape" if open => {
+                if let Some(form) = self.editor_mut() {
+                    form.organisations_open = false;
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
             "escape" => {
                 self.cancel_dialog(window, cx);
                 cx.stop_propagation();
+            }
+            "down" if !open => {
+                if let Some(form) = self.editor_mut() {
+                    form.organisations_open = true;
+                }
+                cx.stop_propagation();
+                cx.notify();
             }
             "up" | "down" => {
                 let delta = if keystroke.key == "up" { -1 } else { 1 };
@@ -315,6 +359,10 @@ impl ServersView {
                 }
                 cx.stop_propagation();
                 cx.notify();
+            }
+            "enter" if !open => {
+                self.submit_editor(window, cx);
+                cx.stop_propagation();
             }
             "enter" => {
                 let selected = self

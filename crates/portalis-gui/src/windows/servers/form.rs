@@ -77,6 +77,7 @@ pub(super) struct ServerForm {
     pub(super) organisation_search: TextField,
     pub(super) organisation_scroll: gpui::ScrollHandle,
     pub(super) organisation_selected: usize,
+    pub(super) organisations_open: bool,
     pub(super) organisation: Option<Organisation>,
     pub(super) error: Option<String>,
 }
@@ -91,6 +92,7 @@ impl ServerForm {
             organisation_search: TextField::new(String::new()),
             organisation_scroll: gpui::ScrollHandle::new(),
             organisation_selected: 0,
+            organisations_open: false,
             organisation: None,
             error: None,
         }
@@ -105,6 +107,7 @@ impl ServerForm {
             organisation_search: TextField::new(String::new()),
             organisation_scroll: gpui::ScrollHandle::new(),
             organisation_selected: 0,
+            organisations_open: false,
             organisation: None,
             error: None,
         }
@@ -135,6 +138,8 @@ impl ServerForm {
             .set(organisation_profile_name(config, organisation));
         self.portal.set(organisation.address.clone());
         self.organisation = Some(organisation.clone());
+        self.edit_search_text(|input| input.set(String::new()));
+        self.organisations_open = false;
         self.error = None;
     }
 
@@ -150,6 +155,7 @@ impl ServerForm {
         if self.organisation_search.value != before {
             self.organisation_selected = 0;
             self.organisation_scroll.scroll_to_top_of_item(0);
+            self.organisations_open = !self.organisation_search.value.is_empty();
         }
     }
 

@@ -52,6 +52,17 @@ impl ServersView {
         cx.notify();
     }
 
+    pub(crate) fn open_add_with_organisations(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_add(window, cx);
+        if let Some(form) = self.editor_mut() {
+            form.organisations_open = true;
+        }
+    }
+
     pub(crate) fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(message) = edit_block_message(self.connected(cx)) {
             self.refuse_edit(message, cx);

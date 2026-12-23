@@ -15,7 +15,9 @@ Start with the [project README](../README.md) for an overview.
 ## Choosing your organisation
 
 When Home has no server address and the VPN is disconnected, **Choose your
-organisation** opens Settings › Servers with the Add server dialog. Search by
+organisation** opens Settings › Servers with the Add server dialog and the
+list open. With **Add server**, the list opens when you type or select the arrow.
+Choosing an organisation is optional. Search by
 name, common short name, country or server address to fill the name, address,
 mode and sign-in method for a listed organisation. You can still enter a
 server manually, and editing the address after a pick clears the chosen

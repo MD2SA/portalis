@@ -280,3 +280,19 @@ fn server_row_label_reports_active_state_and_mode() {
         "home. Portal mode. https://home.example.com. Backend auto. Open to edit."
     );
 }
+
+#[test]
+fn the_organisation_list_opens_while_typing_and_closes_after_a_pick() {
+    let mut form = ServerForm::add();
+    assert!(!form.organisations_open);
+
+    form.edit_search_text(|input| input.insert("iscte"));
+    assert!(form.organisations_open);
+    form.edit_search_text(|input| input.set(String::new()));
+    assert!(!form.organisations_open);
+
+    form.organisations_open = true;
+    form.pick_organisation(&organisation("vpn.iscte-iul.pt"), &Config::default());
+    assert!(!form.organisations_open);
+    assert!(form.organisation_search.value.is_empty());
+}

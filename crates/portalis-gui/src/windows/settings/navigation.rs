@@ -188,7 +188,9 @@ impl SettingsView {
             return;
         }
         let servers = self.servers.clone();
-        servers.update(cx, |servers, cx| servers.open_add(window, cx));
+        servers.update(cx, |servers, cx| {
+            servers.open_add_with_organisations(window, cx)
+        });
     }
 
     fn is_current_navigation(&self, target: &Navigation) -> bool {

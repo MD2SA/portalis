@@ -1,5 +1,5 @@
 use super::*;
-use portalis_core::config::Profile;
+use portalis_core::config::{AuthMethod, Profile};
 
 fn config_with_profiles() -> Config {
     let mut config = Config::default();
@@ -150,4 +150,135 @@ fn rename_form_prefills_target_and_name() {
     assert_eq!(draft.name, "work");
     assert_eq!(draft.portal, "");
     assert!(form.error.is_none());
+}
+
+fn organisation(address: &str) -> portalis_core::organisations::Organisation {
+    portalis_core::organisations::all()
+        .iter()
+        .find(|organisation| organisation.address == address)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn picking_a_gateway_organisation_fills_name_address_and_profile_mode_sign_in() {
+    let mut form = ServerForm::add();
+    let config = Config::default();
+    let iscte = organisation("vpn.iscte-iul.pt");
+
+    form.pick_organisation(&iscte, &config);
+    let draft = form.draft();
+
+    assert_eq!(draft.name, "Iscte - Instituto Universitário de Lisboa");
+    assert_eq!(draft.portal, "vpn.iscte-iul.pt");
+    assert_eq!(draft.organisation.as_ref(), Some(&iscte));
+
+    let mut profile = Profile::new("iscte");
+    iscte.apply_to_profile(&mut profile);
+    assert_eq!(profile.mode, ConnectMode::Gateway);
+    assert_eq!(profile.gateway, "vpn.iscte-iul.pt");
+    assert_eq!(profile.portal, "");
+    assert_eq!(profile.options.auth_method, AuthMethod::Sso);
+}
+
+#[test]
+fn picking_a_portal_password_organisation_fills_name_address_and_profile_sign_in() {
+    let mut form = ServerForm::add();
+    let config = Config::default();
+    let uab = organisation("vpn.uab.pt");
+
+    form.pick_organisation(&uab, &config);
+    let draft = form.draft();
+
+    assert_eq!(draft.name, "Universidade Aberta");
+    assert_eq!(draft.portal, "vpn.uab.pt");
+    assert_eq!(draft.organisation.as_ref(), Some(&uab));
+
+    let mut profile = Profile::new("uab");
+    uab.apply_to_profile(&mut profile);
+    assert_eq!(profile.mode, ConnectMode::Portal);
+    assert_eq!(profile.portal, "vpn.uab.pt");
+    assert_eq!(profile.gateway, "");
+    assert_eq!(profile.options.auth_method, AuthMethod::Password);
+}
+
+#[test]
+fn picking_an_existing_organisation_name_uses_the_unique_name_logic() {
+    let mut config = Config::default();
+    let iscte = organisation("vpn.iscte-iul.pt");
+    config
+        .add_profile(iscte.name.clone(), "existing.example.com".to_string())
+        .unwrap();
+    let expected = config.unique_profile_name();
+    let mut form = ServerForm::add();
+
+    form.pick_organisation(&iscte, &config);
+
+    assert_eq!(form.draft().name, expected);
+    assert_ne!(form.draft().name, iscte.name);
+}
+
+#[test]
+fn editing_the_address_after_picking_clears_hidden_organisation_settings() {
+    let mut form = ServerForm::add();
+    let config = Config::default();
+    let iscte = organisation("vpn.iscte-iul.pt");
+    form.pick_organisation(&iscte, &config);
+
+    form.edit_address(|input| {
+        input.backspace();
+        input.insert("x");
+    });
+    let draft = form.draft();
+
+    assert_eq!(draft.portal, "vpn.iscte-iul.px");
+    assert!(draft.organisation.is_none());
+
+    let uab = organisation("vpn.uab.pt");
+    form.pick_organisation(&uab, &config);
+    form.edit_address(|input| input.insert("x"));
+    let draft = form.draft();
+    assert_eq!(draft.portal, "vpn.uab.ptx");
+    assert!(draft.organisation.is_none());
+}
+
+#[test]
+fn organisation_selection_moves_within_the_result_bounds() {
+    let mut form = ServerForm::add();
+
+    form.move_selection(-1, 0);
+    assert_eq!(form.organisation_selected, 0);
+    form.move_selection(1, 3);
+    assert_eq!(form.organisation_selected, 1);
+    form.move_selection(1, 3);
+    assert_eq!(form.organisation_selected, 2);
+    form.move_selection(1, 3);
+    assert_eq!(form.organisation_selected, 2);
+    form.move_selection(-1, 3);
+    assert_eq!(form.organisation_selected, 1);
+
+    form.edit_search_text(|input| input.insert("iscte"));
+    assert_eq!(form.organisation_selected, 0);
+}
+
+#[test]
+fn moving_the_search_cursor_keeps_the_selected_row_until_text_changes() {
+    let mut form = ServerForm::add();
+    form.move_selection(1, 5);
+    form.move_selection(1, 5);
+    assert_eq!(form.organisation_selected, 2);
+
+    form.move_search_cursor(|input| input.move_left());
+    assert_eq!(form.organisation_selected, 2);
+    form.move_search_cursor(|input| input.move_right());
+    assert_eq!(form.organisation_selected, 2);
+    form.move_search_cursor(|input| input.cursor = 0);
+    assert_eq!(form.organisation_selected, 2);
+    form.move_search_cursor(|input| input.cursor = input.value.len());
+    assert_eq!(form.organisation_selected, 2);
+
+    form.edit_search_text(|input| input.backspace());
+    assert_eq!(form.organisation_selected, 2);
+    form.edit_search_text(|input| input.insert("iscte"));
+    assert_eq!(form.organisation_selected, 0);
 }

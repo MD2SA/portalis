@@ -108,6 +108,19 @@ pub(crate) fn open_settings(cx: &mut App, store: Entity<ConfigStore>) {
 }
 
 pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section: SettingsSection) {
+    open_settings_window(cx, store, section, false);
+}
+
+pub(crate) fn open_settings_servers_add(cx: &mut App, store: Entity<ConfigStore>) {
+    open_settings_window(cx, store, SettingsSection::Servers, true);
+}
+
+fn open_settings_window(
+    cx: &mut App,
+    store: Entity<ConfigStore>,
+    section: SettingsSection,
+    add_server: bool,
+) {
     if let Some(handle) = cx
         .try_global::<SettingsWindow>()
         .and_then(|window| window.handle)
@@ -115,6 +128,9 @@ pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section
         if handle
             .update(cx, |view, window, cx| {
                 view.show_section(section, cx);
+                if add_server {
+                    view.open_add_server(window, cx);
+                }
                 window.activate_window();
             })
             .is_ok()
@@ -145,6 +161,9 @@ pub(crate) fn open_settings_at(cx: &mut App, store: Entity<ConfigStore>, section
     );
     let task = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| SettingsView::new(store, section, cx));
+        if add_server {
+            view.update(cx, |view, cx| view.open_add_server(window, cx));
+        }
         let close_view = view.downgrade();
         window.on_window_should_close(cx, move |_window, cx| {
             close_view

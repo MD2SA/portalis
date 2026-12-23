@@ -9,6 +9,7 @@ pub mod engine;
 pub mod helper;
 pub mod logtail;
 pub mod options;
+pub mod organisations;
 pub mod platform;
 pub mod redact;
 pub mod session;

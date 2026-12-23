@@ -79,6 +79,33 @@ impl HomeView {
                     .child(self.mode_pill(mode, editing, cx)),
             )
             .child(self.address_card(mode, editing, window, cx))
+            .when(
+                choose_organisation_visible(
+                    self.state(),
+                    self.snapshot.has_child,
+                    self.address.value(),
+                ),
+                |this| {
+                    this.child(
+                        div()
+                            .id("home-choose-organisation")
+                            .h(px(14.0))
+                            .flex()
+                            .items_center()
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::accent())
+                            .cursor_pointer()
+                            .hover(|this| this.text_color(theme::accent_hover()))
+                            .child("Choose your organisation")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_overlays();
+                                crate::open_settings_servers_add(cx, this.store.clone());
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             .when_some(self.address.error.clone(), |this, error| {
                 this.child(
                     div()

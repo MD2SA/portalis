@@ -1,6 +1,7 @@
 use super::{
-    draft_is_dirty, navigation_guard, passwordless_feedback, toggle_help, ConnectionField,
-    ConnectionForm, FeedbackKind, Field, NavigationGuard, Section, ServerTab, SIDEBAR_GROUPS,
+    can_open_add_dialog, draft_is_dirty, navigation_guard, passwordless_feedback, toggle_help,
+    ConnectionField, ConnectionForm, FeedbackKind, Field, NavigationGuard, Section, ServerTab,
+    SIDEBAR_GROUPS,
 };
 use crate::config_store::{ConnectionDraft, OptionsDraft};
 use portalis_core::backend_api::BackendPreference;
@@ -142,6 +143,12 @@ fn dirty_draft_guard_confirms_only_an_open_dirty_server() {
     assert_eq!(navigation_guard(true, false), NavigationGuard::Proceed);
     assert_eq!(navigation_guard(false, true), NavigationGuard::Proceed);
     assert_eq!(navigation_guard(false, false), NavigationGuard::Proceed);
+}
+
+#[test]
+fn add_dialog_waits_for_a_pending_navigation_confirmation() {
+    assert!(!can_open_add_dialog(true));
+    assert!(can_open_add_dialog(false));
 }
 
 #[test]

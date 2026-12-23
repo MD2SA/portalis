@@ -161,6 +161,10 @@ fn navigation_guard(detail_open: bool, dirty: bool) -> NavigationGuard {
     }
 }
 
+fn can_open_add_dialog(navigation_pending: bool) -> bool {
+    !navigation_pending
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct HelpContent {
     id: &'static str,
@@ -277,6 +281,15 @@ impl SettingsView {
             return;
         }
         self.request_navigation(target, cx);
+    }
+
+    pub(crate) fn open_add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_navigation(Navigation::List, cx);
+        if !can_open_add_dialog(self.pending.is_some()) {
+            return;
+        }
+        let servers = self.servers.clone();
+        servers.update(cx, |servers, cx| servers.open_add(window, cx));
     }
 
     fn is_current_navigation(&self, target: &Navigation) -> bool {

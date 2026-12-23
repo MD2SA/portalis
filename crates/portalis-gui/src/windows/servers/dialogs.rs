@@ -90,6 +90,10 @@ impl ServersView {
             form.mode.subtitle(),
         ));
 
+        if form.mode == FormMode::Add {
+            card = card.child(self.organisation_picker(form, window, cx));
+        }
+
         card = card.child(
             div()
                 .flex()
@@ -106,12 +110,31 @@ impl ServersView {
         );
 
         if form.mode == FormMode::Add {
+            let address_label = match form
+                .organisation
+                .as_ref()
+                .map(|organisation| organisation.mode)
+            {
+                Some(ConnectMode::Gateway) => "Gateway address",
+                Some(ConnectMode::Portal) => "Portal address",
+                None => "Server address (optional)",
+            };
+            let helper = match form.organisation.as_ref() {
+                Some(organisation) => format!(
+                    "{} · {}. Editing the address clears the chosen organisation.",
+                    ui::mode_label(organisation.mode),
+                    organisation.sign_in.label()
+                ),
+                None => "Leave empty to configure the server in Settings. \
+                         https:// is removed when the profile is saved."
+                    .to_string(),
+            };
             card = card.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(field_label("Portal (optional)"))
+                    .child(field_label(address_label))
                     .child(self.editor_input(
                         EditorField::Portal,
                         form.field(EditorField::Portal),
@@ -124,10 +147,7 @@ impl ServersView {
                             .text_size(px(9.5))
                             .line_height(px(14.0))
                             .text_color(theme::muted())
-                            .child(
-                                "Leave empty to configure the portal in Settings. \
-                                 https:// is removed when the profile is saved.",
-                            ),
+                            .child(helper),
                     ),
             );
         }

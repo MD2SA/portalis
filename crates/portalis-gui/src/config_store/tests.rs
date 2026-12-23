@@ -1431,3 +1431,40 @@ fn save_connection_for_rejects_unknown_profiles_and_invalid_drafts_without_writi
     assert_eq!(backend.saves(), 0);
     assert_eq!(store.connection().portal, "vpn.example.com");
 }
+
+#[test]
+fn add_organisation_profile_stores_gateway_and_portal_settings() {
+    let by_address = |address: &str| {
+        portalis_core::organisations::all()
+            .iter()
+            .find(|organisation| organisation.address == address)
+            .unwrap()
+            .clone()
+    };
+
+    let (mut store, backend) = store(Config::default());
+    let iscte = by_address("vpn.iscte-iul.pt");
+    store.add_organisation_profile(&iscte.name, &iscte).unwrap();
+    let saved = backend.config();
+    let profile = saved.active_profile().unwrap();
+    assert_eq!(profile.mode, ConnectMode::Gateway);
+    assert_eq!(profile.gateway, "vpn.iscte-iul.pt");
+    assert_eq!(profile.portal, "");
+    assert_eq!(profile.options.auth_method, AuthMethod::Sso);
+    assert_eq!(store.connection().gateway, "vpn.iscte-iul.pt");
+    assert_eq!(store.connection().mode, ConnectMode::Gateway);
+
+    let uab = by_address("vpn.uab.pt");
+    store.add_organisation_profile(&uab.name, &uab).unwrap();
+    let saved = backend.config();
+    let profile = saved.active_profile().unwrap();
+    assert_eq!(profile.mode, ConnectMode::Portal);
+    assert_eq!(profile.portal, "vpn.uab.pt");
+    assert_eq!(profile.gateway, "");
+    assert_eq!(profile.options.auth_method, AuthMethod::Password);
+    assert_eq!(store.connection().portal, "vpn.uab.pt");
+    assert_eq!(store.connection().mode, ConnectMode::Portal);
+
+    let error = store.add_organisation_profile(&uab.name, &uab).unwrap_err();
+    assert!(error.contains("already exists"), "{error}");
+}

@@ -117,7 +117,15 @@ impl HomeEvents {
                 logs.push_now("Disconnected");
             }
             EngineEvent::UserStop => {}
-            EngineEvent::Error(message) | EngineEvent::SudoAuthFailed(message) => {
+            EngineEvent::Error(failure) => {
+                let message = failure.technical_text();
+                if let Some(prompt) = self.prompt.as_mut() {
+                    prompt.busy = false;
+                    prompt.error = Some(message.to_string());
+                }
+                logs.push_engine_now(LogLevel::Error, format!("Error: {message}"));
+            }
+            EngineEvent::SudoAuthFailed(message) => {
                 if let Some(prompt) = self.prompt.as_mut() {
                     prompt.busy = false;
                     prompt.error = Some(message.clone());

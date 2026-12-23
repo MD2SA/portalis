@@ -53,7 +53,7 @@ impl GpclientBackend {
                 ..crate::backend::Details::default()
             },
             gpa_active: false,
-            error,
+            error: error.map(Failure::unknown),
             tunnel_process,
         }
     }

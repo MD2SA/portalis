@@ -174,10 +174,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .gpclient()
-                .gpclient_auth(&target, control)
-                .map_err(|error| error.to_string());
+            let result = backends.gpclient().gpclient_auth(&target, control);
             send_gpclient_auth_result(&tx, epoch, result);
         });
     }
@@ -221,10 +218,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .official()
-                .connect(&portal, &username, control)
-                .map_err(|error| error.to_string());
+            let result = backends.official().connect(&portal, &username, control);
             let _ = tx.send(WorkerMessage::OfficialConnect(epoch, result));
         });
     }
@@ -238,10 +232,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .gpclient()
-                .gpclient_disconnect()
-                .map_err(|error| error.to_string());
+            let result = backends.gpclient().gpclient_disconnect();
             let _ = tx.send(WorkerMessage::GpclientDisconnected(epoch, result));
         });
     }
@@ -255,10 +246,7 @@ impl Engine {
         let tx = self.worker_tx.clone();
         let backends = self.backends.clone();
         thread::spawn(move || {
-            let result = backends
-                .official()
-                .disconnect()
-                .map_err(|error| error.to_string());
+            let result = backends.official().disconnect();
             let _ = tx.send(WorkerMessage::OfficialDisconnect(epoch, result));
         });
     }
@@ -289,11 +277,7 @@ impl Engine {
             self.backends.gpclient().describe_gpclient(&target)
         ));
 
-        let started = self
-            .backends
-            .gpclient()
-            .gpclient_start(&cookie, &target)
-            .map_err(|error| error.to_string());
+        let started = self.backends.gpclient().gpclient_start(&cookie, &target);
         match started {
             Ok(GpclientStart::Running(child)) => {
                 zero_string(&mut cookie);
@@ -322,12 +306,14 @@ impl Engine {
                     zero_string(&mut cookie);
                     let log = log_hint(log_path.as_deref());
                     let message = format!("gpclient exited immediately ({}){log}", exit.status);
+                    let failure =
+                        Failure::from_output_with_detail(&exit.log.join("\n"), message.clone());
                     self.connection.failed();
                     self.pending_connect_target = None;
                     self.sudo_inflight = None;
                     self.sync_state();
-                    self.push_log(message.clone());
-                    self.set_error(message);
+                    self.push_log(message);
+                    self.set_failure(failure);
                 }
             }
             Err(error) => {
@@ -337,7 +323,7 @@ impl Engine {
                 self.sudo_inflight = None;
                 self.sync_state();
                 self.push_log(format!("gpclient connect failed: {error}"));
-                self.set_error(error);
+                self.set_failure(error.failure());
             }
         }
     }

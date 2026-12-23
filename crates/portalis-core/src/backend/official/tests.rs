@@ -120,10 +120,13 @@ fn snapshot_reports_command_failure_without_faking_active() {
     assert_eq!(snapshot.status, "Error");
     assert!(snapshot.installed);
     assert!(!snapshot.gpa_active);
-    assert!(snapshot
-        .error
-        .as_deref()
-        .is_some_and(|error| error.contains("globalprotect show --status timed out after 10s")));
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
+        .contains("globalprotect show --status timed out after 10s")));
+    assert_eq!(
+        snapshot.error.as_ref().map(|error| error.kind),
+        Some(crate::failure::FailureKind::ClientNotResponding)
+    );
 }
 
 #[test]
@@ -340,6 +343,14 @@ fn connect_rejects_a_session_owned_by_another_user_before_spawning() {
     assert!(error.message().contains("No PanGPA process is visible."));
     assert!(!error.message().contains("switch Backend to gpclient"));
     assert!(error.message().contains(CONFLICT));
+    let failure = error.failure();
+    assert_eq!(failure.kind, crate::failure::FailureKind::SessionConflict);
+    assert_eq!(
+        failure.summary,
+        "The VPN client is already in use on this computer, maybe by another user. Ask other users to sign out, or restart the computer."
+    );
+    assert_eq!(failure.action, None);
+    assert_eq!(failure.detail.as_deref(), Some(error.message()));
     assert!(runner.spawn_calls().is_empty());
     assert_eq!(runner.calls().len(), 1);
 }
@@ -421,6 +432,46 @@ fn session_conflict_error_suggests_installed_gpclient() {
     assert!(error
         .message()
         .contains("You can also switch Backend to gpclient in Settings › Servers."));
+    let failure = error.failure();
+    assert_eq!(failure.kind, crate::failure::FailureKind::SessionConflict);
+    assert_eq!(
+        failure.summary,
+        "The VPN client is already in use on this computer, maybe by another user."
+    );
+    assert_eq!(
+        failure.action,
+        Some(crate::failure::FailureAction::SwitchToGpclient)
+    );
+    assert!(failure
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.contains(CONFLICT)));
+}
+
+#[test]
+fn permission_denied_is_not_reported_as_a_missing_backend() {
+    use crate::failure::FailureKind;
+
+    let denied = map_command_error(
+        CommandError::PermissionDenied {
+            program: std::path::PathBuf::from("/usr/lib/globalprotect"),
+            detail: "denied".to_string(),
+        },
+        "globalprotect show --status",
+        10,
+    );
+    assert!(matches!(denied, BackendError::Unavailable { .. }));
+    assert_eq!(denied.failure().kind, FailureKind::Unknown);
+    assert!(denied.message().contains("failed to run globalprotect"));
+
+    let missing = map_command_error(
+        CommandError::NotFound {
+            program: std::path::PathBuf::from("/usr/lib/globalprotect"),
+        },
+        "globalprotect show --status",
+        10,
+    );
+    assert_eq!(missing.failure().kind, FailureKind::NoBackend);
 }
 
 #[test]
@@ -472,10 +523,13 @@ fn snapshot_explains_an_owned_session_conflict() {
     let snapshot = backend.snapshot();
 
     assert_eq!(snapshot.status, "Error");
-    assert!(snapshot
-        .error
-        .as_deref()
-        .is_some_and(|error| error.contains("already running for another user")));
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
+        .contains("already running for another user")));
+    assert_eq!(
+        snapshot.error.as_ref().map(|error| error.kind),
+        Some(crate::failure::FailureKind::SessionConflict)
+    );
 }
 
 #[test]

@@ -5,8 +5,10 @@ use gpui::{
     div, px, BoxShadow, ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle,
     Hsla, KeyDownEvent, MouseButton, Render, Stateful, Subscription, Task, Window,
 };
+use portalis_core::backend_api::BackendPreference;
 use portalis_core::config::{normalize_server, ConnectMode, KnownGateway};
 use portalis_core::engine::{Engine, EngineEvent, EngineSnapshot, QuitStop, SudoPurpose};
+use portalis_core::failure::{Failure, FailureAction};
 use portalis_core::vpn_state::VpnState;
 
 use crate::components::theme;
@@ -62,10 +64,11 @@ pub(crate) struct HomeView {
     profile_popover_error: Option<String>,
     notification: Option<HomeNotification>,
     notification_copied: bool,
+    notification_details_open: bool,
     backend_command_copied: bool,
     clear_confirm: bool,
     // Avoids reopening a dismissed notice on every poll of the same persistent error.
-    last_engine_error: Option<String>,
+    last_engine_error: Option<Failure>,
     quit_prompt: bool,
     stop_on_quit: QuitStop,
     _config_subscription: Subscription,
@@ -178,6 +181,7 @@ impl HomeView {
             profile_popover_error: None,
             notification: None,
             notification_copied: false,
+            notification_details_open: false,
             backend_command_copied: false,
             clear_confirm: false,
             last_engine_error: None,
@@ -225,9 +229,12 @@ impl HomeView {
             events,
         } = update;
         let latest_error_event = events.iter().rev().find_map(|event| match event {
-            EngineEvent::Error(message) | EngineEvent::SudoAuthFailed(message) => {
-                Some(message.clone())
-            }
+            EngineEvent::Error(failure) => Some(failure.clone()),
+            _ => None,
+        });
+        let latest_error_text = events.iter().rev().find_map(|event| match event {
+            EngineEvent::Error(failure) => Some(failure.technical_text().to_string()),
+            EngineEvent::SudoAuthFailed(message) => Some(message.clone()),
             _ => None,
         });
         let home_events = &mut self.events;
@@ -241,7 +248,7 @@ impl HomeView {
         self.remember_reported_gateways(&snapshot.details.gateways, cx);
         self.snapshot = snapshot;
         let prompt_open = self.events.prompt.is_some();
-        let prompt_owns_error = latest_error_event.as_deref().is_some_and(|message| {
+        let prompt_owns_error = latest_error_text.as_deref().is_some_and(|message| {
             self.events
                 .prompt
                 .as_ref()
@@ -252,12 +259,13 @@ impl HomeView {
             &mut self.notification,
             &mut self.last_engine_error,
             self.snapshot.state,
-            self.snapshot.error.as_deref(),
-            latest_error_event.as_deref(),
+            self.snapshot.error.as_ref(),
+            latest_error_event.as_ref(),
             prompt_open,
             prompt_owns_error,
         ) {
             self.notification_copied = false;
+            self.notification_details_open = false;
         }
         if was_editing && !self.editing_enabled() {
             let address = displayed_address(&self.store.read(cx).connection());

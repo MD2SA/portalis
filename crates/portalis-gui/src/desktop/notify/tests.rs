@@ -60,14 +60,14 @@ fn failure_after_a_retry_teardown_is_notified() {
         .observe(VpnState::Disconnected, &[EngineEvent::Disconnected], "vpn")
         .is_empty());
     assert!(tracker.observe(VpnState::Connecting, &[], "vpn").is_empty());
-    let error = [EngineEvent::Error("auth failed".to_string())];
+    let error = [EngineEvent::Error(Failure::unknown("auth failed"))];
     assert_eq!(
         tracker.observe(VpnState::Error, &error, "vpn"),
         vec![Notice::Failed {
-            message: "auth failed".to_string()
+            message: "Could not connect to the VPN.".to_string()
         }]
     );
-    let later = [EngineEvent::Error("timeout".to_string())];
+    let later = [EngineEvent::Error(Failure::unknown("timeout"))];
     assert_eq!(tracker.observe(VpnState::Error, &later, "vpn").len(), 1);
 }
 
@@ -79,7 +79,7 @@ fn failure_after_a_teardown_that_skips_disconnected_is_notified() {
     assert!(tracker
         .observe(VpnState::WaitingBrowser, &[], "vpn")
         .is_empty());
-    let error = [EngineEvent::Error("auth failed".to_string())];
+    let error = [EngineEvent::Error(Failure::unknown("auth failed"))];
     assert_eq!(tracker.observe(VpnState::Error, &error, "vpn").len(), 1);
 }
 
@@ -110,7 +110,7 @@ fn unexpected_drop_notifies_with_the_reason() {
     let notices = tracker.observe(
         VpnState::Error,
         &[
-            EngineEvent::Error("gpclient exited".to_string()),
+            EngineEvent::Error(Failure::wrong_credentials("gpclient exited")),
             EngineEvent::Disconnected,
         ],
         "vpn",
@@ -118,16 +118,37 @@ fn unexpected_drop_notifies_with_the_reason() {
     assert_eq!(
         notices,
         vec![Notice::Dropped {
-            reason: Some("gpclient exited".to_string())
+            reason: Some("Wrong username or password. Check both and try again.".to_string())
         }]
     );
     assert!(tracker
         .observe(
             VpnState::Error,
-            &[EngineEvent::Error("gpclient exited".to_string())],
+            &[EngineEvent::Error(Failure::wrong_credentials(
+                "gpclient exited"
+            ))],
             "vpn"
         )
         .is_empty());
+}
+
+#[test]
+fn desktop_notifications_use_only_the_summary() {
+    let mut tracker = NoticeTracker::default();
+    let failure = Failure::tls_certificate("certificate verify failed: secret.example");
+    let notices = tracker.observe(
+        VpnState::Error,
+        &[EngineEvent::Error(failure.clone())],
+        "vpn",
+    );
+    assert_eq!(
+        notices,
+        vec![Notice::Failed {
+            message: failure.summary.clone()
+        }]
+    );
+    assert!(!notices[0].body().contains("secret.example"));
+    assert!(!notices[0].body().contains("certificate verify failed"));
 }
 
 #[test]
@@ -143,11 +164,11 @@ fn poll_detected_drop_without_events_still_notifies() {
 #[test]
 fn connection_errors_notify_once_per_message_and_attempt() {
     let mut tracker = NoticeTracker::default();
-    let error = [EngineEvent::Error("auth failed".to_string())];
+    let error = [EngineEvent::Error(Failure::unknown("auth failed"))];
     assert_eq!(
         tracker.observe(VpnState::Error, &error, "vpn"),
         vec![Notice::Failed {
-            message: "auth failed".to_string()
+            message: "Could not connect to the VPN.".to_string()
         }]
     );
     assert!(tracker.observe(VpnState::Error, &error, "vpn").is_empty());
@@ -163,7 +184,7 @@ fn cancelling_sign_in_is_silent() {
             VpnState::Disconnected,
             &[
                 STOP,
-                EngineEvent::Error("authentication cancelled".to_string())
+                EngineEvent::Error(Failure::unknown("authentication cancelled"))
             ],
             "vpn"
         )
@@ -191,11 +212,11 @@ fn cancelling_the_password_prompt_clears_user_stop_after_disconnected() {
             "vpn"
         )
         .is_empty());
-    let error = [EngineEvent::Error("auth failed".to_string())];
+    let error = [EngineEvent::Error(Failure::unknown("auth failed"))];
     assert_eq!(
         tracker.observe(VpnState::Error, &error, "vpn"),
         vec![Notice::Failed {
-            message: "auth failed".to_string()
+            message: "Could not connect to the VPN.".to_string()
         }]
     );
 }
@@ -205,7 +226,7 @@ fn a_new_attempt_reports_failures_again_after_a_user_stop() {
     let mut tracker = NoticeTracker::default();
     tracker.observe(VpnState::Disconnected, &[STOP], "vpn");
     tracker.begin_attempt();
-    let error = [EngineEvent::Error("auth failed".to_string())];
+    let error = [EngineEvent::Error(Failure::unknown("auth failed"))];
     assert_eq!(tracker.observe(VpnState::Error, &error, "vpn").len(), 1);
 }
 

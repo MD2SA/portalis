@@ -3,7 +3,11 @@ use super::*;
 const ERROR_REPORT_LOG_LINES: usize = 30;
 
 pub(super) fn format_error_report(snapshot: &EngineSnapshot, logs: &str) -> String {
-    let error = snapshot.error.as_deref().unwrap_or("No error recorded");
+    let error = snapshot
+        .error
+        .as_ref()
+        .map(Failure::technical_text)
+        .unwrap_or("No error recorded");
 
     let mut report = String::new();
     report.push_str(&format!(
@@ -107,7 +111,7 @@ impl HomeView {
     }
 
     pub(super) fn details_sheet(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
-        let error = self.snapshot.error.as_deref();
+        let error = self.snapshot.error.as_ref().map(Failure::technical_text);
         let has_error = error.is_some();
         let (logs, has_logs) = {
             let store = self.logs.read(cx);

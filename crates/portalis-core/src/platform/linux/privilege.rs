@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use zeroize::Zeroize;
 
 use crate::platform::{
     format_duration_short, CommandError, CommandOutput, CommandRunner, CommandSpec, EnvSnapshot,
@@ -69,7 +70,7 @@ impl PrivilegeBroker for SudoPrivilegeBroker {
             .env("LC_ALL", "C");
         let result = self.runner.run(&spec);
         // Wipe the password copy even when spawn failed.
-        spec.input.fill(0);
+        spec.input.zeroize();
         let output = result.map_err(|error| map_command_error(error, "sudo authentication"))?;
         if output.status.success() {
             return Ok(());

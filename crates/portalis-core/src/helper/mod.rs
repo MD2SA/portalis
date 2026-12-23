@@ -17,6 +17,7 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use zeroize::Zeroize;
 
 pub(crate) const HELPER_PATH: &str = "/usr/libexec/portalis/portalis-helper";
 pub(crate) const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.md2sa.portalis.policy";
@@ -272,11 +273,11 @@ pub fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
     let mut decoded = Vec::with_capacity(bytes.len() / 2);
     for pair in bytes.as_chunks::<2>().0 {
         let Some(high) = hex_nibble(pair[0]) else {
-            decoded.fill(0);
+            decoded.zeroize();
             return Err("hex payload contains an invalid digit".to_string());
         };
         let Some(low) = hex_nibble(pair[1]) else {
-            decoded.fill(0);
+            decoded.zeroize();
             return Err("hex payload contains an invalid digit".to_string());
         };
         decoded.push((high << 4) | low);
@@ -465,7 +466,7 @@ pub fn validate_payload(payload: &[u8]) -> Result<(), String> {
 pub fn validate_request(req: &ConnectRequest, invoking_uid: u32) -> Result<CanonicalPaths, String> {
     let mut payload = decode_hex(&req.payload_hex)?;
     let result = validate_request_with_payload(req, invoking_uid, &payload);
-    payload.fill(0);
+    payload.zeroize();
     result
 }
 

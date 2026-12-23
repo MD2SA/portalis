@@ -1,8 +1,21 @@
 use super::*;
+use std::os::unix::fs::OpenOptionsExt;
+use zeroize::{Zeroize, Zeroizing};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 
 const GPCLIENT_START_GRACE: Duration = Duration::from_millis(500);
+
+pub(super) fn open_gpclient_log(path: &Path) -> std::io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    Ok(file)
+}
 
 impl GpclientBackend {
     pub fn gpclient_auth(
@@ -27,7 +40,7 @@ impl GpclientBackend {
         let outcome = run_controlled_child(child, &control, AUTH_TIMEOUT);
         control.complete();
 
-        let output = match outcome {
+        let mut output = match outcome {
             Ok(output) => output,
             Err(ControlledError::Cancelled) => return Err(BackendError::Cancelled),
             Err(ControlledError::TimedOut) => {
@@ -41,10 +54,12 @@ impl GpclientBackend {
             }
         };
         if control.is_cancelled() {
+            output.stdout.zeroize();
             return Err(BackendError::Cancelled);
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stdout = Zeroizing::new(String::from_utf8_lossy(&output.stdout).to_string());
+        output.stdout.zeroize();
         let stderr = clean_output(&String::from_utf8_lossy(&output.stderr));
         let mut logs = lines(&stderr);
 
@@ -57,15 +72,17 @@ impl GpclientBackend {
             }));
         }
 
-        let cookie = stdout.trim().to_string();
+        let mut cookie = stdout.trim().to_string();
         if cookie.is_empty() {
             return Err(BackendError::failed("gpauth returned an empty cookie"));
         }
         if let Some(error) = gpauth_failure(&cookie) {
+            cookie.zeroize();
             return Err(BackendError::failed(error));
         }
 
         if control.is_cancelled() {
+            cookie.zeroize();
             return Err(BackendError::Cancelled);
         }
         let sudo_ready = self.sudo_connect_ready_for(&target.options);
@@ -77,6 +94,7 @@ impl GpclientBackend {
             ));
         }
         if control.is_cancelled() {
+            cookie.zeroize();
             return Err(BackendError::Cancelled);
         }
         Ok(AuthResult {
@@ -127,18 +145,8 @@ impl GpclientBackend {
                 BackendError::failed(format!("creating {}: {error}", parent.display()))
             })?;
         }
-        let log = fs::File::create(&log_path).map_err(|error| {
+        let log = open_gpclient_log(&log_path).map_err(|error| {
             BackendError::failed(format!("creating {}: {error}", log_path.display()))
-        })?;
-        let mut permissions = log
-            .metadata()
-            .map_err(|error| {
-                BackendError::failed(format!("reading {} metadata: {error}", log_path.display()))
-            })?
-            .permissions();
-        permissions.set_mode(0o600);
-        fs::set_permissions(&log_path, permissions).map_err(|error| {
-            BackendError::failed(format!("securing {}: {error}", log_path.display()))
         })?;
         let log_err = log
             .try_clone()
@@ -185,20 +193,20 @@ impl GpclientBackend {
             };
             let result = serde_json::to_vec(&request);
             let mut hex_bytes = std::mem::take(&mut request.payload_hex).into_bytes();
-            hex_bytes.fill(0);
+            hex_bytes.zeroize();
             let mut line = match result {
-                Ok(mut line) => {
-                    line.push(b'\n');
-                    line
-                }
+                Ok(line) => line,
                 Err(error) => {
                     return Err(BackendError::failed(format!(
                         "failed to encode portalis-helper request: {error}"
                     )))
                 }
             };
-            let error = child.write_initial(&line).err();
-            line.fill(0);
+            let error = child
+                .write_initial(&line)
+                .err()
+                .or_else(|| child.write_initial(b"\n").err());
+            line.zeroize();
             (Box::new(child) as Box<dyn ManagedChild>, error)
         } else {
             let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
@@ -213,10 +221,11 @@ impl GpclientBackend {
             // Keep EPIPE: an early exit is classified below, and a child running without its cookie is unhealthy.
             let write_error = if target.options.auth_method == AuthMethod::Password {
                 // gpclient reads --passwd-on-stdin as a line.
-                let mut payload = cookie.as_bytes().to_vec();
+                let mut payload = Vec::with_capacity(cookie.len() + 1);
+                payload.extend_from_slice(cookie.as_bytes());
                 payload.push(b'\n');
                 let error = managed.write_stdin(&payload).err();
-                payload.fill(0);
+                payload.zeroize();
                 error
             } else {
                 managed.write_stdin(cookie.as_bytes()).err()

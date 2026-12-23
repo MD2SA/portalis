@@ -1,4 +1,7 @@
 use super::*;
+use zeroize::Zeroize;
+
+pub(super) const PASSWORD_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PromptKind {
@@ -21,7 +24,7 @@ impl SudoPrompt {
         Self {
             kind: PromptKind::Sudo,
             purpose,
-            password: String::new(),
+            password: String::with_capacity(PASSWORD_CAPACITY),
             busy: false,
             error: None,
         }
@@ -31,19 +34,29 @@ impl SudoPrompt {
         Self {
             kind: PromptKind::VpnPassword,
             purpose: SudoPurpose::Connect,
-            password: String::new(),
+            password: String::with_capacity(PASSWORD_CAPACITY),
             busy: false,
             error: None,
         }
+    }
+
+    pub(super) fn add_text(&mut self, text: &str) -> bool {
+        let start = self.password.len();
+        self.password
+            .extend(text.chars().filter(|ch| !ch.is_control()));
+        self.password.len() != start
+    }
+
+    pub(super) fn take_password(&mut self) -> String {
+        let password = std::mem::take(&mut self.password);
+        self.password = String::with_capacity(PASSWORD_CAPACITY);
+        password
     }
 }
 
 impl Drop for SudoPrompt {
     fn drop(&mut self) {
-        // Overwrite the buffer before releasing it. Submit moves it into the worker, so this only
-        // covers cancellations, replacements and a closed window.
-        let mut bytes = std::mem::take(&mut self.password).into_bytes();
-        bytes.fill(0);
+        self.password.zeroize();
     }
 }
 
@@ -178,5 +191,38 @@ impl HomeEvents {
         {
             self.prompt = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_buffers_are_preallocated_and_restored_after_submit() {
+        let mut prompt = SudoPrompt::new(SudoPurpose::Connect);
+        let capacity = prompt.password.capacity();
+        assert!(capacity >= PASSWORD_CAPACITY);
+        for _ in 0..PASSWORD_CAPACITY {
+            assert!(prompt.add_text("a"));
+        }
+        assert_eq!(prompt.password.capacity(), capacity);
+        assert_eq!(prompt.password.len(), PASSWORD_CAPACITY);
+
+        let mut taken = prompt.take_password();
+        assert_eq!(taken.len(), PASSWORD_CAPACITY);
+        taken.zeroize();
+        assert!(prompt.password.is_empty());
+        assert!(prompt.password.capacity() >= PASSWORD_CAPACITY);
+        assert!(SudoPrompt::vpn_password().password.capacity() >= PASSWORD_CAPACITY);
+    }
+
+    #[test]
+    fn password_input_drops_control_characters() {
+        let mut prompt = SudoPrompt::new(SudoPurpose::Connect);
+        assert!(prompt.add_text("ab\ncd\tef"));
+        assert_eq!(prompt.password, "abcdef");
+        assert!(!prompt.add_text("\n\r\t"));
+        assert_eq!(prompt.password, "abcdef");
     }
 }

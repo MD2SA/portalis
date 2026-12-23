@@ -1,4 +1,5 @@
 use super::*;
+use zeroize::Zeroize;
 
 impl HomeView {
     fn submit_sudo(&mut self, cx: &mut Context<Self>) {
@@ -16,7 +17,7 @@ impl HomeView {
 
         // Move the buffer into the worker so no copy lingers; the engine zeroes it after use.
         let kind = prompt.kind;
-        let password = std::mem::take(&mut prompt.password);
+        let password = prompt.take_password();
         prompt.busy = true;
         prompt.error = None;
         match kind {
@@ -50,12 +51,14 @@ impl HomeView {
         let command = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
         if command {
             if event.keystroke.key.eq_ignore_ascii_case("v") {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                    if !printable.is_empty() {
-                        if let Some(prompt) = self.events.prompt.as_mut() {
-                            prompt.password.push_str(&printable);
-                        }
+                if let Some(mut text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let changed = self
+                        .events
+                        .prompt
+                        .as_mut()
+                        .is_some_and(|prompt| prompt.add_text(&text));
+                    text.zeroize();
+                    if changed {
                         cx.notify();
                     }
                 }
@@ -81,14 +84,14 @@ impl HomeView {
                 let Some(text) = event.keystroke.key_char.as_deref() else {
                     return;
                 };
-                let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                if printable.is_empty() {
-                    return;
+                let changed = self
+                    .events
+                    .prompt
+                    .as_mut()
+                    .is_some_and(|prompt| prompt.add_text(text));
+                if changed {
+                    cx.notify();
                 }
-                if let Some(prompt) = self.events.prompt.as_mut() {
-                    prompt.password.push_str(&printable);
-                }
-                cx.notify();
             }
         }
     }

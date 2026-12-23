@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+use zeroize::Zeroize;
 
 pub(crate) const RUN_DIR: &str = "/run/portalis-helper";
 pub(crate) const GPCLIENT_CANDIDATES: &[&str] = &["/usr/bin/gpclient", "/usr/local/bin/gpclient"];
@@ -174,7 +175,18 @@ fn run_disconnect(invoking_uid: u32, base: &Path, run_dir_owner: u32) -> i32 {
 }
 
 fn read_request_line<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, String> {
-    let mut line = Vec::new();
+    // Fixed capacity prevents reallocations that would leave partial secret copies behind.
+    let mut line = Vec::with_capacity(MAX_REQUEST_LINE_BYTES);
+    match read_request_line_into(reader, &mut line) {
+        Ok(()) => Ok(line),
+        Err(error) => {
+            line.zeroize();
+            Err(error)
+        }
+    }
+}
+
+fn read_request_line_into<R: BufRead>(reader: &mut R, line: &mut Vec<u8>) -> Result<(), String> {
     loop {
         let mut found_newline = false;
         let mut eof = false;
@@ -204,7 +216,7 @@ fn read_request_line<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, String> {
             reader.consume(consume);
         }
         if eof || found_newline {
-            return Ok(line);
+            return Ok(());
         }
     }
 }
@@ -247,7 +259,7 @@ fn run_connect<R: BufRead + Send + 'static>(
         }
     };
     let parsed = serde_json::from_slice::<ConnectRequest>(&line);
-    line.fill(0);
+    line.zeroize();
     let mut req = match parsed {
         Ok(req) => req,
         Err(_) => {
@@ -257,8 +269,7 @@ fn run_connect<R: BufRead + Send + 'static>(
     };
     let decoded = decode_hex(&req.payload_hex);
     let mut hex_bytes = std::mem::take(&mut req.payload_hex).into_bytes();
-    hex_bytes.fill(0);
-    drop(hex_bytes);
+    hex_bytes.zeroize();
     let mut payload = match decoded {
         Ok(payload) => payload,
         Err(error) => {
@@ -269,20 +280,20 @@ fn run_connect<R: BufRead + Send + 'static>(
     let canonical = match validate_request_with_payload(&req, invoking_uid, &payload) {
         Ok(paths) => paths,
         Err(error) => {
-            payload.fill(0);
+            payload.zeroize();
             eprintln!("portalis-helper: invalid request: {error}");
             return 1;
         }
     };
     apply_canonical_paths(&mut req, &canonical);
     if let Err(error) = ensure_vpnc_script(&mut req, default_vpnc_script) {
-        payload.fill(0);
+        payload.zeroize();
         eprintln!("portalis-helper: {error}");
         return 1;
     }
     if let Some(hip_script) = canonical.hip_script() {
         if let Err(error) = verify_hip_script(hip_script, invoking_uid) {
-            payload.fill(0);
+            payload.zeroize();
             eprintln!("portalis-helper: invalid request: {error}");
             return 1;
         }
@@ -290,7 +301,7 @@ fn run_connect<R: BufRead + Send + 'static>(
     let mut staged = match StagedFiles::new(dir) {
         Ok(staged) => staged,
         Err(error) => {
-            payload.fill(0);
+            payload.zeroize();
             eprintln!("portalis-helper: cannot prepare staged credentials: {error}");
             return 1;
         }
@@ -299,7 +310,7 @@ fn run_connect<R: BufRead + Send + 'static>(
         match staged.stage_credential(certificate, "certificate", invoking_uid, true) {
             Ok(path) => req.target.options.certificate = path.display().to_string(),
             Err(error) => {
-                payload.fill(0);
+                payload.zeroize();
                 eprintln!("portalis-helper: invalid request: {error}");
                 return 1;
             }
@@ -309,7 +320,7 @@ fn run_connect<R: BufRead + Send + 'static>(
         match staged.stage_credential(ssl_key, "ssl_key", invoking_uid, true) {
             Ok(path) => req.target.options.ssl_key = path.display().to_string(),
             Err(error) => {
-                payload.fill(0);
+                payload.zeroize();
                 eprintln!("portalis-helper: invalid request: {error}");
                 return 1;
             }
@@ -318,7 +329,7 @@ fn run_connect<R: BufRead + Send + 'static>(
     let program = match resolve_gpclient() {
         Ok(program) => program,
         Err(error) => {
-            payload.fill(0);
+            payload.zeroize();
             eprintln!("portalis-helper: {error}");
             return 1;
         }

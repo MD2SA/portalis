@@ -1,4 +1,5 @@
 use super::*;
+use zeroize::Zeroize;
 
 pub(crate) const MAX_CREDENTIAL_BYTES: usize = 1024 * 1024;
 
@@ -48,7 +49,7 @@ impl StagedFiles {
         match read_result {
             Ok(_) if contents.len() <= MAX_CREDENTIAL_BYTES => {}
             _ => {
-                contents.fill(0);
+                contents.zeroize();
                 return Err(rejected());
             }
         }
@@ -56,13 +57,13 @@ impl StagedFiles {
         let (name, mut staged) = match self.create_staged(&extension) {
             Ok(created) => created,
             Err(error) => {
-                contents.fill(0);
+                contents.zeroize();
                 return Err(format!("cannot stage {label}: {error}"));
             }
         };
         let write_result = staged.write_all(&contents).and_then(|()| staged.sync_all());
         drop(staged);
-        contents.fill(0);
+        contents.zeroize();
         if let Err(error) = write_result {
             let _ = self.dir.unlink_name(&name);
             return Err(format!("cannot stage {label}: {error}"));

@@ -2054,3 +2054,28 @@ fn privilege_override_controls_helper_detection() {
     assert_eq!(backend.helper_path(), Some(Path::new(HELPER_PATH)));
     assert!(backend.sudo_connect_ready());
 }
+
+#[test]
+fn open_gpclient_log_creates_and_tightens_the_log_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new("gpclient-log-create-mode");
+    let path = dir.join("gpclient.log");
+    let file = super::launch::open_gpclient_log(&path).expect("create log file");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    drop(file);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    std::fs::write(&path, b"old").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let file = super::launch::open_gpclient_log(&path).expect("open existing log file");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    drop(file);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

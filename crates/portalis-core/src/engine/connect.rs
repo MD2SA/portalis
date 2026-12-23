@@ -54,15 +54,15 @@ impl Engine {
     pub fn submit_sudo(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.connection.sudo_action().is_none() {
-            password.fill(0);
+            password.zeroize();
             return Err("no sudo prompt is active".to_string());
         }
         if self.sudo_inflight.is_some() {
-            password.fill(0);
+            password.zeroize();
             return Err("sudo authentication is already running".to_string());
         }
         if password.is_empty() {
-            password.fill(0);
+            password.zeroize();
             return Err("password cannot be empty".to_string());
         }
 
@@ -77,7 +77,7 @@ impl Engine {
                 .gpclient()
                 .sudo_authenticate(&password)
                 .map_err(|error| error.to_string());
-            password.fill(0);
+            password.zeroize();
             let _ = tx.send(WorkerMessage::SudoAuth(epoch, result));
         });
         Ok(())
@@ -87,29 +87,28 @@ impl Engine {
     pub fn submit_vpn_password(&mut self, password: impl Into<Vec<u8>>) -> Result<(), String> {
         let mut password = password.into();
         if self.password_pending.is_none() {
-            password.fill(0);
+            password.zeroize();
             return Err("no password prompt is active".to_string());
         }
         if password.is_empty() {
-            password.fill(0);
+            password.zeroize();
             return Err("password cannot be empty".to_string());
         }
         let Some(target) = self.pending_connect_target.clone() else {
-            password.fill(0);
+            password.zeroize();
             self.password_pending = None;
             return Err("connection target expired. Reconnect".to_string());
         };
-        let password = match String::from_utf8(password) {
+        let mut password = match String::from_utf8(password) {
             Ok(password) => password,
             Err(error) => {
                 let mut bytes = error.into_bytes();
-                bytes.fill(0);
+                bytes.zeroize();
                 return Err("password must be valid UTF-8".to_string());
             }
         };
         let Some(epoch) = self.password_pending.take() else {
-            let mut bytes = password.into_bytes();
-            bytes.fill(0);
+            password.zeroize();
             return Err("no password prompt is active".to_string());
         };
 

@@ -1,4 +1,5 @@
 use super::*;
+use zeroize::Zeroize;
 
 const MAX_CONTROL_LINE_BYTES: usize = 1024;
 const CONTROL_KILL_DELAY: Duration = Duration::from_secs(5);
@@ -82,7 +83,7 @@ pub(super) fn spawn_connect<R: BufRead + Send + 'static>(
     let _owner = match OwnerGuard::write_in(dir, invoking_uid) {
         Ok(owner) => owner,
         Err(error) => {
-            payload.fill(0);
+            payload.zeroize();
             eprintln!("portalis-helper: failed to record tunnel owner: {error}");
             return 1;
         }
@@ -90,25 +91,28 @@ pub(super) fn spawn_connect<R: BufRead + Send + 'static>(
     let mut child: Child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            payload.fill(0);
+            payload.zeroize();
             eprintln!("portalis-helper: failed to start gpclient: {error}");
             return 1;
         }
     };
     let pgid = child.id() as libc::pid_t;
 
-    if password_auth {
-        // gpclient reads --passwd-on-stdin as a line.
-        payload.push(b'\n');
-    }
     let write_result = match child.stdin.take() {
-        Some(mut pipe) => pipe.write_all(&payload),
+        Some(mut pipe) => pipe.write_all(&payload).and_then(|()| {
+            if password_auth {
+                // gpclient reads --passwd-on-stdin as a line.
+                pipe.write_all(b"\n")
+            } else {
+                Ok(())
+            }
+        }),
         None => Err(io::Error::new(
             io::ErrorKind::BrokenPipe,
             "gpclient stdin was not piped",
         )),
     };
-    payload.fill(0);
+    payload.zeroize();
     if let Err(error) = write_result {
         eprintln!("portalis-helper: failed to pass credential to gpclient: {error}");
         stop_child(&mut child, pgid);

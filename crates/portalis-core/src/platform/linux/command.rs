@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use zeroize::Zeroize;
 
 use crate::platform::linux::process::{proc_state_char, raw_signal_group, raw_signal_pid};
 use crate::platform::linux::tools::is_executable_file;
@@ -478,8 +479,7 @@ fn spawn_stdin_writer(
     let (done_tx, done_rx) = mpsc::channel();
     thread::spawn(move || {
         let result = stdin.write_all(&input);
-        // Best-effort wipe of sudo password bytes.
-        input.fill(0);
+        input.zeroize();
         drop(stdin);
         let _ = done_tx.send(result);
     });

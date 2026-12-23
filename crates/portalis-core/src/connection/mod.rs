@@ -18,6 +18,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use suppression::{reconcile_state, StopSuppression, FALLBACK_STOP_GRACE, STOP_CONFIRM_TIMEOUT};
+use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SudoAction {
@@ -32,10 +33,10 @@ pub struct SudoRequest {
 }
 
 fn zero_cookie(cookie: &mut Option<String>) {
-    if let Some(mut secret) = cookie.take() {
-        let mut bytes = std::mem::take(&mut secret).into_bytes();
-        bytes.fill(0);
+    if let Some(secret) = cookie.as_mut() {
+        secret.zeroize();
     }
+    *cookie = None;
 }
 
 impl Drop for SudoRequest {

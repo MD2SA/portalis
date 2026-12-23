@@ -4,16 +4,33 @@ pub mod official;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+mod error;
+mod output;
+mod selection;
+
 pub use fake::FakeBackend;
 pub use gpclient::{current_username, GpclientBackend};
 pub use official::OfficialBackend;
 
+pub(crate) use error::tool_unavailable_error;
+use error::unsupported_operation;
+pub use error::BackendError;
+pub use output::{clean_output, parse_details, parse_ssl_only, parse_status};
+pub(crate) use output::{combine_bytes, error_message, lines, plain_command};
+pub(crate) use selection::default_catalog;
+#[cfg(test)]
+pub(crate) use selection::BackendCatalog;
+pub use selection::{
+    default_platform, detect_backend_with, refresh_default_platform, Backend, BackendPreference,
+    BackendSet,
+};
+
 use crate::config::{ConnectTarget, ConnectionOptions};
 use crate::connection::{AuthControl, ProcessIdentity};
 use crate::failure::Failure;
-use crate::platform::{
-    EnvSnapshot, ManagedChild, Platform, ToolId, Unavailable, UnavailableReason,
-};
+use crate::platform::ManagedChild;
+#[cfg(test)]
+use crate::platform::{Platform, ToolId};
 use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
 use std::fmt;
 use std::io::Read;
@@ -33,64 +50,6 @@ const READER_GRACE: Duration = Duration::from_millis(500);
 const CAPTURE_CAPACITY: usize = 64 * 1024;
 
 type CaptureBuffer = Arc<Mutex<Zeroizing<Vec<u8>>>>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backend {
-    Official,
-    Gpclient,
-    None,
-}
-
-impl Backend {
-    pub fn label(self) -> &'static str {
-        match self {
-            Backend::Official => "official globalprotect CLI",
-            Backend::Gpclient => "gpclient (openconnect)",
-            Backend::None => "none",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackendPreference {
-    Auto,
-    Official,
-    Gpclient,
-}
-
-impl BackendPreference {
-    pub fn parse(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "official" => Self::Official,
-            "gpclient" => Self::Gpclient,
-            _ => Self::Auto,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Official => "official",
-            Self::Gpclient => "gpclient",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Official => "official only",
-            Self::Gpclient => "gpclient only",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Official,
-            Self::Official => Self::Gpclient,
-            Self::Gpclient => Self::Auto,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct Details {
@@ -176,148 +135,6 @@ pub struct GpclientEarlyExit {
     pub log: Vec<String>,
     // Decided from the probe exit status, not localized sudo output, so it works in any locale.
     pub needs_sudo: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BackendError {
-    Unsupported {
-        message: String,
-    },
-    Unavailable {
-        message: String,
-        failure: Option<Failure>,
-    },
-    CredentialsRequired {
-        message: String,
-    },
-    Timeout {
-        message: String,
-        failure: Option<Failure>,
-    },
-    Failed {
-        message: String,
-        failure: Option<Failure>,
-    },
-    Cancelled,
-}
-
-impl BackendError {
-    pub fn unsupported(message: impl Into<String>) -> Self {
-        Self::Unsupported {
-            message: message.into(),
-        }
-    }
-
-    pub fn unavailable(message: impl Into<String>) -> Self {
-        Self::Unavailable {
-            message: message.into(),
-            failure: None,
-        }
-    }
-
-    pub fn no_backend(message: impl Into<String>) -> Self {
-        let message = message.into();
-        let failure = Failure::no_backend(&message);
-        Self::Unavailable {
-            message,
-            failure: Some(failure),
-        }
-    }
-
-    pub fn credentials_required(message: impl Into<String>) -> Self {
-        Self::CredentialsRequired {
-            message: message.into(),
-        }
-    }
-
-    pub fn timeout(message: impl Into<String>) -> Self {
-        Self::Timeout {
-            message: message.into(),
-            failure: None,
-        }
-    }
-
-    pub fn sign_in_timed_out(message: impl Into<String>) -> Self {
-        let message = message.into();
-        let failure = Failure::sign_in_timed_out(&message);
-        Self::Timeout {
-            message,
-            failure: Some(failure),
-        }
-    }
-
-    pub fn failed(message: impl Into<String>) -> Self {
-        Self::Failed {
-            message: message.into(),
-            failure: None,
-        }
-    }
-
-    pub fn classified(failure: Failure) -> Self {
-        let message = failure.technical_text().to_string();
-        Self::Failed {
-            message,
-            failure: Some(failure),
-        }
-    }
-
-    pub fn message(&self) -> &str {
-        match self {
-            Self::Unsupported { message }
-            | Self::Unavailable { message, .. }
-            | Self::CredentialsRequired { message }
-            | Self::Timeout { message, .. }
-            | Self::Failed { message, .. } => message,
-            Self::Cancelled => AUTH_CANCELLED,
-        }
-    }
-
-    pub fn failure(&self) -> Failure {
-        match self {
-            Self::Unavailable {
-                failure: Some(failure),
-                ..
-            }
-            | Self::Timeout {
-                failure: Some(failure),
-                ..
-            }
-            | Self::Failed {
-                failure: Some(failure),
-                ..
-            } => failure.clone(),
-            Self::Timeout { message, .. } => Failure::client_not_responding(message),
-            Self::Failed { message, .. } => Failure::from_output(message),
-            Self::Unsupported { message }
-            | Self::Unavailable { message, .. }
-            | Self::CredentialsRequired { message } => Failure::unknown(message),
-            Self::Cancelled => Failure::unknown(AUTH_CANCELLED),
-        }
-    }
-}
-
-pub(crate) fn tool_unavailable_error(action: &str, error: Unavailable) -> BackendError {
-    let message = format!("failed to run {action}: {error}");
-    if matches!(error.reason, UnavailableReason::NotFound { .. }) {
-        BackendError::no_backend(message)
-    } else {
-        BackendError::unavailable(message)
-    }
-}
-
-impl fmt::Display for BackendError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.message())
-    }
-}
-
-impl std::error::Error for BackendError {}
-
-fn unsupported_operation(kind: Backend, operation: &str) -> BackendError {
-    BackendError::unsupported(format!(
-        "{} backend does not support {operation}",
-        kind.label()
-    ))
 }
 
 pub trait VpnBackend: Send + Sync {
@@ -446,278 +263,16 @@ pub trait VpnBackend: Send + Sync {
             .collect()
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendLogFile {
     pub label: String,
     pub path: PathBuf,
 }
 
-fn select_backend(preference: BackendPreference, official: bool, gpclient: bool) -> Backend {
-    match preference {
-        BackendPreference::Auto if official => Backend::Official,
-        BackendPreference::Auto if gpclient => Backend::Gpclient,
-        BackendPreference::Official if official => Backend::Official,
-        BackendPreference::Gpclient if gpclient => Backend::Gpclient,
-        _ => Backend::None,
-    }
-}
-
-pub fn detect_backend_with(platform: &Platform, preference: BackendPreference) -> Backend {
-    let official = platform.tools.is_available(ToolId::Globalprotect);
-    let gpclient = platform.tools.is_available(ToolId::Gpclient)
-        && platform.tools.is_available(ToolId::Gpauth);
-    select_backend(preference, official, gpclient)
-}
-
-pub(crate) struct BackendCatalog {
-    platform: Arc<Platform>,
-    official: OfficialBackend,
-    gpclient: GpclientBackend,
-}
-
-impl BackendCatalog {
-    pub(crate) fn new(platform: Arc<Platform>) -> Self {
-        let official = OfficialBackend::new(Arc::clone(&platform));
-        let gpclient = GpclientBackend::new(Arc::clone(&platform));
-        Self {
-            platform,
-            official,
-            gpclient,
-        }
-    }
-
-    #[cfg(test)]
-    fn platform(&self) -> &Arc<Platform> {
-        &self.platform
-    }
-
-    pub(crate) fn official(&self) -> &OfficialBackend {
-        &self.official
-    }
-
-    pub(crate) fn gpclient(&self) -> &GpclientBackend {
-        &self.gpclient
-    }
-
-    pub(crate) fn detect(&self, preference: BackendPreference) -> Backend {
-        detect_backend_with(&self.platform, preference)
-    }
-
-    pub(crate) fn snapshot(&self, preference: BackendPreference) -> Snapshot {
-        match self.detect(preference) {
-            Backend::Official => self.official.snapshot(),
-            Backend::Gpclient => self.gpclient.snapshot(),
-            Backend::None => Snapshot::not_installed(preference),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct BackendSet {
-    official: Arc<dyn VpnBackend>,
-    gpclient: Arc<dyn VpnBackend>,
-}
-
-impl BackendSet {
-    pub fn new(official: Arc<dyn VpnBackend>, gpclient: Arc<dyn VpnBackend>) -> Self {
-        Self { official, gpclient }
-    }
-
-    pub fn from_platform(platform: Arc<Platform>) -> Self {
-        Self::new(
-            Arc::new(OfficialBackend::new(Arc::clone(&platform))),
-            Arc::new(GpclientBackend::new(platform)),
-        )
-    }
-
-    pub fn system() -> Self {
-        Self::from_platform(default_platform())
-    }
-
-    pub fn official(&self) -> &Arc<dyn VpnBackend> {
-        &self.official
-    }
-
-    pub fn gpclient(&self) -> &Arc<dyn VpnBackend> {
-        &self.gpclient
-    }
-
-    pub fn detect(&self, preference: BackendPreference) -> Backend {
-        select_backend(
-            preference,
-            self.official.is_installed(),
-            self.gpclient.is_installed(),
-        )
-    }
-
-    pub fn snapshot(&self, preference: BackendPreference) -> Snapshot {
-        match self.detect(preference) {
-            Backend::Official => self.official.snapshot(),
-            Backend::Gpclient => self.gpclient.snapshot(),
-            Backend::None => Snapshot::not_installed(preference),
-        }
-    }
-}
-
 pub fn sudo_needs_password(message: &str) -> bool {
     message
         .to_ascii_lowercase()
         .contains("password is required")
-}
-
-static DEFAULT_PLATFORM: Mutex<Option<(EnvSnapshot, Arc<Platform>)>> = Mutex::new(None);
-
-pub fn default_platform() -> Arc<Platform> {
-    let env = EnvSnapshot::from_process();
-    let mut guard = DEFAULT_PLATFORM
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached_env, platform)) = guard.as_ref() {
-        if cached_env == &env {
-            return Arc::clone(platform);
-        }
-    }
-    let platform = Arc::new(Platform::detect_linux_with_env(env.clone()));
-    *guard = Some((env, Arc::clone(&platform)));
-    Arc::clone(&platform)
-}
-
-pub fn refresh_default_platform() -> Arc<Platform> {
-    let env = EnvSnapshot::from_process();
-    let platform = Arc::new(Platform::detect_linux_with_env(env.clone()));
-    let mut guard = DEFAULT_PLATFORM
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *guard = Some((env, Arc::clone(&platform)));
-    Arc::clone(&platform)
-}
-
-pub(crate) fn default_catalog() -> BackendCatalog {
-    BackendCatalog::new(default_platform())
-}
-
-pub fn parse_status(text: &str) -> String {
-    let lower = text.to_lowercase();
-    if lower.contains("disconnected") || lower.contains("not connected") {
-        "Disconnected".to_string()
-    } else if lower.contains("disconnecting") {
-        // VpnState::from_snapshot does not recognize Disconnecting yet.
-        "Unknown".to_string()
-    } else if lower.contains("connected") {
-        "Connected".to_string()
-    } else if lower.contains("connecting") {
-        "Connecting".to_string()
-    } else {
-        "Unknown".to_string()
-    }
-}
-
-pub fn parse_details(text: &str) -> Details {
-    let mut details = Details::default();
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let key = key.trim();
-        let value = value.trim().to_string();
-        match key {
-            "Assigned IP Address" => details.ip = value,
-            "Gateway Name" => details.gateway = value,
-            "Gateway IP Address" => details.gateway_ip = value,
-            "Protocol" => details.protocol = value,
-            "Uptime(sec)" => details.uptime = format_uptime(&value),
-            _ => {}
-        }
-    }
-    details
-}
-
-fn format_uptime(value: &str) -> String {
-    let Ok(seconds) = value.parse::<u64>() else {
-        return value.to_string();
-    };
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let seconds = seconds % 60;
-    if hours > 0 {
-        format!("{hours}h {minutes:02}m")
-    } else if minutes > 0 {
-        format!("{minutes}m {seconds:02}s")
-    } else {
-        format!("{seconds}s")
-    }
-}
-
-pub fn parse_ssl_only(text: &str) -> Option<bool> {
-    let lower = text.to_lowercase();
-    if !(lower.contains("ssl only") || lower.contains("ssl-only")) {
-        return None;
-    }
-    if lower.contains("yes") || lower.contains("enabled") {
-        Some(true)
-    } else if lower.contains("no") || lower.contains("disabled") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-pub fn clean_output(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(character) = chars.next() {
-        match character {
-            '\x1b' => {
-                if chars.peek() == Some(&'[') {
-                    chars.next();
-                    for character in chars.by_ref() {
-                        if ('@'..='~').contains(&character) {
-                            break;
-                        }
-                    }
-                }
-            }
-            '\r' => {}
-            '\x08' => {
-                output.pop();
-            }
-            _ => output.push(character),
-        }
-    }
-    output
-}
-
-pub(crate) fn combine_bytes(stdout: &[u8], stderr: &[u8]) -> String {
-    let mut text = String::from_utf8_lossy(stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(stderr));
-    clean_output(&text)
-}
-
-pub(crate) fn lines(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-pub(crate) fn error_message(text: &str, action: &str) -> String {
-    let text = text.trim();
-    if text.is_empty() {
-        format!("{action} failed")
-    } else {
-        text.to_string()
-    }
-}
-
-pub(crate) fn plain_command(program: &str, args: &[String]) -> String {
-    let mut text = program.to_string();
-    for arg in args {
-        text.push(' ');
-        text.push_str(arg);
-    }
-    text
 }
 
 pub(crate) struct CapturedOutput {

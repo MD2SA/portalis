@@ -19,21 +19,24 @@ process logic.
 
 - `engine/`: connection state machine, worker messages, auth and reconnect
   lifecycle, snapshots and events.
-- `backend/`: backend selection plus the `gpclient` implementation (`args`,
-  `probe`, `launch`, `disconnect`, `logs`, `tests`) and the `official` CLI
-  backend. `fake.rs` is the test backend.
+- `backend/`: backend selection and catalog (`selection`), backend errors
+  (`error`), client status and details parsing (`output`), plus the `gpclient`
+  implementation (`args`, `probe`, `launch`, `disconnect`, `logs`, `tests`) and
+  the `official` CLI backend. `fake.rs` is the test backend and
+  `test_support/` holds the injected fakes (`process`, `service`, `privilege`).
 - `backend_api.rs`: thin public facade over backend operations.
 - `config/`: persisted config, profiles, migration, validation and storage.
-- `options.rs`: connection option types, ranges and path or extra-arg
-  allowlists.
-- `connection/`: auth control and cancellation, child process guard and stop
-  reconciliation.
-- `helper/`: shared helper protocol, request validation, canonical paths,
-  `HelperChild` supervision and helper detection.
+- `options/`: connection option types (`types`) and ranges, validation and path
+  or extra-arg allowlists (`validation`).
+- `connection/`: connection state and auth control, sudo and tunnel lifecycle
+  (`sudo`, `tunnel`), child process guard and stop reconciliation.
+- `helper/`: shared helper protocol, request validation and canonical paths
+  (`request`), `HelperChild` supervision and helper detection.
 - `platform/`: platform traits for commands, processes, network, privilege,
   services, tools, environment and system events, with the Linux
   implementation under `platform/linux/` (including `distro.rs`, which maps
-  `/etc/os-release` to install guidance). Linux system events watch logind
+  `/etc/os-release` to install guidance, and `service/` with the service
+  manager implementations in `managers.rs`). Linux system events watch logind
   sleep/resume through `gdbus` and poll physical uplinks in `uplink.rs` for
   network up/down changes.
 - `failure.rs`: maps client output and local errors to a typed failure with a
@@ -54,17 +57,18 @@ worker thread.
 
 - `main.rs`: app bootstrap, window lifecycle and global window handles.
 - `worker.rs`: background engine thread and command or update channels.
-- `config_store.rs`: editable connection and server drafts, validation and
-  saving.
+- `config_store.rs`: editable connection and server drafts (`drafts`),
+  validation and saving.
 - `windows/`: one module per window:
   - `windows/home/`: Home view, address, mode and profile editing, sudo and
     VPN password prompts, details, notifications and quit flow.
-  - `windows/settings/`: Settings shell, page navigation, General cards,
-    Privileges and About.
+  - `windows/settings/`: Settings shell, navigation (`navigation`), edit
+    lifecycle (`lifecycle`), sidebar (`sidebar`), chrome, General cards,
+    server pages (`pages`, `auth_pages`), Privileges (`privileges`) and About.
   - `windows/servers/`: saved server list, model, editor form, dialogs and
     actions.
-  - `windows/logs/`: Logs window buffer, filters, search, tailing, toolbar and
-    export.
+  - `windows/logs/`: Logs window buffer, filters, search, tailing, toolbar,
+    actions and export.
 - `components/`: shared widgets:
   - `components/a11y.rs`: roles, labels, focus ring and keyboard navigation.
   - `components/assets.rs`: bundled fonts and icons.
@@ -78,7 +82,7 @@ worker thread.
     headings and segmented controls.
 - `desktop/`: native desktop integration:
   - `desktop/mod.rs`: desktop initialization, window coordination, tray
-    publishing and preferences.
+    publishing and preferences, with the update flow in `updates.rs`.
   - `desktop/autostart.rs`: XDG autostart entry.
   - `desktop/backend_install.rs`: installs the `gpclient` backend with the
     system package manager after a polkit prompt.
@@ -86,7 +90,8 @@ worker thread.
   - `desktop/passwordless.rs`: helper status and retired privilege setup.
   - `desktop/portal.rs`: desktop portal color-scheme watcher.
   - `desktop/prefs.rs`: desktop preference storage.
-  - `desktop/tray.rs`: StatusNotifier tray icon and menu.
+  - `desktop/tray.rs`: StatusNotifier tray icon and menu, with the rendered
+    state icons in `tray/icon.rs`.
   - `desktop/update_check.rs`: daily GitHub release check through `curl`.
   - `desktop/update_install.rs`: in-app update download, checksum verification and package or tarball install.
 

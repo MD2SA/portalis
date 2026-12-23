@@ -168,7 +168,7 @@ impl HomeEvents {
         }
     }
 
-    // e.g. the GUI starts while the TUI is already waiting; use `sudo_purpose` to open the prompt.
+    // e.g. the GUI starts while authentication is already waiting; use `sudo_purpose` to open the prompt.
     fn sync_prompt(&mut self, state: VpnState, sudo_purpose: Option<SudoPurpose>) {
         if state != VpnState::WaitingSudo {
             let keep_vpn_password = state == VpnState::WaitingBrowser

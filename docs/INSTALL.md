@@ -28,8 +28,11 @@ recommend the optional tools. The tarball installs none of them.
 | `curl` | checking for new releases | optional |
 | `gdbus`, from glib | reconnecting after sleep and resume | optional |
 
-The backend is never installed for you. The sections below show how to get it
-on each distribution.
+The backend is not bundled with Portalis. The sections below show how to get it
+on each distribution. When no backend is found, Portalis shows a
+**GlobalProtect client not found** card. Its **Install** button installs
+`globalprotect-openconnect` on Ubuntu-based systems, Fedora and Arch-based
+systems except Artix. Other distributions need the manual steps below.
 
 ## Quick install
 
@@ -96,9 +99,14 @@ The upstream Ubuntu PPA also provides the `globalprotect-openconnect` package:
 
 ```bash
 sudo add-apt-repository ppa:yuezk/globalprotect-openconnect
-sudo apt update
-sudo apt install globalprotect-openconnect
+sudo apt-get update
+sudo apt-get install globalprotect-openconnect
 ```
+
+On Ubuntu and Ubuntu-based systems such as Mint, Pop!_OS, Zorin OS and
+elementary OS, the **GlobalProtect client not found** card in Portalis has an
+**Install** button that adds this PPA and installs the package. Debian and LMDE
+keep the manual steps above.
 
 Confirm both tools are on `PATH`:
 
@@ -138,6 +146,10 @@ package:
 sudo dnf copr enable yuezk/globalprotect-openconnect
 sudo dnf install globalprotect-openconnect
 ```
+
+On Fedora, the **GlobalProtect client not found** card in Portalis has an
+**Install** button that adds this COPR and installs the package. RHEL, Rocky
+and other RHEL clones keep the manual steps above.
 
 Confirm both tools are on `PATH`:
 
@@ -213,12 +225,17 @@ Once the AUR accepts new maintainers, `yay -S portalis` and
 [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 Install `gpclient` and `gpauth` with the package name
-`globalprotect-openconnect` from the AUR, a configured repository, or the
-upstream Arch package from the releases page:
+`globalprotect-openconnect` from the official Extra repository on Arch and
+Manjaro:
 
 ```bash
-yay -S globalprotect-openconnect
+sudo pacman -S globalprotect-openconnect
 ```
+
+On Arch family systems except Artix, the **GlobalProtect client not found** card
+in Portalis has an **Install** button that runs pacman for this package without
+`-y`. If pacman fails, update your system first with `sudo pacman -Syu` and try
+again. Artix keeps the manual steps or the upstream guide.
 
 Confirm both tools are on `PATH`:
 

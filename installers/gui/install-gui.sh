@@ -266,7 +266,7 @@ check_backend() {
     if ! { command -v gpclient >/dev/null 2>&1 && command -v gpauth >/dev/null 2>&1; } &&
         ! command -v globalprotect >/dev/null 2>&1; then
         warn "no GlobalProtect backend found on PATH (free backend needs gpclient and gpauth; official backend needs globalprotect)"
-        warn "install globalprotect-openconnect from your distribution, the AUR or https://github.com/yuezk/GlobalProtect-openconnect/releases,"
+        warn "install globalprotect-openconnect from your distribution or https://github.com/yuezk/GlobalProtect-openconnect/releases,"
         warn "or install the official GlobalProtect CLI; see docs/INSTALL.md for platform notes"
     fi
 }

@@ -304,7 +304,7 @@ fn tool_exists(name: &str) -> bool {
     find_tool(name).is_some()
 }
 
-fn find_tool(name: &str) -> Option<PathBuf> {
+pub(super) fn find_tool(name: &str) -> Option<PathBuf> {
     SYSTEM_TOOL_DIRS
         .iter()
         .map(|dir| Path::new(dir).join(name))

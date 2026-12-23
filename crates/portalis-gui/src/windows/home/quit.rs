@@ -2,13 +2,10 @@ use super::*;
 
 impl HomeView {
     fn block_quit_for_update(&mut self, cx: &mut Context<Self>) -> bool {
-        if !crate::desktop::update_install::quit_blocked_by_update(
-            &crate::desktop::update_install_state(cx),
-        ) {
+        if !crate::desktop::block_quit_for_update(cx) {
             return false;
         }
         self.quit_prompt = false;
-        crate::desktop::set_update_quit_notice(cx, true);
         cx.notify();
         true
     }

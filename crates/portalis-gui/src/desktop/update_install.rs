@@ -320,6 +320,10 @@ fn file_sha256(path: &Path) -> Result<String, String> {
     Ok(hex)
 }
 
+pub(super) fn find_tool(name: &str) -> Option<PathBuf> {
+    plan::find_tool(name)
+}
+
 pub(super) fn error_detail(output: &Output) -> String {
     let detail = last_line(&output.stderr).or_else(|| last_line(&output.stdout));
     let detail = detail.unwrap_or_else(|| format!("exit status {}", output.status));

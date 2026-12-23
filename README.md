@@ -95,7 +95,9 @@ curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh
 This removes the package through the system package manager and leaves
 `~/.config/portalis` and `~/.cache/portalis` untouched.
 
-**2. Install a backend.** Most people use the free one:
+**2. Install a backend.** Most people use the free one. On Ubuntu, Mint, Fedora,
+Arch and similar systems, open Portalis and press **Install**. Or use the
+terminal:
 
 ```bash
 # Ubuntu (PPA)
@@ -103,8 +105,12 @@ sudo add-apt-repository ppa:yuezk/globalprotect-openconnect
 sudo apt update
 sudo apt install globalprotect-openconnect
 
-# Arch
-yay -S globalprotect-openconnect
+# Arch and Manjaro (Extra repository)
+sudo pacman -S globalprotect-openconnect
+
+# Fedora (COPR)
+sudo dnf copr enable yuezk/globalprotect-openconnect
+sudo dnf install globalprotect-openconnect
 ```
 
 Other distributions can use the packages on the

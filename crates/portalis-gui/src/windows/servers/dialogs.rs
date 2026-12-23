@@ -260,7 +260,7 @@ impl ServersView {
                 .text_color(theme::muted())
                 .child(
                     "This cannot be undone unless you add the server again. A live tunnel is \
-                     not affected, and at least one server must remain.",
+                     not affected.",
                 ),
         );
 

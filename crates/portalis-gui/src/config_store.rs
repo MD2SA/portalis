@@ -13,8 +13,6 @@ mod drafts;
 use drafts::connection_from_profile;
 pub(crate) use drafts::{ConnectionDraft, ConnectionField, OptionsDraft};
 
-pub(crate) const LAST_SERVER_ERROR: &str = "Add another server before deleting the last one.";
-
 #[derive(Debug, Clone)]
 struct ConfigView {
     config: Config,
@@ -292,10 +290,6 @@ impl ConfigStore {
     }
 
     pub(crate) fn delete_profile(&mut self, name: &str) -> Result<(), String> {
-        if self.view.config().profiles.len() <= 1 {
-            return Err(LAST_SERVER_ERROR.to_string());
-        }
-
         let mut next = self.view.config().clone();
         if !next.delete_profile(name) {
             return Err(format!("Server '{name}' not found."));

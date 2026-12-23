@@ -13,7 +13,7 @@ use crate::components::text_field::{
 };
 use crate::components::theme;
 use crate::components::ui;
-use crate::config_store::{ConfigStore, LAST_SERVER_ERROR};
+use crate::config_store::ConfigStore;
 
 mod actions;
 mod dialogs;

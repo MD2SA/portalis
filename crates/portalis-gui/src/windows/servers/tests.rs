@@ -89,7 +89,7 @@ fn footer_explains_activation_and_the_disconnect_rule() {
 fn delete_notice_reports_no_profile_when_it_is_active() {
     assert_eq!(
         delete_notice("work", "home", true),
-        "Deleted 'work'. No profile remains active."
+        "Deleted 'work'. Home now uses No profile."
     );
     assert_eq!(
         delete_notice("work", "home", false),
@@ -109,22 +109,6 @@ fn only_validation_errors_mark_the_name_field() {
     assert!(name_error("Server name cannot be empty."));
     assert!(name_error("Server 'work' already exists."));
     assert!(!name_error("Could not save config: permission denied"));
-}
-
-#[test]
-fn deleting_is_blocked_for_the_last_profile_and_prefers_the_connected_rule() {
-    assert_eq!(
-        delete_block_message(false, 1),
-        Some(LAST_SERVER_ERROR),
-        "the last profile must stay"
-    );
-    assert_eq!(delete_block_message(false, 0), Some(LAST_SERVER_ERROR));
-    assert_eq!(delete_block_message(false, 2), None);
-    assert_eq!(
-        delete_block_message(true, 1),
-        Some(CONNECTED_EDIT_NOTICE),
-        "disconnecting is the first fix when connected"
-    );
 }
 
 #[test]

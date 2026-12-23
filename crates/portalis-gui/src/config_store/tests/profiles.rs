@@ -176,16 +176,18 @@ fn rename_profile_rejects_a_duplicate_name_without_writing() {
 }
 
 #[test]
-fn delete_profile_refuses_the_last_profile_without_writing() {
+fn deleting_the_last_profile_leaves_no_profile_after_a_reload() {
     let (mut store, backend) = store(profile_config());
 
-    let error = store.delete_profile("work").unwrap_err();
+    store.delete_profile("work").unwrap();
 
-    assert_eq!(error, LAST_SERVER_ERROR);
-    assert_eq!(store.revision(), 0);
-    assert_eq!(store.profile_display(), "work");
-    assert_eq!(backend.saves(), 0);
-    assert_eq!(backend.config().profiles.len(), 1);
+    assert!(store.is_no_profile());
+    assert_eq!(store.connection().portal, "");
+    assert_eq!(backend.saves(), 1);
+
+    let reloaded = ConfigStore::with_backend(Arc::new(backend.clone()));
+    assert!(reloaded.is_no_profile());
+    assert!(reloaded.config().profiles.is_empty());
 }
 
 #[test]

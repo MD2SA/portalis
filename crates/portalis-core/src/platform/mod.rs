@@ -12,8 +12,8 @@ pub mod linux;
 
 pub use linux::command::{command_exists, LinuxChild, LinuxCommandRunner};
 pub use linux::distro::{
-    detect_distro_family, distro_family_from_os_release, DistroFamily, InstallGuide,
-    AUR_INSTALL_COMMAND, INSTALL_GUIDE_URL,
+    detect_distro_family, distro_family_from_os_release, DistroFamily, InstallMethod, InstallPlan,
+    ARCH_INSTALL_COMMAND, INSTALL_GUIDE_URL,
 };
 pub use linux::events::LinuxSystemEvents;
 pub use linux::net::{parse_tun_ip, LinuxNetworkProbe};

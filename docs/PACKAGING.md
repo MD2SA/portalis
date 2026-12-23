@@ -45,7 +45,7 @@ optional rather than required.
   right glib package on Fedora, RHEL and openSUSE.
 - Arch (`packaging/aur/portalis/PKGBUILD` and
   `packaging/aur/portalis-git/PKGBUILD`): depends on `polkit` in addition to the
-  GPUI libraries. `optdepends` list the AUR `globalprotect-openconnect` backend,
+  GPUI libraries. `optdepends` list the `globalprotect-openconnect` backend,
   a Vulkan driver, `sudo`, `doas`, `curl` and `glib2`.
 - Tarball (`packaging/tarball/install.sh`): never installs packages. It warns
   when `pkexec`, a GlobalProtect backend or a shared library is missing.

@@ -21,7 +21,7 @@ pkgbase = portalis
 	depends = polkit
 	depends = vulkan-icd-loader
 	depends = wayland
-	optdepends = globalprotect-openconnect: free backend (gpclient and gpauth, AUR)
+	optdepends = globalprotect-openconnect: free backend (gpclient and gpauth)
 	optdepends = vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)
 	optdepends = sudo: fallback elevation when the polkit helper is unavailable
 	optdepends = doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)

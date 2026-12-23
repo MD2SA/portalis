@@ -30,7 +30,7 @@ depends=(
 )
 makedepends=('cargo' 'pkgconf')
 optdepends=(
-  'globalprotect-openconnect: free backend (gpclient and gpauth, AUR)'
+  'globalprotect-openconnect: free backend (gpclient and gpauth)'
   'vulkan-driver: GPU rendering (e.g. vulkan-radeon, vulkan-intel, nvidia-utils)'
   'sudo: fallback elevation when the polkit helper is unavailable'
   'doas: alternative fallback elevation (PORTALIS_PRIVILEGE=doas, passwordless rule)'

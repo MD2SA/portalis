@@ -2,7 +2,7 @@
 
 | Guide | For | What it covers |
 |---|---|---|
-| [Install](INSTALL.md) | Users | Install and uninstall on every supported distribution, plus backends |
+| [Install](INSTALL.md) | Users | Install and uninstall on every supported distribution, backends and the in-app Install button |
 | [User guide](gpui.md) | Users | Every window and setting, the configuration file and overrides |
 | [Troubleshooting](TROUBLESHOOTING.md) | Users | Common problems, logs and how to report a bug |
 | [Architecture](ARCHITECTURE.md) | Contributors | Crates, connect flow and the helper security model |

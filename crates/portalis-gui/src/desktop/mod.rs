@@ -1,4 +1,5 @@
 pub(crate) mod autostart;
+pub(crate) mod backend_install;
 pub(crate) mod notify;
 pub(crate) mod passwordless;
 pub(crate) mod portal;
@@ -17,10 +18,16 @@ use crate::config_store::ConfigStore;
 use crate::windows::home::HomeView;
 use crate::windows::logs::{LogLevel, LogStore};
 
+use self::backend_install::app::poll_backend_install;
 use self::notify::{Notice, Notifier};
 use self::prefs::DesktopPrefs;
 use self::tray::{TrayCommand, TrayLink, TrayModel, TraySpawn};
 use self::update_check::Checker;
+
+pub(crate) use self::backend_install::app::{
+    backend_install_available, backend_install_quit_notice, backend_install_state,
+    cancel_backend_install, confirm_backend_install, request_backend_install,
+};
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(100);
 // Avoids a dark-to-light flash.
@@ -42,6 +49,8 @@ struct Desktop {
     update: Checker,
     update_install: update_install::Updater,
     update_quit_notice: bool,
+    backend_install: backend_install::Installer,
+    backend_install_quit_notice: bool,
 }
 
 impl Global for Desktop {}
@@ -94,6 +103,8 @@ pub(crate) fn init(
         update: Checker::new(),
         update_install: update_install::Updater::new(),
         update_quit_notice: false,
+        backend_install: backend_install::Installer::new(),
+        backend_install_quit_notice: false,
     });
 
     cx.observe(&store, |_, cx| publish_from_home(cx)).detach();
@@ -170,6 +181,7 @@ fn pump(cx: &mut App) {
 
     poll_update_check(cx);
     poll_update_install(cx);
+    poll_backend_install(cx);
     maybe_start_update_check(cx);
 }
 
@@ -301,12 +313,23 @@ pub(crate) fn set_update_quit_notice(cx: &mut App, visible: bool) {
     }
 }
 
-pub(crate) fn block_quit_for_update(cx: &mut App) -> bool {
-    if !update_install::quit_blocked_by_update(&update_install_state(cx)) {
-        return false;
+fn set_backend_install_quit_notice(cx: &mut App, visible: bool) {
+    if cx.has_global::<Desktop>() {
+        cx.global_mut::<Desktop>().backend_install_quit_notice = visible;
     }
-    set_update_quit_notice(cx, true);
-    true
+}
+
+pub(crate) fn block_quit_for_update(cx: &mut App) -> bool {
+    let mut blocked = false;
+    if update_install::quit_blocked_by_update(&update_install_state(cx)) {
+        set_update_quit_notice(cx, true);
+        blocked = true;
+    }
+    if backend_install::quit_blocked_by_install(&backend_install_state(cx)) {
+        set_backend_install_quit_notice(cx, true);
+        blocked = true;
+    }
+    blocked
 }
 
 pub(crate) fn available_update(cx: &App) -> Option<update_check::ReleaseInfo> {
@@ -366,7 +389,7 @@ fn app_log(cx: &mut App, level: LogLevel, message: String) {
     }
 }
 
-fn notify_update_changed(cx: &mut App) {
+fn notify_views_changed(cx: &mut App) {
     let home = cx
         .try_global::<Desktop>()
         .map(|desktop| desktop.home.clone());
@@ -374,6 +397,10 @@ fn notify_update_changed(cx: &mut App) {
         home.update(cx, |_, cx| cx.notify());
     }
     cx.refresh_windows();
+}
+
+fn notify_update_changed(cx: &mut App) {
+    notify_views_changed(cx);
 }
 
 fn poll_update_check(cx: &mut App) {

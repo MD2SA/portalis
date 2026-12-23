@@ -61,6 +61,23 @@ open on the remote desktop. Run Portalis from the local desktop instead. For
 the official GlobalProtect CLI, follow your organisation's instructions for
 browser sign-in.
 
+If the official CLI fails with "GlobalProtect connection is already
+established" before the browser opens, the GlobalProtect service `PanGPA` is
+running for another Linux user or a stale root session. The official client
+allows only the first signed-in user to connect. Check which user owns the
+process with:
+
+```bash
+ps -ef | grep PanGPA
+```
+
+The Portalis error lists the visible `PanGPA` owners and process IDs. If
+`globalprotect-openconnect` is installed, it also offers switching **Backend** to
+`gpclient` in **Settings › Servers**.
+
+Sign out of the other desktop session or reboot, then connect again. Portalis
+cannot stop another user's GlobalProtect session.
+
 ## Portalis connects and then drops
 
 Some gateways require a Host Information Profile (HIP) report before they keep

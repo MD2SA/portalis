@@ -210,10 +210,11 @@ impl GpclientBackend {
             (Box::new(child) as Box<dyn ManagedChild>, error)
         } else {
             let binary = self.resolve_tool(ToolId::Gpclient, "sudo gpclient")?;
+            let args = gpclient_sudo_connect_args(target, current_username())?;
             let mut managed = self
                 .platform
                 .privileges
-                .spawn_privileged(&binary, &gpclient_connect_args(target), options)
+                .spawn_privileged(&binary, &args, options)
                 .map_err(|error| {
                     BackendError::failed(format!("failed to run sudo gpclient: {error}"))
                 })?;

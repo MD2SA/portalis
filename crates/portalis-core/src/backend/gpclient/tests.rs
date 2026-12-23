@@ -2056,6 +2056,40 @@ fn privilege_override_controls_helper_detection() {
 }
 
 #[test]
+fn custom_hip_script_requires_a_resolved_hip_user() {
+    let mut direct = target("gw.example.com", ConnectMode::Gateway, ClientOs::Linux);
+    direct.options.hip = true;
+    direct.options.hip_script = "/opt/hip/report.sh".to_string();
+
+    let args = gpclient_connect_args_for(&direct, None);
+    assert!(!args.iter().any(|arg| arg.starts_with("--hip")));
+    let args = gpclient_connect_args_for(&direct, Some(String::new()));
+    assert!(!args.iter().any(|arg| arg.starts_with("--hip")));
+
+    let error = super::args::gpclient_sudo_connect_args(&direct, None).unwrap_err();
+    assert!(matches!(error, BackendError::Failed { .. }));
+    assert_eq!(
+        error.message(),
+        "Cannot determine the current user for the custom HIP script. Clear it in Settings › Servers."
+    );
+
+    let args = super::args::gpclient_sudo_connect_args(&direct, Some("alice".to_string())).unwrap();
+    assert!(args.contains(&"--hip=/opt/hip/report.sh".to_string()));
+    assert!(args.contains(&"--hip-user=alice".to_string()));
+
+    let args = super::args::gpclient_sudo_connect_args(&direct, Some("root".to_string()))
+        .expect("root keeps custom script without --hip-user");
+    assert!(args.contains(&"--hip=/opt/hip/report.sh".to_string()));
+    assert!(!args.iter().any(|arg| arg.starts_with("--hip-user")));
+
+    direct.options.hip_script.clear();
+    assert!(gpclient_connect_args_for(&direct, None).contains(&"--hip".to_string()));
+    assert!(super::args::gpclient_sudo_connect_args(&direct, None)
+        .unwrap()
+        .contains(&"--hip".to_string()));
+}
+
+#[test]
 fn open_gpclient_log_creates_and_tightens_the_log_file() {
     use std::os::unix::fs::PermissionsExt;
 

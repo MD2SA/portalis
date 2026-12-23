@@ -96,6 +96,19 @@ pub(crate) fn gpclient_connect_args(target: &ConnectTarget) -> Vec<String> {
     gpclient_connect_args_for(target, current_username())
 }
 
+pub(super) fn gpclient_sudo_connect_args(
+    target: &ConnectTarget,
+    hip_user: Option<String>,
+) -> Result<Vec<String>, BackendError> {
+    let hip_user = hip_user.filter(|user| !user.is_empty());
+    if target.options.hip && !target.options.hip_script.trim().is_empty() && hip_user.is_none() {
+        return Err(BackendError::failed(
+            "Cannot determine the current user for the custom HIP script. Clear it in Settings › Servers.",
+        ));
+    }
+    Ok(gpclient_connect_args_for(target, hip_user))
+}
+
 pub(crate) fn gpclient_connect_args_for(
     target: &ConnectTarget,
     hip_user: Option<String>,
@@ -113,9 +126,9 @@ pub(crate) fn gpclient_connect_args_for(
         if script.is_empty() {
             // Bare `--hip` takes an optional value, so the stdin flag must follow it before the server.
             args.push("--hip".to_string());
-        } else {
+        } else if let Some(user) = hip_user.filter(|user| !user.is_empty()) {
             args.push(format!("--hip={}", expand_home(script)));
-            if let Some(user) = hip_user.filter(|user| user != "root") {
+            if user != "root" {
                 args.push(format!("--hip-user={user}"));
             }
         }

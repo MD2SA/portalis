@@ -9,6 +9,7 @@ use crate::desktop::update_check::Version;
 
 pub(crate) const RELEASES_DOWNLOAD_BASE: &str =
     "https://github.com/MD2SA/portalis/releases/download";
+pub(super) const ROOT_INSTALL_SCRIPT: &str = include_str!("root_install.sh");
 const SYSTEM_TOOL_DIRS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,19 @@ pub(crate) enum Method {
     Pacman,
     TarballSystem,
     TarballUser,
+}
+
+impl Method {
+    fn root_name(self) -> Option<&'static str> {
+        match self {
+            Method::Deb => Some("deb"),
+            Method::RpmDnf => Some("dnf"),
+            Method::RpmZypper => Some("zypper"),
+            Method::Pacman => Some("pacman"),
+            Method::TarballSystem => Some("tarball"),
+            Method::TarballUser => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,65 +167,81 @@ pub(crate) fn run_install(
     plan: &InstallPlan,
     asset_path: &Path,
     work_dir: &Path,
+    expected_sha256: &str,
 ) -> Result<(), String> {
-    let asset = asset_path.as_os_str().to_os_string();
-    match plan.method {
-        Method::Deb => run_program(
-            "apt-get",
-            &[OsString::from("install"), OsString::from("-y"), asset],
-            true,
-            "apt-get",
-        ),
-        Method::RpmDnf => run_program(
-            "dnf",
-            &[OsString::from("install"), OsString::from("-y"), asset],
-            true,
-            "dnf",
-        ),
-        Method::RpmZypper => run_program(
-            "zypper",
-            &[
-                OsString::from("--non-interactive"),
-                OsString::from("install"),
-                OsString::from("--allow-unsigned-rpm"),
-                asset,
-            ],
-            true,
-            "zypper",
-        ),
-        Method::Pacman => run_program(
-            "pacman",
-            &[OsString::from("-U"), OsString::from("--noconfirm"), asset],
-            true,
-            "pacman",
-        ),
-        Method::TarballSystem | Method::TarballUser => {
-            let installer = extract_installer(plan, asset_path, work_dir)?;
-            let mut args = vec![installer.into_os_string()];
-            if plan.method == Method::TarballUser {
-                args.push(OsString::from("--user"));
-            }
-            run_program(
-                "sh",
-                &args,
-                plan.method == Method::TarballSystem,
-                "Install script",
-            )
-        }
+    if plan.method == Method::TarballUser {
+        let installer = extract_installer(plan, asset_path, work_dir)?;
+        let args = vec![installer.into_os_string(), OsString::from("--user")];
+        return run_program("sh", &args, "Install script");
     }
+    let top_dir = (plan.method == Method::TarballSystem).then(|| tarball_top_dir(plan.version));
+    run_root_install(
+        plan.method,
+        expected_sha256,
+        &plan.asset,
+        asset_path,
+        top_dir.as_deref(),
+    )
 }
 
-fn run_program(program: &str, args: &[OsString], elevate: bool, label: &str) -> Result<(), String> {
+pub(super) fn root_install_args(
+    method: Method,
+    expected_sha256: &str,
+    asset: &str,
+    source_path: &Path,
+    top_dir: Option<&str>,
+) -> Result<Vec<OsString>, String> {
+    let method = method
+        .root_name()
+        .ok_or_else(|| "This update does not need elevation.".to_string())?;
+    let mut args = vec![
+        OsString::from("/bin/sh"),
+        OsString::from("-c"),
+        OsString::from(ROOT_INSTALL_SCRIPT),
+        OsString::from("portalis-update"),
+        OsString::from(method),
+        OsString::from(expected_sha256),
+        OsString::from(asset),
+        source_path.as_os_str().to_os_string(),
+    ];
+    if method == "tarball" {
+        let top_dir = top_dir.ok_or_else(|| "The update directory is missing.".to_string())?;
+        args.push(OsString::from(top_dir));
+    }
+    Ok(args)
+}
+
+fn run_root_install(
+    method: Method,
+    expected_sha256: &str,
+    asset: &str,
+    source_path: &Path,
+    top_dir: Option<&str>,
+) -> Result<(), String> {
+    let pkexec = require_tool("pkexec")?;
+    let args = root_install_args(method, expected_sha256, asset, source_path, top_dir)?;
+    let output = Command::new(pkexec)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("Could not run pkexec: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    if output.status.code() == Some(126) {
+        return Err("Update authorization was cancelled.".to_string());
+    }
+    if output.status.code() == Some(127) {
+        return Err("Update authorization failed. Check polkit and try again.".to_string());
+    }
+    Err(format!("Update install failed: {}", error_detail(&output)))
+}
+
+fn run_program(program: &str, args: &[OsString], label: &str) -> Result<(), String> {
     let path = require_tool(program)?;
-    let mut command = if elevate {
-        let pkexec = require_tool("pkexec")?;
-        let mut command = Command::new(pkexec);
-        command.arg(&path);
-        command
-    } else {
-        Command::new(&path)
-    };
-    let output = command
+    let output = Command::new(&path)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -221,13 +251,11 @@ fn run_program(program: &str, args: &[OsString], elevate: bool, label: &str) -> 
     if output.status.success() {
         return Ok(());
     }
-    if elevate && output.status.code() == Some(126) {
-        return Err("Update authorization was cancelled.".to_string());
-    }
-    if elevate && output.status.code() == Some(127) {
-        return Err("Update authorization failed. Check polkit and try again.".to_string());
-    }
     Err(format!("{label} failed: {}", error_detail(&output)))
+}
+
+fn tarball_top_dir(version: Version) -> String {
+    format!("portalis-{version}-x86_64-linux-gnu")
 }
 
 fn extract_installer(
@@ -256,7 +284,7 @@ fn extract_installer(
         ));
     }
     let installer = extract
-        .join(format!("portalis-{}-x86_64-linux-gnu", plan.version))
+        .join(tarball_top_dir(plan.version))
         .join("install.sh");
     let metadata = fs::symlink_metadata(&installer)
         .map_err(|_| "The update archive does not contain install.sh.".to_string())?;

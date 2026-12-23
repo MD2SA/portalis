@@ -240,14 +240,22 @@ impl HomeView {
     }
 
     pub(super) fn update_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        use crate::desktop::update_install::State as UpdateState;
+        use crate::desktop::update_install::{Stage, State as UpdateState};
 
         match crate::desktop::update_install_state(cx) {
-            UpdateState::Running { stage, .. } => Some(
-                Self::update_banner()
-                    .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
-                    .child(Self::update_text(stage.label(), theme::text())),
-            ),
+            UpdateState::Running { stage, .. } => {
+                let message =
+                    if crate::desktop::update_quit_notice(cx) && stage == Stage::Installing {
+                        crate::desktop::update_install::QUIT_BLOCKED_NOTICE
+                    } else {
+                        stage.label()
+                    };
+                Some(
+                    Self::update_banner()
+                        .child(ui::icon("icons/info.svg", 12.0, theme::accent()))
+                        .child(Self::update_text(message, theme::text())),
+                )
+            }
             UpdateState::Installed { .. } => Some(
                 Self::update_banner()
                     .child(ui::icon("icons/check.svg", 12.0, theme::success()))

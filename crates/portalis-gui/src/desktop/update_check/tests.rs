@@ -110,7 +110,21 @@ fn check_only_when_enabled_idle_and_a_day_has_passed() {
     assert!(!should_check_now(true, Some(now - day + 1), now, false));
     assert!(should_check_now(true, Some(now - day), now, false));
     assert!(should_check_now(true, Some(0), now, false));
-    assert!(!should_check_now(true, Some(now + day), now, false));
+    assert!(should_check_now(true, Some(now + 1), now, false));
+    assert!(should_check_now(true, Some(now + day), now, false));
+    assert!(should_check_now(true, Some(u64::MAX), now, false));
+}
+
+#[test]
+fn future_saved_check_is_due_once_and_marking_an_attempt_stops_the_loop() {
+    let now = 1_700_000_000_u64;
+    let future = now + CHECK_INTERVAL_SECS * 365;
+    let mut checker = Checker::new();
+    assert!(checker.should_start(true, Some(future), now, false));
+    checker.mark_attempt(now);
+    assert!(!checker.should_start(true, Some(future), now, false));
+    assert!(!checker.should_start(true, Some(future), now + 1, false));
+    assert!(checker.should_start(true, Some(future), now + CHECK_INTERVAL_SECS, false));
 }
 
 #[test]

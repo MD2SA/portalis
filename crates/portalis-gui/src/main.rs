@@ -202,6 +202,10 @@ fn main() {
             components::assets::load_fonts(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() && !desktop::keep_in_tray(cx) {
+                    if desktop::block_quit_for_update(cx) {
+                        desktop::show_home(cx);
+                        return;
+                    }
                     cx.quit();
                 }
             })

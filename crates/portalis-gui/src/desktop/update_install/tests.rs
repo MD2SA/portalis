@@ -1,7 +1,11 @@
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
-use super::plan::{classify_path, InstallPlan, Method, PathKind};
+use super::plan::{
+    classify_path, root_install_args, InstallPlan, Method, PathKind, ROOT_INSTALL_SCRIPT,
+};
 use super::*;
 
 fn version(major: u64, minor: u64, patch: u64) -> Version {
@@ -134,9 +138,125 @@ fn verify_sha256_accepts_matching_file_and_rejects_mismatch() {
     fs::write(&asset_path, b"abc").unwrap();
     let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     fs::write(&checksums_path, format!("{good}  {asset}\n")).unwrap();
-    assert!(verify_sha256(&checksums_path, asset, &asset_path).is_ok());
+    assert_eq!(
+        verify_sha256(&checksums_path, asset, &asset_path).unwrap(),
+        good
+    );
 
     let bad = "0".repeat(64);
     fs::write(&checksums_path, format!("{bad}  {asset}\n")).unwrap();
     assert!(verify_sha256(&checksums_path, asset, &asset_path).is_err());
+}
+
+fn arg_strings(args: Vec<OsString>) -> Vec<String> {
+    args.into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn root_install_arguments_are_positional_for_every_elevated_method() {
+    let expected = "a".repeat(64);
+    let source = Path::new("/tmp/portalis-update/asset");
+    let top_dir = "portalis-0.3.1-x86_64-linux-gnu";
+    for (method, token, extra) in [
+        (Method::Deb, "deb", None),
+        (Method::RpmDnf, "dnf", None),
+        (Method::RpmZypper, "zypper", None),
+        (Method::Pacman, "pacman", None),
+        (Method::TarballSystem, "tarball", Some(top_dir)),
+    ] {
+        let args = root_install_args(method, &expected, "asset.bin", source, extra).unwrap();
+        let args = arg_strings(args);
+        assert_eq!(
+            &args[..4],
+            ["/bin/sh", "-c", ROOT_INSTALL_SCRIPT, "portalis-update"]
+        );
+        assert_eq!(args[4], token);
+        assert_eq!(args[5], expected);
+        assert_eq!(args[6], "asset.bin");
+        assert_eq!(args[7], source.to_string_lossy());
+        if let Some(top_dir) = extra {
+            assert_eq!(args[8], top_dir);
+            assert_eq!(args.len(), 9);
+        } else {
+            assert_eq!(args.len(), 8);
+        }
+    }
+
+    assert!(root_install_args(Method::TarballUser, &expected, "asset.bin", source, None).is_err());
+    assert!(
+        root_install_args(Method::TarballSystem, &expected, "asset.bin", source, None).is_err()
+    );
+}
+
+fn run_root_script(args: &[&str]) -> std::process::Output {
+    Command::new("sh")
+        .arg("-c")
+        .arg(ROOT_INSTALL_SCRIPT)
+        .arg("portalis-update")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn root_script_rejects_wrong_hash_before_installing() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("portalis_0.3.1-1_amd64.deb");
+    fs::write(&source, b"not the release").unwrap();
+    let hash = "0".repeat(64);
+    let output = run_root_script(&[
+        "deb",
+        &hash,
+        "portalis_0.3.1-1_amd64.deb",
+        source.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Checksum mismatch for portalis_0.3.1-1_amd64.deb."));
+}
+
+#[test]
+fn root_script_rejects_bad_asset_names_and_unknown_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("asset");
+    fs::write(&source, b"data").unwrap();
+    let source = source.to_str().unwrap();
+    let hash = "0".repeat(64);
+    for asset in ["", "-asset.deb", ".asset.deb", "dir/asset.deb"] {
+        let output = run_root_script(&["deb", &hash, asset, source]);
+        assert_eq!(output.status.code(), Some(1), "{asset:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Invalid asset name."),
+            "{asset:?}"
+        );
+    }
+    let output = run_root_script(&["unknown", &hash, "asset.deb", source]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Unknown update method."));
+}
+
+#[test]
+fn quit_is_blocked_only_while_installing() {
+    let current = version(0, 3, 1);
+    for stage in [Stage::Preparing, Stage::Downloading, Stage::Verifying] {
+        assert!(!quit_blocked_by_update(&State::Running {
+            version: current,
+            stage,
+        }));
+    }
+    assert!(quit_blocked_by_update(&State::Running {
+        version: current,
+        stage: Stage::Installing,
+    }));
+    assert!(!quit_blocked_by_update(&State::Idle));
+    assert!(!quit_blocked_by_update(&State::Installed {
+        version: current
+    }));
+    assert!(!quit_blocked_by_update(&State::Failed {
+        version: current,
+        message: "failed".to_string(),
+    }));
 }

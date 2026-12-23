@@ -24,6 +24,18 @@ pub(crate) enum Stage {
     Installing,
 }
 
+pub(crate) const QUIT_BLOCKED_NOTICE: &str = "Wait for the update to finish.";
+
+pub(crate) fn quit_blocked_by_update(state: &State) -> bool {
+    matches!(
+        state,
+        State::Running {
+            stage: Stage::Installing,
+            ..
+        }
+    )
+}
+
 impl Stage {
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -177,9 +189,9 @@ fn install(version: Version, progress: impl Fn(Stage)) -> Result<(), String> {
     fetch(&plan.checksums_url, &checksums, version, MAX_CHECKSUM_BYTES)?;
     fetch(&plan.asset_url, &asset, version, MAX_ASSET_BYTES)?;
     progress(Stage::Verifying);
-    verify_sha256(&checksums, &plan.asset, &asset)?;
+    let expected_sha256 = verify_sha256(&checksums, &plan.asset, &asset)?;
     progress(Stage::Installing);
-    plan::run_install(&plan, &asset, dir.path())
+    plan::run_install(&plan, &asset, dir.path(), &expected_sha256)
 }
 
 fn staging_dir() -> Result<tempfile::TempDir, String> {
@@ -243,7 +255,7 @@ fn fetch(url: &str, dest: &Path, version: Version, max_bytes: u64) -> Result<(),
     Ok(())
 }
 
-fn verify_sha256(checksums_path: &Path, asset: &str, asset_path: &Path) -> Result<(), String> {
+fn verify_sha256(checksums_path: &Path, asset: &str, asset_path: &Path) -> Result<String, String> {
     let size = fs::metadata(checksums_path)
         .map_err(|error| format!("Could not read SHA256SUMS: {error}"))?
         .len();
@@ -257,7 +269,7 @@ fn verify_sha256(checksums_path: &Path, asset: &str, asset_path: &Path) -> Resul
     if actual != expected {
         return Err(format!("Checksum mismatch for {asset}."));
     }
-    Ok(())
+    Ok(expected)
 }
 
 fn parse_checksums(text: &str, asset: &str) -> Result<String, String> {

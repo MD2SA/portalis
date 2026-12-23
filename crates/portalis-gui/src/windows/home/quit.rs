@@ -1,8 +1,23 @@
 use super::*;
 
 impl HomeView {
+    fn block_quit_for_update(&mut self, cx: &mut Context<Self>) -> bool {
+        if !crate::desktop::update_install::quit_blocked_by_update(
+            &crate::desktop::update_install_state(cx),
+        ) {
+            return false;
+        }
+        self.quit_prompt = false;
+        crate::desktop::set_update_quit_notice(cx, true);
+        cx.notify();
+        true
+    }
+
     pub(super) fn request_quit(&mut self, cx: &mut Context<Self>) {
         self.close_overlays();
+        if self.block_quit_for_update(cx) {
+            return;
+        }
         if quit_needs_confirmation(self.state(), self.snapshot.has_child) {
             self.quit_prompt = true;
             cx.notify();
@@ -15,6 +30,9 @@ impl HomeView {
         if crate::desktop::keep_in_tray(cx) {
             // Keep-in-tray: closing only hides the window.
             return true;
+        }
+        if self.block_quit_for_update(cx) {
+            return false;
         }
         if self.quit_prompt {
             // A second close request must not reset an open quit prompt.
@@ -32,6 +50,9 @@ impl HomeView {
 
     fn confirm_quit(&mut self, cx: &mut Context<Self>) {
         self.quit_prompt = false;
+        if self.block_quit_for_update(cx) {
+            return;
+        }
         self.stop_on_quit.stop();
         cx.quit();
     }

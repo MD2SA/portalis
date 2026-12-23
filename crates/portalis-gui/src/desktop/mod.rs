@@ -41,6 +41,7 @@ struct Desktop {
     launch_connect: Option<std::time::Instant>,
     update: Checker,
     update_install: update_install::Updater,
+    update_quit_notice: bool,
 }
 
 impl Global for Desktop {}
@@ -92,6 +93,7 @@ pub(crate) fn init(
         launch_connect,
         update: Checker::new(),
         update_install: update_install::Updater::new(),
+        update_quit_notice: false,
     });
 
     cx.observe(&store, |_, cx| publish_from_home(cx)).detach();
@@ -277,12 +279,34 @@ pub(crate) fn start_update(cx: &mut App, release: update_check::ReleaseInfo) {
     } else {
         cx.global_mut::<Desktop>().update_install.start(version)
     };
+    if result.is_ok() {
+        cx.global_mut::<Desktop>().update_quit_notice = false;
+    }
     if let Err(error) = result {
         cx.global_mut::<Desktop>()
             .update_install
             .fail(version, error);
     }
     notify_update_changed(cx);
+}
+
+pub(crate) fn update_quit_notice(cx: &App) -> bool {
+    cx.try_global::<Desktop>()
+        .is_some_and(|desktop| desktop.update_quit_notice)
+}
+
+pub(crate) fn set_update_quit_notice(cx: &mut App, visible: bool) {
+    if cx.has_global::<Desktop>() {
+        cx.global_mut::<Desktop>().update_quit_notice = visible;
+    }
+}
+
+pub(crate) fn block_quit_for_update(cx: &mut App) -> bool {
+    if !update_install::quit_blocked_by_update(&update_install_state(cx)) {
+        return false;
+    }
+    set_update_quit_notice(cx, true);
+    true
 }
 
 pub(crate) fn available_update(cx: &App) -> Option<update_check::ReleaseInfo> {

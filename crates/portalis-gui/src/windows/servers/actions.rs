@@ -83,8 +83,7 @@ impl ServersView {
     }
 
     pub(crate) fn open_delete(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let server_count = self.store.read(cx).config().profiles.len();
-        if let Some(message) = delete_block_message(self.connected(cx), server_count) {
+        if let Some(message) = edit_block_message(self.connected(cx)) {
             self.refuse_edit(message, cx);
             return;
         }

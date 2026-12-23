@@ -16,11 +16,20 @@ use std::fmt;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitStatus;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use zeroize::{Zeroize, Zeroizing};
 
 pub const AUTH_CANCELLED: &str = "authentication cancelled";
+
+const READER_GRACE: Duration = Duration::from_millis(500);
+
+// gpauth prints the login cookie here. Growing the buffer would free unwiped copies of it.
+const CAPTURE_CAPACITY: usize = 64 * 1024;
+
+type CaptureBuffer = Arc<Mutex<Zeroizing<Vec<u8>>>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -512,8 +521,11 @@ pub(crate) fn default_catalog() -> BackendCatalog {
 
 pub fn parse_status(text: &str) -> String {
     let lower = text.to_lowercase();
-    if lower.contains("disconnected") {
+    if lower.contains("disconnected") || lower.contains("not connected") {
         "Disconnected".to_string()
+    } else if lower.contains("disconnecting") {
+        // VpnState::from_snapshot does not recognize Disconnecting yet.
+        "Unknown".to_string()
     } else if lower.contains("connected") {
         "Connected".to_string()
     } else if lower.contains("connecting") {
@@ -643,12 +655,46 @@ pub(crate) enum ControlledError {
     Wait(std::io::Error),
 }
 
-fn drain(mut reader: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = reader.read_to_end(&mut buffer);
-        buffer
-    })
+fn capture_reader(reader: Option<Box<dyn Read + Send>>) -> (CaptureBuffer, Receiver<()>) {
+    let buffer = Arc::new(Mutex::new(Zeroizing::new(Vec::with_capacity(
+        CAPTURE_CAPACITY,
+    ))));
+    let (done_tx, done_rx) = mpsc::channel();
+    match reader {
+        Some(mut reader) => {
+            let sink = Arc::clone(&buffer);
+            thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            if let Ok(mut guard) = sink.lock() {
+                                guard.extend_from_slice(&chunk[..count]);
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+                chunk.zeroize();
+                let _ = done_tx.send(());
+            });
+        }
+        None => {
+            let _ = done_tx.send(());
+        }
+    }
+    (buffer, done_rx)
+}
+
+fn collect_capture(buffer: &CaptureBuffer, done: &Receiver<()>, deadline: Instant) -> Vec<u8> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let _ = done.recv_timeout(remaining);
+    let mut captured = buffer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::take(&mut **captured)
 }
 
 // Pipe readers are detached so an inherited pipe holder cannot stall cancellation reporting.
@@ -657,8 +703,8 @@ pub(crate) fn run_controlled_child(
     control: &AuthControl,
     limit: Duration,
 ) -> Result<CapturedOutput, ControlledError> {
-    let stdout = child.take_stdout().map(drain);
-    let stderr = child.take_stderr().map(drain);
+    let (stdout_buffer, stdout_done) = capture_reader(child.take_stdout());
+    let (stderr_buffer, stderr_done) = capture_reader(child.take_stderr());
     let deadline = Instant::now() + limit;
     let mut cancelled = false;
     let mut timed_out = false;
@@ -704,12 +750,13 @@ pub(crate) fn run_controlled_child(
         });
     }
 
-    let stdout = stdout.map(|handle| handle.join().unwrap_or_default());
-    let stderr = stderr.map(|handle| handle.join().unwrap_or_default());
+    let reader_deadline = Instant::now() + READER_GRACE;
+    let stdout = collect_capture(&stdout_buffer, &stdout_done, reader_deadline);
+    let stderr = collect_capture(&stderr_buffer, &stderr_done, reader_deadline);
     Ok(CapturedOutput {
         status,
-        stdout: stdout.unwrap_or_default(),
-        stderr: stderr.unwrap_or_default(),
+        stdout,
+        stderr,
     })
 }
 

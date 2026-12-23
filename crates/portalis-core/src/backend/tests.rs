@@ -211,6 +211,44 @@ fn controlled_child_joins_readers_on_normal_exit() {
 }
 
 #[test]
+fn controlled_child_returns_captured_output_when_a_descendant_holds_pipes() {
+    let control = Arc::new(AuthControl::new());
+    let child = spawn_script("printf cookie; sleep 5 &");
+    assert!(!control.register_child(child.pid()));
+    let started = Instant::now();
+    let output =
+        run_controlled_child(child, &control, Duration::from_secs(30)).expect("normal exit");
+    control.complete();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"cookie");
+    assert!(output.stderr.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn parse_status_maps_disconnecting_and_not_connected() {
+    let disconnecting = parse_status("GlobalProtect status: Disconnecting");
+    assert_eq!(disconnecting, "Unknown");
+    assert_eq!(
+        crate::vpn_state::VpnState::from_snapshot(&disconnecting),
+        crate::vpn_state::VpnState::Unknown
+    );
+    assert_eq!(
+        parse_status("GlobalProtect status: Not connected"),
+        "Disconnected"
+    );
+    assert_eq!(
+        parse_status("GlobalProtect status: Disconnected"),
+        "Disconnected"
+    );
+    assert_eq!(parse_status("GlobalProtect status: Connected"), "Connected");
+    assert_eq!(
+        parse_status("GlobalProtect status: Connecting"),
+        "Connecting"
+    );
+}
+
+#[test]
 fn auth_result_debug_redacts_cookie() {
     let result = AuthResult {
         cookie: "super-secret".to_string(),

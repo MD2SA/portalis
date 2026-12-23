@@ -1451,3 +1451,39 @@ fn failed_backup_does_not_overwrite_the_original_config() {
 
     cleanup_dir(&dir);
 }
+
+#[test]
+fn non_utf8_config_warns_and_keeps_a_backup() {
+    let path = temp_path();
+    let contents = b"portal = \"vpn.example.com\"\n# \xff\xfe\n";
+    std::fs::write(&path, contents).unwrap();
+
+    let (config, warning) = Config::load_from(&path);
+    let warning = warning.expect("non-utf8 config should warn");
+    assert!(warning.contains("could not parse"), "{warning}");
+    assert!(warning.contains("backup saved to"), "{warning}");
+    assert!(config.profiles.is_empty());
+    assert_eq!(std::fs::read(backup_path(&path)).unwrap(), contents);
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(backup_path(&path));
+}
+
+#[test]
+fn config_read_errors_keep_the_read_warning_without_a_backup() {
+    let dir = temp_dir("config-read-error");
+    let path = dir.join("config.toml");
+    std::fs::create_dir(&path).unwrap();
+
+    let (config, warning) = Config::load_from(&path);
+    let warning = warning.expect("read error should warn");
+    assert!(
+        warning.starts_with(&format!("could not read {}: ", path.display())),
+        "{warning}"
+    );
+    assert!(warning.ends_with(". Using defaults"), "{warning}");
+    assert!(config.profiles.is_empty());
+    assert!(!backup_path(&path).exists());
+
+    cleanup_dir(&dir);
+}

@@ -40,7 +40,8 @@ impl ServersView {
         button
     }
 
-    pub(super) fn notice_banner(notice: &Notice) -> Stateful<Div> {
+    pub(crate) fn notice_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let notice = self.notice.as_ref()?;
         let tone = notice.tone.color();
         let live = match notice.tone {
             NoticeTone::Error => accesskit::Live::Assertive,
@@ -50,31 +51,41 @@ impl ServersView {
             NoticeTone::Error => Role::Alert,
             NoticeTone::Success | NoticeTone::Info => Role::Status,
         };
-        div()
-            .id("servers-notice")
-            .role(role)
-            .aria_label(notice.text.clone())
-            .a11y_live(live)
-            .px(px(10.0))
-            .py(px(8.0))
-            .flex()
-            .items_center()
-            .gap(px(7.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(tone.alpha(0.30))
-            .bg(tone.alpha(0.08))
-            .text_size(px(10.5))
-            .line_height(px(15.0))
-            .text_color(tone)
-            .child(ui::icon("icons/info.svg", 11.0, tone))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .line_clamp(3)
-                    .child(notice.text.clone()),
-            )
+        Some(
+            div()
+                .id("servers-notice")
+                .role(role)
+                .aria_label(notice.text.clone())
+                .a11y_live(live)
+                .px(px(10.0))
+                .py(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(tone.alpha(0.30))
+                .bg(tone.alpha(0.08))
+                .text_size(px(10.5))
+                .line_height(px(15.0))
+                .text_color(tone)
+                .child(ui::icon("icons/info.svg", 11.0, tone))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .line_clamp(3)
+                        .child(notice.text.clone()),
+                )
+                .child(ui::close_button(
+                    "servers-notice-close",
+                    cx,
+                    |this, window, cx| {
+                        this.clear_notice(cx);
+                        this.focus_settings_root(window, cx);
+                    },
+                )),
+        )
     }
 
     pub(super) fn row(

@@ -1,7 +1,8 @@
 use gpui::prelude::*;
 use gpui::{
     accesskit, div, px, App, BoxShadow, ClickEvent, Context, CursorStyle, Div, Entity, FocusHandle,
-    Hsla, KeyDownEvent, MouseButton, Render, Role, ScrollHandle, Stateful, Subscription, Window,
+    Hsla, KeyDownEvent, MouseButton, Render, Role, ScrollHandle, Stateful, Subscription, Task,
+    Window,
 };
 use portalis_core::backend_api::BackendPreference;
 use portalis_core::config::{
@@ -189,7 +190,8 @@ impl SettingsView {
             ui::segmented_tabs_full("server-tab", &options, self.tab, cx, |this, tab, cx| {
                 this.select_tab(tab, cx);
             });
-        let notice = self.servers.read(cx).current_notice_banner();
+        let servers = self.servers.clone();
+        let notice = servers.update(cx, |servers, cx| servers.notice_banner(cx));
         let content = match self.tab {
             ServerTab::Connection => self.connection_page(window, cx),
             ServerTab::Authentication => self.authentication_page(window, cx),
@@ -227,7 +229,11 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.form.ensure_focus(cx);
         let servers = self.servers.clone();
-        let overlay = servers.update(cx, |servers, cx| servers.overlay(window, cx));
+        let overlay = servers.update(cx, |servers, cx| {
+            servers.schedule_notice_dismissal(cx);
+            servers.overlay(window, cx)
+        });
+        self.schedule_feedback_dismissal(cx);
 
         div()
             .id("settings-root")
@@ -278,7 +284,7 @@ impl Render for SettingsView {
                                     .max_w(px(CONTENT_MAX_WIDTH))
                                     .flex()
                                     .flex_col()
-                                    .when_some(self.feedback_banner(), |this, banner| {
+                                    .when_some(self.feedback_banner(cx), |this, banner| {
                                         this.child(banner)
                                     })
                                     .child(self.page(window, cx)),

@@ -114,7 +114,7 @@ impl ServersView {
         self.focus_settings_root(window, cx);
     }
 
-    fn focus_settings_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_settings_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_return_focus = None;
         let settings = self.settings.clone();
         let _ = settings.update(cx, |settings, cx| settings.focus_root(window, cx));

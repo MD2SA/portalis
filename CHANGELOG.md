@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Errors now show one short sentence and one suggested action. The technical output is under the details.
+- Messages in Settings have a close button. All except errors also close on their own after a few seconds.
 
 ### Fixed
 

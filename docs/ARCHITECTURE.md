@@ -72,6 +72,7 @@ worker thread.
 - `components/`: shared widgets:
   - `components/a11y.rs`: roles, labels, focus ring and keyboard navigation.
   - `components/assets.rs`: bundled fonts and icons.
+  - `components/auto_dismiss.rs`: closes a message after a few seconds.
   - `components/backend_help.rs`: install guide card shown when no VPN client
     is found.
   - `components/focus_scroll.rs`: scrolls a page to the control that gains

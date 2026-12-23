@@ -43,6 +43,8 @@ impl ServersView {
 
         let list = div()
             .id("organisation-results")
+            .role(Role::ListBox)
+            .aria_label("Organisations")
             .w(px(EDITOR_FIELD_WIDTH))
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
@@ -98,8 +100,13 @@ impl ServersView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let picked_organisation = organisation.clone();
+        let label = format!(
+            "{}. {} · {}",
+            organisation.name, organisation.country, organisation.address
+        );
         div()
             .id(("organisation-option", index))
+            .a11y_list_option(Role::ListBoxOption, label, selected)
             .w_full()
             .h(px(32.0))
             .px(px(7.0))
@@ -207,6 +214,12 @@ impl ServersView {
 
         div()
             .id("server-editor-organisation-search")
+            .role(Role::ComboBox)
+            .aria_label("Search organisations")
+            .aria_value(input.value.clone())
+            .aria_expanded(true)
+            .aria_placeholder("Search name, country or server")
+            .a11y_focus_ring()
             .w(px(EDITOR_FIELD_WIDTH))
             .h(px(SEARCH_HEIGHT))
             .px(px(FIELD_PAD_X))
@@ -322,19 +335,6 @@ impl ServersView {
                 };
                 if let Some(organisation) = picked {
                     self.pick_organisation(&organisation, window, cx);
-                }
-                cx.stop_propagation();
-            }
-            "tab" => {
-                let handle = self.editor().map(|form| {
-                    if keystroke.modifiers.shift {
-                        form.portal.focus_handle()
-                    } else {
-                        form.name.focus_handle()
-                    }
-                });
-                if let Some(handle) = handle {
-                    window.focus(&handle, cx);
                 }
                 cx.stop_propagation();
             }

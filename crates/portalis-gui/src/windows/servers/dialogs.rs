@@ -8,7 +8,7 @@ impl ServersView {
         }
     }
 
-    fn modal_shell(content: Div) -> Div {
+    fn modal_shell(content: impl IntoElement) -> Div {
         div()
             .absolute()
             .inset_0()
@@ -84,11 +84,21 @@ impl ServersView {
     }
 
     fn editor_overlay(&self, form: &ServerForm, window: &Window, cx: &mut Context<Self>) -> Div {
-        let mut card = Self::dialog_card().child(Self::dialog_heading(
-            form.mode,
-            form.mode.title().to_string(),
-            form.mode.subtitle(),
-        ));
+        let title = form.mode.title();
+        let mut card = Self::dialog_card()
+            .id("server-editor-dialog")
+            .track_focus(&self.dialog_focus)
+            .tab_group()
+            .role(Role::Dialog)
+            .aria_label(title)
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.handle_dialog_key(event, window, cx);
+            }))
+            .child(Self::dialog_heading(
+                form.mode,
+                title.to_string(),
+                form.mode.subtitle(),
+            ));
 
         if form.mode == FormMode::Add {
             card = card.child(self.organisation_picker(form, window, cx));
@@ -153,7 +163,7 @@ impl ServersView {
         }
 
         if let Some(error) = form.error.clone() {
-            card = card.child(error_banner(&error));
+            card = card.child(error_banner("server-editor-error", &error));
         }
 
         card = card.child(
@@ -166,6 +176,8 @@ impl ServersView {
                 .child(
                     div()
                         .id("server-editor-submit")
+                        .track_focus(&self.dialog_primary_focus)
+                        .a11y_button(form.mode.submit_label(), true)
                         .h(px(30.0))
                         .px(px(16.0))
                         .flex()
@@ -189,47 +201,57 @@ impl ServersView {
     }
 
     fn delete_overlay(&self, dialog: &DeleteDialog, cx: &mut Context<Self>) -> Div {
-        let mut card = Self::dialog_card().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .size(px(34.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(9.0))
-                        .border_1()
-                        .border_color(theme::error().alpha(0.40))
-                        .bg(theme::error_soft())
-                        .child(ui::icon("icons/x.svg", 17.0, theme::error())),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(14.0))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme::text())
-                                .child(format!("Delete server '{}'?", dialog.name)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .line_height(px(15.0))
-                                .text_color(theme::muted())
-                                .child("The server is removed from your config."),
-                        ),
-                ),
-        );
+        let title = format!("Delete server '{}'?", dialog.name);
+        let mut card = Self::dialog_card()
+            .id("server-delete-dialog")
+            .track_focus(&self.dialog_focus)
+            .tab_group()
+            .role(Role::AlertDialog)
+            .aria_label(title.clone())
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.handle_dialog_key(event, window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .size(px(34.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(9.0))
+                            .border_1()
+                            .border_color(theme::error().alpha(0.40))
+                            .bg(theme::error_soft())
+                            .child(ui::icon("icons/x.svg", 17.0, theme::error())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .line_height(px(15.0))
+                                    .text_color(theme::muted())
+                                    .child("The server is removed from your config."),
+                            ),
+                    ),
+            );
 
         card = card.child(
             div()
@@ -243,7 +265,7 @@ impl ServersView {
         );
 
         if let Some(error) = dialog.error.clone() {
-            card = card.child(error_banner(&error));
+            card = card.child(error_banner("server-delete-error", &error));
         }
 
         card = card.child(
@@ -256,6 +278,8 @@ impl ServersView {
                 .child(
                     div()
                         .id("server-delete-confirm")
+                        .track_focus(&self.dialog_primary_focus)
+                        .a11y_button("Delete server", true)
                         .h(px(30.0))
                         .px(px(14.0))
                         .flex()
@@ -278,15 +302,13 @@ impl ServersView {
         );
 
         Self::modal_shell(card)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(|this, event, window, cx| {
-                this.handle_delete_key(event, window, cx);
-            }))
     }
 
     fn cancel_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(id)
+            .track_focus(&self.dialog_cancel_focus)
+            .a11y_button("Cancel", true)
             .h(px(30.0))
             .px(px(14.0))
             .flex()
@@ -359,6 +381,11 @@ impl ServersView {
 
         div()
             .id(field.id())
+            .role(Role::TextInput)
+            .aria_label(field.label())
+            .aria_value(input.value.clone())
+            .aria_placeholder(placeholder)
+            .a11y_focus_ring()
             .w(px(EDITOR_FIELD_WIDTH))
             .h(px(32.0))
             .px(px(FIELD_PAD_X))
@@ -405,8 +432,12 @@ fn field_label(label: &'static str) -> Div {
         .child(label)
 }
 
-fn error_banner(message: &str) -> Div {
+fn error_banner(id: &'static str, message: &str) -> Stateful<Div> {
     div()
+        .id(id)
+        .role(Role::Alert)
+        .aria_label(message.to_string())
+        .a11y_live(accesskit::Live::Assertive)
         .w_full()
         .px(px(10.0))
         .py(px(8.0))

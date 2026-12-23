@@ -2,6 +2,8 @@ use portalis_core::backend_api::{BackendPreference, Details};
 use portalis_core::config::ClientOs;
 use portalis_core::failure::{Failure, FailureAction, FailureKind};
 
+use super::profile::profile_option_label;
+use super::status::{orb_label, status_live_label};
 use super::*;
 use crate::components::text_field::scroll_offset_for_caret;
 use crate::windows::home::details::format_error_report;
@@ -890,4 +892,31 @@ fn choose_organisation_link_needs_a_disconnected_idle_empty_address() {
         false,
         "vpn.example.com"
     ));
+}
+
+#[test]
+fn status_labels_include_state_and_available_action() {
+    assert_eq!(
+        orb_label("Connected", Some("Disconnect")),
+        "Connected. Disconnect"
+    );
+    assert_eq!(orb_label("Waiting for sudo", None), "Waiting for sudo");
+    assert_eq!(status_live_label("Connected"), "VPN status: Connected");
+}
+
+#[test]
+fn notification_and_profile_labels_join_name_and_context() {
+    let notification = HomeNotification {
+        tone: NotificationTone::Error,
+        title: "Connection failed",
+        failure: Failure::unknown("gateway refused the session"),
+    };
+    assert_eq!(
+        notification_label(&notification),
+        "Connection failed. Could not connect to the VPN."
+    );
+    assert_eq!(
+        profile_option_label("Work", "vpn.example.com · Portal"),
+        "Work. vpn.example.com · Portal"
+    );
 }

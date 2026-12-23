@@ -17,13 +17,14 @@ impl HomeView {
         }
         if quit_needs_confirmation(self.state(), self.snapshot.has_child) {
             self.quit_prompt = true;
+            self.quit_focus_pending = true;
             cx.notify();
             return;
         }
         cx.quit();
     }
 
-    pub(crate) fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn allow_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if crate::desktop::keep_in_tray(cx) {
             // Keep-in-tray: closing only hides the window.
             return true;
@@ -38,6 +39,9 @@ impl HomeView {
         if quit_needs_confirmation(self.state(), self.snapshot.has_child) {
             self.close_overlays();
             self.quit_prompt = true;
+            self.quit_return_focus = window.focused(cx);
+            window.focus(&self.quit_stay_focus, cx);
+            self.quit_focus_pending = false;
             cx.notify();
             false
         } else {
@@ -54,8 +58,11 @@ impl HomeView {
         cx.quit();
     }
 
-    pub(super) fn stay(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.quit_prompt = false;
+        self.quit_focus_pending = false;
+        let return_focus = self.quit_return_focus.take();
+        a11y::restore_focus(return_focus, &self.root_focus, window, cx);
         cx.notify();
     }
 
@@ -72,6 +79,11 @@ impl HomeView {
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .child(
                 div()
+                    .id("quit-modal-card")
+                    .track_focus(&self.quit_focus)
+                    .tab_group()
+                    .role(Role::AlertDialog)
+                    .aria_label("Quit while connected?")
                     .w(px(width))
                     .max_h(px(max_height))
                     .p(px(14.0))
@@ -142,6 +154,7 @@ impl HomeView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme::white())
                             .cursor_pointer()
+                            .a11y_button("Quit", true)
                             .hover(|this| this.bg(theme::accent_hover()))
                             .on_click(cx.listener(|this, _, _, cx| this.confirm_quit(cx)))
                             .child("Quit"),
@@ -161,9 +174,13 @@ impl HomeView {
                             .text_size(px(10.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme::text())
+                            .track_focus(&self.quit_stay_focus)
+                            .a11y_button("Stay", true)
                             .cursor_pointer()
                             .hover(|this| this.bg(theme::border().alpha(0.55)))
-                            .on_click(cx.listener(|this, _, _, cx| this.stay(cx)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.stay(window, cx);
+                            }))
                             .child("Stay"),
                     ),
             )

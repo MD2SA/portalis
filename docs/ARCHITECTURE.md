@@ -66,9 +66,12 @@ worker thread.
   - `windows/logs/`: Logs window buffer, filters, search, tailing, toolbar and
     export.
 - `components/`: shared widgets:
+  - `components/a11y.rs`: roles, labels, focus ring and keyboard navigation.
   - `components/assets.rs`: bundled fonts and icons.
   - `components/backend_help.rs`: install guide card shown when no VPN client
     is found.
+  - `components/focus_scroll.rs`: scrolls a page to the control that gains
+    keyboard focus.
   - `components/text_field.rs`: reusable text input with caret and scrolling.
   - `components/theme.rs`: theme mode resolution and color palette.
   - `components/ui.rs`: shared GPUI primitives for cards, rows, buttons,

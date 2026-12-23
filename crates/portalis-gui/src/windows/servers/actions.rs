@@ -60,6 +60,7 @@ impl ServersView {
 
         let mut form = ServerForm::add();
         form.ensure_focus(cx);
+        self.dialog_return_focus = window.focused(cx);
         window.focus(&form.organisation_search.focus_handle(), cx);
         self.dialog = Some(Dialog::Editor(Box::new(form)));
         self.notice = None;
@@ -74,6 +75,7 @@ impl ServersView {
 
         let mut form = ServerForm::rename(name);
         form.ensure_focus(cx);
+        self.dialog_return_focus = window.focused(cx);
         window.focus(&form.name.focus_handle(), cx);
         self.dialog = Some(Dialog::Editor(Box::new(form)));
         self.notice = None;
@@ -91,16 +93,88 @@ impl ServersView {
             name: name.to_string(),
             error: None,
         }));
+        self.dialog_return_focus = window.focused(cx);
         self.notice = None;
-        window.focus(&self.dialog_focus, cx);
+        window.focus(&self.dialog_cancel_focus, cx);
         cx.notify();
     }
 
     pub(super) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.take().is_some() {
-            window.blur(cx);
+            self.restore_dialog_focus(window, cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn restore_dialog_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let return_focus = self.dialog_return_focus.take();
+        if let Some(handle) = return_focus.filter(|handle| handle.is_rendered(window)) {
+            window.focus(&handle, cx);
+            return;
+        }
+        self.focus_settings_root(window, cx);
+    }
+
+    fn focus_settings_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog_return_focus = None;
+        let settings = self.settings.clone();
+        let _ = settings.update(cx, |settings, cx| settings.focus_root(window, cx));
+    }
+
+    pub(crate) fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    pub(crate) fn handle_dialog_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(backwards) = a11y::tab_direction(&event.keystroke) {
+            self.move_dialog_focus(backwards, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key == "escape" {
+            self.cancel_dialog(window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn dialog_focus_order(&self) -> Vec<FocusHandle> {
+        match self.dialog.as_ref() {
+            Some(Dialog::Editor(form)) => match form.mode {
+                FormMode::Add => vec![
+                    form.organisation_search.focus_handle(),
+                    form.name.focus_handle(),
+                    form.portal.focus_handle(),
+                    self.dialog_cancel_focus.clone(),
+                    self.dialog_primary_focus.clone(),
+                ],
+                FormMode::Rename => vec![
+                    form.name.focus_handle(),
+                    self.dialog_cancel_focus.clone(),
+                    self.dialog_primary_focus.clone(),
+                ],
+            },
+            Some(Dialog::Delete(_)) => vec![
+                self.dialog_cancel_focus.clone(),
+                self.dialog_primary_focus.clone(),
+            ],
+            None => Vec::new(),
+        }
+    }
+
+    fn move_dialog_focus(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let order = self.dialog_focus_order();
+        let current = window
+            .focused(cx)
+            .and_then(|focused| order.iter().position(|handle| *handle == focused));
+        let Some(next) = a11y::cycle_index(current, order.len(), backwards) else {
+            return;
+        };
+        window.focus(&order[next], cx);
     }
 
     pub(super) fn submit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,18 +224,20 @@ impl ServersView {
                 };
                 self.dialog = None;
                 self.notice = Some(Notice::success(message));
-                window.blur(cx);
-                let settings = self.settings.clone();
                 match draft.mode {
                     FormMode::Add => {
+                        self.focus_settings_root(window, cx);
                         let name = draft.name.trim().to_string();
+                        let settings = self.settings.clone();
                         let _ = settings.update(cx, |settings, cx| {
-                            settings.open_server_detail(name, cx);
+                            settings.open_server_detail(name, window, cx);
                         });
                     }
                     FormMode::Rename => {
+                        self.restore_dialog_focus(window, cx);
                         let old = draft.target.clone();
                         let new = draft.name.trim().to_string();
+                        let settings = self.settings.clone();
                         let _ = settings.update(cx, |settings, cx| {
                             settings.server_renamed(&old, &new, cx);
                         });
@@ -209,11 +285,11 @@ impl ServersView {
                 };
                 self.dialog = None;
                 self.notice = Some(Notice::success(message));
-                window.blur(cx);
                 let settings = self.settings.clone();
                 let _ = settings.update(cx, |settings, cx| {
                     settings.server_deleted(&name, cx);
                 });
+                self.focus_settings_root(window, cx);
             }
             Err(error) => {
                 if let Some(Dialog::Delete(dialog)) = self.dialog.as_mut() {
@@ -224,7 +300,7 @@ impl ServersView {
         cx.notify();
     }
 
-    pub(super) fn save_manual_as_server(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_manual_as_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.store.read(cx).is_no_profile() {
             return;
         }
@@ -243,43 +319,12 @@ impl ServersView {
                 )));
                 let settings = self.settings.clone();
                 let _ = settings.update(cx, |settings, cx| {
-                    settings.open_server_detail(name, cx);
+                    settings.open_server_detail(name, window, cx);
                 });
             }
             Err(error) => self.notice = Some(Notice::error(error)),
         }
         cx.notify();
-    }
-
-    fn focus_editor_field(
-        &mut self,
-        field: EditorField,
-        backwards: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(form) = self.editor() else {
-            return;
-        };
-        if form.mode == FormMode::Add
-            && matches!(
-                (field, backwards),
-                (EditorField::Name, true) | (EditorField::Portal, false)
-            )
-        {
-            let handle = form.organisation_search.focus_handle();
-            window.focus(&handle, cx);
-            return;
-        }
-        let next = match (form.mode, field, backwards) {
-            (FormMode::Rename, _, _) => EditorField::Name,
-            (FormMode::Add, EditorField::Name, true) => EditorField::Name,
-            (FormMode::Add, EditorField::Portal, true) => EditorField::Name,
-            (FormMode::Add, EditorField::Name, false) => EditorField::Portal,
-            (FormMode::Add, EditorField::Portal, false) => EditorField::Name,
-        };
-        let handle = form.field(next).focus_handle();
-        window.focus(&handle, cx);
     }
 
     pub(super) fn handle_editor_key(
@@ -321,10 +366,6 @@ impl ServersView {
             }
             "enter" => {
                 self.submit_editor(window, cx);
-                cx.stop_propagation();
-            }
-            "tab" => {
-                self.focus_editor_field(field, keystroke.modifiers.shift, window, cx);
                 cx.stop_propagation();
             }
             "backspace" | "delete" | "left" | "right" | "home" | "end" => {
@@ -373,19 +414,5 @@ impl ServersView {
                 cx.notify();
             }
         }
-    }
-
-    pub(super) fn handle_delete_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.cancel_dialog(window, cx),
-            "enter" => self.confirm_delete(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 }

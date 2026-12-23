@@ -20,17 +20,19 @@ impl HomeView {
                 self.sync_address_from_store(cx);
                 self.profile_popover_open = false;
                 self.profile_popover_error = None;
-                window.focus(&self.root_focus, cx);
+                let trigger = self.profile_pill_focus.clone();
+                self.restore_trigger_focus(&trigger, window, cx);
             }
             Err(error) => self.profile_popover_error = Some(error),
         }
         cx.notify();
     }
 
-    pub(super) fn close_profile_popover(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_profile_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.profile_popover_open = false;
         self.profile_popover_error = None;
-        cx.notify();
+        let trigger = self.profile_pill_focus.clone();
+        self.restore_trigger_focus(&trigger, window, cx);
     }
 
     pub(super) fn open_profile_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -38,7 +40,7 @@ impl HomeView {
             return;
         }
         if self.profile_popover_open {
-            self.close_profile_popover(cx);
+            self.close_profile_popover(window, cx);
             return;
         }
         if !self.commit_dirty_non_empty_address(window, cx) {
@@ -46,7 +48,22 @@ impl HomeView {
         }
         self.close_overlays();
         self.profile_popover_open = true;
-        window.focus(&self.root_focus, cx);
+        self.profile_list_scroll = ScrollHandle::new();
+        let has_selection = {
+            let store = self.store.read(cx);
+            let config = store.config();
+            store.is_no_profile()
+                || config
+                    .profiles
+                    .iter()
+                    .any(|profile| profile.name == config.active)
+        };
+        let target = if has_selection {
+            &self.profile_selected_focus
+        } else {
+            &self.profile_popover_focus
+        };
+        window.focus(target, cx);
         cx.notify();
     }
 
@@ -64,8 +81,8 @@ impl HomeView {
             if already_active {
                 self.profile_popover_open = false;
                 self.profile_popover_error = None;
-                window.focus(&self.root_focus, cx);
-                cx.notify();
+                let trigger = self.profile_pill_focus.clone();
+                self.restore_trigger_focus(&trigger, window, cx);
                 return;
             }
         }
@@ -88,8 +105,8 @@ impl HomeView {
                 self.address.error = None;
                 self.profile_popover_open = false;
                 self.profile_popover_error = None;
-                window.focus(&self.root_focus, cx);
-                cx.notify();
+                let trigger = self.profile_pill_focus.clone();
+                self.restore_trigger_focus(&trigger, window, cx);
             }
             Err(error) => {
                 self.profile_popover_error = Some(error);
@@ -115,6 +132,15 @@ impl HomeView {
 
         div()
             .id(id)
+            .when(selected, |this| {
+                this.track_focus(&self.profile_selected_focus)
+            })
+            .a11y_toggle(
+                Role::MenuItemRadio,
+                profile_option_label(&title, &summary),
+                selected,
+                true,
+            )
             .w_full()
             .px(px(7.0))
             .py(px(5.0))
@@ -208,8 +234,9 @@ impl HomeView {
         };
         let error = self.profile_popover_error.clone();
 
-        let mut list = div()
+        let mut list = follow_focus(div(), &self.profile_list_scroll)
             .id("home-profile-list")
+            .track_scroll(&self.profile_list_scroll)
             .flex()
             .flex_col()
             .gap(px(3.0))
@@ -256,6 +283,10 @@ impl HomeView {
 
         div()
             .id("home-profile-popover")
+            .track_focus(&self.profile_popover_focus)
+            .tab_group()
+            .role(Role::Menu)
+            .aria_label("Choose profile")
             .absolute()
             .bottom(px(PROFILE_POPOVER_BOTTOM))
             .left(px(left))
@@ -289,6 +320,9 @@ impl HomeView {
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::accent())
                         .cursor_pointer()
+                        .role(Role::MenuItem)
+                        .aria_label("Save as profile")
+                        .a11y_focusable()
                         .hover(|this| this.bg(theme::accent_soft()))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.save_no_profile_as_profile(window, cx);
@@ -300,6 +334,10 @@ impl HomeView {
             .when_some(error, |this, error| {
                 this.child(
                     div()
+                        .id("profile-popover-error")
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .a11y_live(accesskit::Live::Assertive)
                         .px(px(8.0))
                         .text_size(px(9.5))
                         .line_height(px(13.0))
@@ -328,9 +366,12 @@ impl HomeView {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme::muted())
                     .cursor_pointer()
+                    .role(Role::MenuItem)
+                    .aria_label("Manage profiles")
+                    .a11y_focusable()
                     .hover(|this| this.bg(theme::surface_raised()).text_color(theme::text()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_overlays();
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_profile_popover(window, cx);
                         crate::open_settings_at(
                             cx,
                             this.store.clone(),
@@ -346,4 +387,8 @@ impl HomeView {
                     .child("Manage profiles…"),
             )
     }
+}
+
+pub(super) fn profile_option_label(title: &str, summary: &str) -> String {
+    format!("{title}. {summary}")
 }

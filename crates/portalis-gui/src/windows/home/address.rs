@@ -388,8 +388,22 @@ impl HomeView {
             theme::muted().alpha(0.7)
         };
 
+        let accessible_value = input.value.clone();
+        let readable_address = display_or(input.value(), "not configured");
         div()
             .id("home-address-field")
+            .when(editing, |this| {
+                this.role(Role::TextInput)
+                    .aria_label("Server address")
+                    .aria_value(accessible_value)
+                    .aria_placeholder(ADDRESS_PLACEHOLDER)
+                    .aria_description("Type an address and press Enter to save it")
+                    .a11y_focus_ring()
+            })
+            .when(!editing, |this| {
+                this.role(Role::Label)
+                    .aria_label(format!("Server address: {readable_address}"))
+            })
             .w_full()
             .h(px(ADDRESS_CARD_HEIGHT))
             .px(px(ADDRESS_FIELD_PAD_X))

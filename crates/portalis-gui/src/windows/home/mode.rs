@@ -1,10 +1,11 @@
 use super::*;
 
 impl HomeView {
-    pub(super) fn close_mode_modal(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_mode_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode_modal_open = false;
         self.mode_modal_error = None;
-        cx.notify();
+        let trigger = self.mode_pill_focus.clone();
+        self.restore_trigger_focus(&trigger, window, cx);
     }
 
     fn open_mode_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -13,7 +14,12 @@ impl HomeView {
         }
         self.close_overlays();
         self.mode_modal_open = true;
-        window.focus(&self.root_focus, cx);
+        let mode = self.store.read(cx).connection().mode;
+        let target = match mode {
+            ConnectMode::Portal => &self.mode_portal_focus,
+            ConnectMode::Gateway => &self.mode_gateway_focus,
+        };
+        window.focus(target, cx);
         cx.notify();
     }
 
@@ -21,8 +27,8 @@ impl HomeView {
         if self.store.read(cx).connection().mode == mode {
             self.mode_modal_open = false;
             self.mode_modal_error = None;
-            window.focus(&self.root_focus, cx);
-            cx.notify();
+            let trigger = self.mode_pill_focus.clone();
+            self.restore_trigger_focus(&trigger, window, cx);
             return;
         }
 
@@ -41,8 +47,8 @@ impl HomeView {
                 self.address.error = None;
                 self.mode_modal_open = false;
                 self.mode_modal_error = None;
-                window.focus(&self.root_focus, cx);
-                cx.notify();
+                let trigger = self.mode_pill_focus.clone();
+                self.restore_trigger_focus(&trigger, window, cx);
             }
             Err(error) => {
                 self.mode_modal_error = Some(error);
@@ -87,7 +93,10 @@ impl HomeView {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(text_color)
             .when(editing, |this| {
-                this.cursor_pointer()
+                this.track_focus(&self.mode_pill_focus)
+                    .a11y_button(format!("Mode: {}", ui::mode_label(mode)), true)
+                    .aria_expanded(self.mode_modal_open)
+                    .cursor_pointer()
                     .hover(|this| {
                         this.border_color(theme::accent_line())
                             .bg(theme::surface_raised())
@@ -95,6 +104,9 @@ impl HomeView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_mode_modal(window, cx);
                     }))
+            })
+            .when(!editing, |this| {
+                this.a11y_role_label(Role::Label, format!("Mode: {}", ui::mode_label(mode)))
             })
             .child(ui::icon(ui::mode_icon(mode), 10.0, icon_color))
             .child(ui::mode_label(mode))
@@ -131,8 +143,15 @@ impl HomeView {
             theme::text()
         };
 
+        let handle = match mode {
+            ConnectMode::Portal => &self.mode_portal_focus,
+            ConnectMode::Gateway => &self.mode_gateway_focus,
+        };
         div()
             .id(id)
+            .track_focus(handle)
+            .a11y_toggle(Role::RadioButton, title, is_selected, true)
+            .aria_description(subtitle)
             .w_full()
             .p(px(9.0))
             .flex()
@@ -222,12 +241,16 @@ impl HomeView {
             .items_center()
             .justify_center()
             .bg(theme::bg().alpha(0.66))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.close_mode_modal(cx);
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.close_mode_modal(window, cx);
             }))
             .child(
                 div()
                     .id("mode-modal-card")
+                    .track_focus(&self.mode_modal_focus)
+                    .tab_group()
+                    .role(Role::Dialog)
+                    .aria_label("Connect as")
                     .w(px(width))
                     .max_h(px(max_height))
                     .p(px(14.0))
@@ -255,15 +278,23 @@ impl HomeView {
                                     .text_color(theme::text())
                                     .child("Connect as"),
                             )
-                            .child(ui::close_button("mode-modal-close", cx, |this, _, cx| {
-                                this.close_mode_modal(cx);
-                            })),
+                            .child(ui::close_button(
+                                "mode-modal-close",
+                                cx,
+                                |this, window, cx| {
+                                    this.close_mode_modal(window, cx);
+                                },
+                            )),
                     )
                     .child(self.mode_option(ConnectMode::Portal, current, cx))
                     .child(self.mode_option(ConnectMode::Gateway, current, cx))
                     .when_some(error, |this, error| {
                         this.child(
                             div()
+                                .id("mode-modal-error")
+                                .role(Role::Alert)
+                                .aria_label(error.clone())
+                                .a11y_live(accesskit::Live::Assertive)
                                 .text_size(px(10.0))
                                 .line_height(px(14.0))
                                 .text_color(theme::error())

@@ -36,6 +36,25 @@ impl Field {
         Field::ExtraArgs,
     ];
 
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Field::Portal => "Portal",
+            Field::Username => "User",
+            Field::Gateway => "Gateway",
+            Field::HipScript => "HIP script",
+            Field::Certificate => "Client certificate",
+            Field::SslKey => "Private key",
+            Field::ClientVersion => "Client version",
+            Field::Mtu => "MTU",
+            Field::DpdInterval => "DPD interval",
+            Field::ReconnectTimeout => "Reconnect timeout",
+            Field::LocalHostname => "Local hostname",
+            Field::Interface => "Tunnel interface",
+            Field::VpncScript => "VPNC script",
+            Field::ExtraArgs => "Extra arguments",
+        }
+    }
+
     pub(super) fn id(self) -> &'static str {
         match self {
             Field::Portal => "connection-portal",

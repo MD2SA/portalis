@@ -20,6 +20,7 @@ impl ServersView {
             .text_size(px(10.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
+            .a11y_button("Add server", true)
             .child("+ Add server")
             .on_click(cx.listener(|this, _, window, cx| this.open_add(window, cx)));
 
@@ -39,9 +40,21 @@ impl ServersView {
         button
     }
 
-    pub(super) fn notice_banner(notice: &Notice) -> Div {
+    pub(super) fn notice_banner(notice: &Notice) -> Stateful<Div> {
         let tone = notice.tone.color();
+        let live = match notice.tone {
+            NoticeTone::Error => accesskit::Live::Assertive,
+            NoticeTone::Success | NoticeTone::Info => accesskit::Live::Polite,
+        };
+        let role = match notice.tone {
+            NoticeTone::Error => Role::Alert,
+            NoticeTone::Success | NoticeTone::Info => Role::Status,
+        };
         div()
+            .id("servers-notice")
+            .role(role)
+            .aria_label(notice.text.clone())
+            .a11y_live(live)
             .px(px(10.0))
             .py(px(8.0))
             .flex()
@@ -80,9 +93,11 @@ impl ServersView {
             (None, None) => "No portal".to_string(),
         };
         let has_address = entry.portal.is_some() || entry.gateway.is_some();
+        let label = server_row_label(&entry, &address);
 
         div()
             .id(("server-row", index))
+            .a11y_option(Role::ListItem, label, active, true)
             .w_full()
             .p(px(13.0))
             .flex()
@@ -105,10 +120,10 @@ impl ServersView {
                 this.bg(theme::surface_raised())
                     .border_color(theme::accent_line())
             })
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_click(cx.listener(move |_, _, window, cx| {
                 let name = detail_name.clone();
                 let _ = settings.update(cx, |settings, cx| {
-                    settings.open_server_detail(name, cx);
+                    settings.open_server_detail(name, window, cx);
                 });
             }))
             .child(active_marker(active))
@@ -219,7 +234,7 @@ impl ServersView {
                     .child(
                         "Add a server profile to save it for later, or connect directly \
                          from Home using No profile. New servers become active and are \
-                         saved to the same config file as the TUI.",
+                         saved to the Portalis config file.",
                     ),
             )
             .child(
@@ -325,4 +340,14 @@ fn backend_pill(backend: &str) -> Div {
         .text_size(px(9.0))
         .text_color(theme::muted())
         .child(format!("backend · {backend}"))
+}
+
+pub(super) fn server_row_label(entry: &ServerEntry, address: &str) -> String {
+    let active = if entry.active { "Active. " } else { "" };
+    format!(
+        "{active}{}. {} mode. {address}. Backend {}. Open to edit.",
+        entry.name,
+        ui::mode_label(entry.mode),
+        entry.backend
+    )
 }

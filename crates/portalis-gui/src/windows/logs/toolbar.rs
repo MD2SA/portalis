@@ -39,6 +39,7 @@ impl LogsView {
             .text_size(px(10.5))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(tone)
+            .a11y_button(label.clone(), enabled)
             .when(enabled, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.bg(theme::surface_raised()))
@@ -111,6 +112,7 @@ impl LogsView {
             .child(ui::icon_button(
                 "logs-close",
                 "icons/x.svg",
+                "Close Logs",
                 false,
                 |_, window, _| window.remove_window(),
             ))
@@ -221,9 +223,17 @@ impl LogsView {
             )
     }
 
-    pub(super) fn feedback_banner(feedback: &Feedback) -> Div {
+    pub(super) fn feedback_banner(feedback: &Feedback) -> Stateful<Div> {
         let tone = feedback.tone.color();
+        let live = match feedback.tone {
+            FeedbackTone::Warning => accesskit::Live::Assertive,
+            FeedbackTone::Info | FeedbackTone::Success => accesskit::Live::Polite,
+        };
         div()
+            .id("logs-feedback")
+            .role(Role::Status)
+            .aria_label(feedback.text.clone())
+            .a11y_live(live)
             .mt(px(9.0))
             .px(px(10.0))
             .py(px(8.0))
@@ -318,6 +328,7 @@ impl LogsView {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme::text())
                     .cursor_pointer()
+                    .a11y_button("Back to Home", true)
                     .hover(|this| this.bg(theme::surface_raised()))
                     .on_click(|_, window, _| window.remove_window())
                     .child("Back to Home"),

@@ -36,6 +36,10 @@ process logic.
   `/etc/os-release` to install guidance). Linux system events watch logind
   sleep/resume through `gdbus` and poll physical uplinks in `uplink.rs` for
   network up/down changes.
+- `failure.rs`: maps client output and local errors to a typed failure with a
+  short summary and technical details.
+- `organisations.rs`: bundled list of known GlobalProtect portals
+  (`organisations.toml`).
 - `session.rs`: session details, gateway parsing, expiry warnings, reconnect
   policy and credential cleanup targets.
 - `logtail.rs`: log tailing state and notices.
@@ -73,6 +77,8 @@ worker thread.
   - `desktop/mod.rs`: desktop initialization, window coordination, tray
     publishing and preferences.
   - `desktop/autostart.rs`: XDG autostart entry.
+  - `desktop/backend_install.rs`: installs the `gpclient` backend with the
+    system package manager after a polkit prompt.
   - `desktop/notify.rs`: desktop notifications and notice tracking.
   - `desktop/passwordless.rs`: helper status and retired privilege setup.
   - `desktop/portal.rs`: desktop portal color-scheme watcher.

@@ -10,10 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - In-app updates from Settings › About and the Home update notice. The app downloads the release asset for its install method, verifies it against `SHA256SUMS` and installs it with the system package manager or release installer.
+- A list of known organisations when adding a server, so the address does not have to be typed.
+- An Install button for the free `gpclient` backend on supported distributions when no backend is found.
+- Signed build provenance for release assets, which can be checked with `gh attestation verify`.
+- A security policy and a bug report form.
+
+### Changed
+
+- Errors now show one short sentence and one suggested action. The technical output is under the details.
 
 ### Fixed
 
 - The official GlobalProtect CLI now fails immediately when another Linux user or a stale session blocks it, lists the visible `PanGPA` owners, suggests switching to `gpclient` when installed, and no longer waits for browser sign-in to time out.
+- Certificate errors from `gpclient` 3.8 are recognised and explained.
 - A frozen official client no longer blocks the app, and sign-in no longer hangs when a browser keeps its output open.
 - Quitting during an update no longer interrupts the package installation.
 - A settings file with invalid text is backed up before it is replaced.

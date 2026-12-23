@@ -65,3 +65,13 @@ untrusted and expect a careful review.
 
 Only the maintainer cuts releases. The flow is described in
 [PACKAGING.md](docs/PACKAGING.md#release).
+
+## Adding an organisation
+
+Edit `crates/portalis-core/src/organisations.toml` and add an
+`[[organisations]]` entry with `name`, `country`, `address`, `mode` (`portal`
+or `gateway`), `sign-in` (`sso` or `password`), `source` and optional `aliases`
+for common short names. Put the official university or IT page that shows the
+server address in `source`, and use `https://`. Do not add an address without
+that page or contact the server to test it. Run the checks above before
+opening a pull request.

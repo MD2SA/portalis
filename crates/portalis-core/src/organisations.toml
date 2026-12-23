@@ -1,0 +1,129 @@
+# Organisations with a published GlobalProtect address.
+# Full names match the organisation's own site. The `aliases` list holds common short names.
+# `mode` is `portal` (discover gateways) or `gateway` (connect directly). `sign-in` is `sso` or `password`.
+
+[[organisations]]
+name = "Iscte - Instituto Universitário de Lisboa"
+country = "Portugal"
+address = "vpn.iscte-iul.pt"
+mode = "gateway"
+sign-in = "sso"
+aliases = ["ISCTE", "ISCTE-IUL", "IUL"]
+source = "https://informatica.iscte-iul.pt/en/faq-category/vpn/"
+
+[[organisations]]
+name = "Universidade Aberta"
+country = "Portugal"
+address = "vpn.uab.pt"
+mode = "portal"
+sign-in = "password"
+aliases = ["UAb"]
+source = "https://portal.uab.pt/si/ligacao-vpn/"
+
+[[organisations]]
+name = "Universidad Carlos III de Madrid"
+country = "Spain"
+address = "myvpn.uc3m.es"
+mode = "portal"
+sign-in = "sso"
+aliases = ["UC3M", "Carlos III"]
+source = "https://www.uc3m.es/sdic/servicios/vpn"
+
+[[organisations]]
+name = "Universidad de Burgos"
+country = "Spain"
+address = "vpn.ubu.es"
+mode = "portal"
+sign-in = "sso"
+aliases = ["UBU", "Burgos"]
+source = "https://www.ubu.es/system/files/portal_page/files/manual_vpn_globalprotect-linux.pdf"
+
+[[organisations]]
+name = "Aberystwyth University"
+country = "United Kingdom"
+address = "gp-vpn.aber.ac.uk"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Aberystwyth"]
+source = "https://faqs.aber.ac.uk/en/9236"
+
+[[organisations]]
+name = "University of Portsmouth (students)"
+country = "United Kingdom"
+address = "student.vpn.port.ac.uk"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Portsmouth", "UoP"]
+source = "https://myport.port.ac.uk/it-support/student-it-support/linux/connect-to-the-vpn-on-your-linux-device"
+
+[[organisations]]
+name = "University of Southampton"
+country = "United Kingdom"
+address = "globalprotect.soton.ac.uk"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Southampton", "Soton", "UoS"]
+source = "https://knowledgenow.soton.ac.uk/Articles/KB0011610"
+
+[[organisations]]
+name = "University of Oldenburg"
+country = "Germany"
+address = "v.uol.de"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Oldenburg", "Uni Oldenburg", "UOL"]
+source = "https://uol.de/en/itdienste/services/campus-network/vpn-client-for-linux"
+
+[[organisations]]
+name = "California State University, Chico"
+country = "United States"
+address = "vpn.csuchico.edu"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Chico State", "CSU Chico", "Chico"]
+source = "https://support.csuchico.edu/TDClient/1984/Portal/KB/ArticleDet?ID=113497"
+
+[[organisations]]
+name = "Northwestern University"
+country = "United States"
+address = "vpn-connect.northwestern.edu"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Northwestern"]
+source = "https://services.northwestern.edu/TDClient/30/Portal/KB/Article/1420/GlobalProtect-VPN-for-Linux"
+
+[[organisations]]
+name = "Stony Brook University"
+country = "United States"
+address = "vpn.stonybrook.edu"
+mode = "portal"
+sign-in = "password"
+aliases = ["Stony Brook", "SBU"]
+source = "https://it.stonybrook.edu/help/kb/installing-globalprotect-vpn-client-linux"
+
+[[organisations]]
+name = "University of Pennsylvania"
+country = "United States"
+address = "vpn.upenn.edu"
+mode = "portal"
+sign-in = "sso"
+aliases = ["Penn", "UPenn"]
+source = "https://isc.upenn.edu/how-to/university-vpn-getting-started-guide"
+
+[[organisations]]
+name = "University of Pittsburgh"
+country = "United States"
+address = "portal-palo.pitt.edu"
+mode = "portal"
+sign-in = "password"
+aliases = ["Pitt", "Pittsburgh"]
+source = "https://services.pitt.edu/TDClient/33/Portal/KB/PrintArticle?ID=2741"
+
+[[organisations]]
+name = "University of Wisconsin-Madison"
+country = "United States"
+address = "uwmadison.vpn.wisc.edu"
+mode = "portal"
+sign-in = "password"
+aliases = ["UW-Madison", "UW Madison", "Madison"]
+source = "https://kb.wisc.edu/page.php?id=148547"

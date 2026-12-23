@@ -8,6 +8,7 @@ use portalis_core::config::{
 use portalis_core::options::{
     parse_optional_number, split_extra_args, DPD_RANGE, MTU_RANGE, RECONNECT_RANGE,
 };
+use portalis_core::organisations::Organisation;
 use portalis_core::session::SessionSettings;
 
 pub(crate) const LAST_SERVER_ERROR: &str = "Add another server before deleting the last one.";
@@ -437,6 +438,19 @@ impl ConfigStore {
         let mut next = self.view.config().clone();
         next.add_profile(name.trim().to_string(), normalize_server(portal))
             .map_err(profile_error)?;
+        self.commit(next)
+    }
+
+    pub(crate) fn add_organisation_profile(
+        &mut self,
+        name: &str,
+        organisation: &Organisation,
+    ) -> Result<(), String> {
+        let mut next = self.view.config().clone();
+        next.add_profile(name.trim().to_string(), String::new())
+            .map_err(profile_error)?;
+        let profile = next.ensure_profile();
+        organisation.apply_to_profile(profile);
         self.commit(next)
     }
 

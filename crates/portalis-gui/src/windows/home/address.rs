@@ -34,6 +34,10 @@ pub(super) fn empty_address_message(mode: ConnectMode) -> &'static str {
     }
 }
 
+pub(super) fn choose_organisation_visible(state: VpnState, has_child: bool, address: &str) -> bool {
+    state == VpnState::Disconnected && !has_child && normalize_server(address).is_empty()
+}
+
 pub(super) struct AddressField {
     value: String,
     cursor: usize,
@@ -59,6 +63,10 @@ impl AddressField {
         self.value = value.clone();
         self.synced = value;
         self.error = None;
+    }
+
+    pub(super) fn value(&self) -> &str {
+        &self.value
     }
 
     fn is_dirty(&self) -> bool {

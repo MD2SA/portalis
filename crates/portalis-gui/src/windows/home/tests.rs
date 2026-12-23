@@ -795,3 +795,39 @@ fn compact_backend_label_maps_known_backends() {
         "no backend"
     );
 }
+
+#[test]
+fn choose_organisation_link_needs_a_disconnected_idle_empty_address() {
+    assert!(choose_organisation_visible(
+        VpnState::Disconnected,
+        false,
+        ""
+    ));
+    assert!(choose_organisation_visible(
+        VpnState::Disconnected,
+        false,
+        "  https://  "
+    ));
+    for state in [
+        VpnState::Unknown,
+        VpnState::NoBackend,
+        VpnState::Connected,
+        VpnState::Connecting,
+        VpnState::Error,
+        VpnState::WaitingBrowser,
+        VpnState::WaitingSudo,
+        VpnState::Disconnecting,
+    ] {
+        assert!(!choose_organisation_visible(state, false, ""), "{state:?}");
+    }
+    assert!(!choose_organisation_visible(
+        VpnState::Disconnected,
+        true,
+        ""
+    ));
+    assert!(!choose_organisation_visible(
+        VpnState::Disconnected,
+        false,
+        "vpn.example.com"
+    ));
+}

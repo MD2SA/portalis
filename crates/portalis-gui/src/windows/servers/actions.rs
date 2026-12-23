@@ -40,7 +40,7 @@ impl ServersView {
         }
     }
 
-    fn editor_mut(&mut self) -> Option<&mut ServerForm> {
+    pub(super) fn editor_mut(&mut self) -> Option<&mut ServerForm> {
         match self.dialog.as_mut()? {
             Dialog::Editor(form) => Some(form),
             Dialog::Delete(_) => None,
@@ -60,8 +60,8 @@ impl ServersView {
 
         let mut form = ServerForm::add();
         form.ensure_focus(cx);
-        window.focus(&form.name.focus_handle(), cx);
-        self.dialog = Some(Dialog::Editor(form));
+        window.focus(&form.organisation_search.focus_handle(), cx);
+        self.dialog = Some(Dialog::Editor(Box::new(form)));
         self.notice = None;
         cx.notify();
     }
@@ -75,7 +75,7 @@ impl ServersView {
         let mut form = ServerForm::rename(name);
         form.ensure_focus(cx);
         window.focus(&form.name.focus_handle(), cx);
-        self.dialog = Some(Dialog::Editor(form));
+        self.dialog = Some(Dialog::Editor(Box::new(form)));
         self.notice = None;
         cx.notify();
     }
@@ -119,7 +119,10 @@ impl ServersView {
 
         let result = match draft.mode {
             FormMode::Add => self.store.update(cx, |store, cx| {
-                let result = store.add_profile(&draft.name, &draft.portal);
+                let result = match draft.organisation.as_ref() {
+                    Some(organisation) => store.add_organisation_profile(&draft.name, organisation),
+                    None => store.add_profile(&draft.name, &draft.portal),
+                };
                 if result.is_ok() {
                     cx.notify();
                 }
@@ -258,6 +261,16 @@ impl ServersView {
         let Some(form) = self.editor() else {
             return;
         };
+        if form.mode == FormMode::Add
+            && matches!(
+                (field, backwards),
+                (EditorField::Name, true) | (EditorField::Portal, false)
+            )
+        {
+            let handle = form.organisation_search.focus_handle();
+            window.focus(&handle, cx);
+            return;
+        }
         let next = match (form.mode, field, backwards) {
             (FormMode::Rename, _, _) => EditorField::Name,
             (FormMode::Add, EditorField::Name, true) => EditorField::Name,
@@ -283,8 +296,12 @@ impl ServersView {
             if keystroke.key.eq_ignore_ascii_case("v") {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     if let Some(form) = self.editor_mut() {
-                        form.field_mut(field).insert(&text);
-                        form.error = None;
+                        if field == EditorField::Portal {
+                            form.edit_address(|input| input.insert(&text));
+                        } else {
+                            form.field_mut(field).insert(&text);
+                            form.error = None;
+                        }
                     }
                     cx.notify();
                 }
@@ -312,17 +329,27 @@ impl ServersView {
             }
             "backspace" | "delete" | "left" | "right" | "home" | "end" => {
                 if let Some(form) = self.editor_mut() {
-                    let input = form.field_mut(field);
-                    match keystroke.key.as_str() {
-                        "backspace" => input.backspace(),
-                        "delete" => input.delete(),
-                        "left" => input.move_left(),
-                        "right" => input.move_right(),
-                        "home" => input.cursor = 0,
-                        "end" => input.cursor = input.value.len(),
-                        _ => {}
+                    let key = keystroke.key.as_str();
+                    let edits_text = matches!(key, "backspace" | "delete");
+                    if field == EditorField::Portal && edits_text {
+                        form.edit_address(|input| match key {
+                            "backspace" => input.backspace(),
+                            "delete" => input.delete(),
+                            _ => {}
+                        });
+                    } else {
+                        let input = form.field_mut(field);
+                        match key {
+                            "backspace" => input.backspace(),
+                            "delete" => input.delete(),
+                            "left" => input.move_left(),
+                            "right" => input.move_right(),
+                            "home" => input.cursor = 0,
+                            "end" => input.cursor = input.value.len(),
+                            _ => {}
+                        }
+                        form.error = None;
                     }
-                    form.error = None;
                 }
                 cx.stop_propagation();
                 cx.notify();
@@ -335,8 +362,12 @@ impl ServersView {
                     return;
                 }
                 if let Some(form) = self.editor_mut() {
-                    form.field_mut(field).insert(text);
-                    form.error = None;
+                    if field == EditorField::Portal {
+                        form.edit_address(|input| input.insert(text));
+                    } else {
+                        form.field_mut(field).insert(text);
+                        form.error = None;
+                    }
                 }
                 cx.stop_propagation();
                 cx.notify();

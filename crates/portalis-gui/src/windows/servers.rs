@@ -19,6 +19,7 @@ mod dialogs;
 mod form;
 mod list;
 mod model;
+mod organisations;
 
 use form::*;
 use model::*;

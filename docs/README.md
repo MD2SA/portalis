@@ -11,3 +11,17 @@
 | [Portability](PORTABILITY.md) | Contributors | Container checks of the platform layer across distributions |
 
 Start with the [project README](../README.md) for an overview.
+
+## Choosing your organisation
+
+When Home has no server address and the VPN is disconnected, **Choose your
+organisation** opens Settings › Servers with the Add server dialog. Search by
+name, common short name, country or server address to fill the name, address,
+mode and sign-in method for a listed organisation. You can still enter a
+server manually, and editing the address after a pick clears the chosen
+organisation's hidden settings. Portalis is not affiliated with these
+organisations.
+
+The list lives in
+[`crates/portalis-core/src/organisations.toml`](../crates/portalis-core/src/organisations.toml).
+See [CONTRIBUTING.md](../CONTRIBUTING.md#adding-an-organisation) to add one.

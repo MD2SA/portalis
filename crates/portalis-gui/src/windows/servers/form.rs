@@ -1,4 +1,6 @@
 use super::*;
+use portalis_core::config::Config;
+use portalis_core::organisations::Organisation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FormMode {
@@ -57,6 +59,7 @@ pub(super) struct ServerDraft {
     pub(super) target: String,
     pub(super) name: String,
     pub(super) portal: String,
+    pub(super) organisation: Option<Organisation>,
 }
 
 pub(super) struct ServerForm {
@@ -64,6 +67,10 @@ pub(super) struct ServerForm {
     target: String,
     pub(super) name: TextField,
     pub(super) portal: TextField,
+    pub(super) organisation_search: TextField,
+    pub(super) organisation_scroll: gpui::ScrollHandle,
+    pub(super) organisation_selected: usize,
+    pub(super) organisation: Option<Organisation>,
     pub(super) error: Option<String>,
 }
 
@@ -74,6 +81,10 @@ impl ServerForm {
             target: String::new(),
             name: TextField::new(String::new()),
             portal: TextField::new(String::new()),
+            organisation_search: TextField::new(String::new()),
+            organisation_scroll: gpui::ScrollHandle::new(),
+            organisation_selected: 0,
+            organisation: None,
             error: None,
         }
     }
@@ -84,6 +95,10 @@ impl ServerForm {
             target: name.to_string(),
             name: TextField::new(name.to_string()),
             portal: TextField::new(String::new()),
+            organisation_search: TextField::new(String::new()),
+            organisation_scroll: gpui::ScrollHandle::new(),
+            organisation_selected: 0,
+            organisation: None,
             error: None,
         }
     }
@@ -91,6 +106,7 @@ impl ServerForm {
     pub(super) fn ensure_focus(&mut self, cx: &App) {
         self.name.ensure_focus(cx);
         self.portal.ensure_focus(cx);
+        self.organisation_search.ensure_focus(cx);
     }
 
     pub(super) fn field(&self, field: EditorField) -> &TextField {
@@ -107,13 +123,61 @@ impl ServerForm {
         }
     }
 
+    pub(super) fn pick_organisation(&mut self, organisation: &Organisation, config: &Config) {
+        self.name
+            .set(organisation_profile_name(config, organisation));
+        self.portal.set(organisation.address.clone());
+        self.organisation = Some(organisation.clone());
+        self.error = None;
+    }
+
+    pub(super) fn edit_address(&mut self, edit: impl FnOnce(&mut TextField)) {
+        edit(&mut self.portal);
+        self.organisation = None;
+        self.error = None;
+    }
+
+    pub(super) fn edit_search_text(&mut self, edit: impl FnOnce(&mut TextField)) {
+        let before = self.organisation_search.value.clone();
+        edit(&mut self.organisation_search);
+        if self.organisation_search.value != before {
+            self.organisation_selected = 0;
+            self.organisation_scroll.scroll_to_top_of_item(0);
+        }
+    }
+
+    pub(super) fn move_search_cursor(&mut self, edit: impl FnOnce(&mut TextField)) {
+        edit(&mut self.organisation_search);
+    }
+
+    pub(super) fn move_selection(&mut self, delta: isize, len: usize) {
+        if len == 0 {
+            self.organisation_selected = 0;
+            return;
+        }
+        let current = self.organisation_selected.min(len - 1) as isize;
+        self.organisation_selected = (current + delta).clamp(0, len as isize - 1) as usize;
+        self.organisation_scroll
+            .scroll_to_item(self.organisation_selected);
+    }
+
     pub(super) fn draft(&self) -> ServerDraft {
         ServerDraft {
             mode: self.mode,
             target: self.target.clone(),
             name: self.name.value.clone(),
             portal: self.portal.value.clone(),
+            organisation: self.organisation.clone(),
         }
+    }
+}
+
+pub(super) fn organisation_profile_name(config: &Config, organisation: &Organisation) -> String {
+    let name = organisation.name.trim();
+    if config.profiles.iter().any(|profile| profile.name == name) {
+        config.unique_profile_name()
+    } else {
+        name.to_string()
     }
 }
 
@@ -123,6 +187,6 @@ pub(super) struct DeleteDialog {
 }
 
 pub(super) enum Dialog {
-    Editor(ServerForm),
+    Editor(Box<ServerForm>),
     Delete(DeleteDialog),
 }

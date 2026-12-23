@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn send_gpclient_auth_result(
     tx: &Sender<WorkerMessage>,
     epoch: u64,
-    result: Result<AuthResult, String>,
+    result: Result<AuthResult, backend::BackendError>,
 ) {
     if let Err(mpsc::SendError(WorkerMessage::GpclientAuth(_, Ok(mut auth)))) =
         tx.send(WorkerMessage::GpclientAuth(epoch, result))
@@ -13,11 +13,11 @@ pub(super) fn send_gpclient_auth_result(
 }
 
 pub(super) enum WorkerMessage {
-    GpclientAuth(u64, Result<AuthResult, String>),
+    GpclientAuth(u64, Result<AuthResult, backend::BackendError>),
     SudoAuth(u64, Result<(), String>),
-    GpclientDisconnected(u64, Result<(), String>),
-    OfficialConnect(u64, Result<Vec<String>, String>),
-    OfficialDisconnect(u64, Result<Vec<String>, String>),
+    GpclientDisconnected(u64, Result<(), backend::BackendError>),
+    OfficialConnect(u64, Result<Vec<String>, backend::BackendError>),
+    OfficialDisconnect(u64, Result<Vec<String>, backend::BackendError>),
 }
 
 impl Engine {
@@ -57,7 +57,7 @@ impl Engine {
                             self.begin_sudo_connect(auth.cookie);
                         }
                     }
-                    Err(error) if error == backend::AUTH_CANCELLED => {
+                    Err(backend::BackendError::Cancelled) => {
                         let reason = self.complete_cancellation();
                         self.pending_connect_target = None;
                         self.sync_state();
@@ -68,7 +68,7 @@ impl Engine {
                         self.pending_connect_target = None;
                         self.sync_state();
                         self.push_log(format!("gpauth failed: {error}"));
-                        self.set_error(error);
+                        self.set_failure(error.failure());
                     }
                 }
             }
@@ -84,7 +84,7 @@ impl Engine {
                     Ok(()) => self.sudo_authenticated(),
                     Err(error) => {
                         self.push_log(format!("sudo authentication failed: {error}"));
-                        self.snapshot.error = Some(error.clone());
+                        self.snapshot.error = Some(Failure::local(error.clone()));
                         self.events.push_back(EngineEvent::SudoAuthFailed(error));
                     }
                 }
@@ -99,7 +99,7 @@ impl Engine {
                         self.sync_state();
                         self.push_log("gpclient: disconnected");
                     }
-                    Err(error) if backend::sudo_needs_password(&error) => {
+                    Err(error) if backend::sudo_needs_password(error.message()) => {
                         self.connection
                             .begin_waiting_sudo(SudoAction::Disconnect, None);
                         self.sudo_inflight = None;
@@ -113,7 +113,7 @@ impl Engine {
                         self.connection.failed();
                         self.sync_state();
                         self.push_log(format!("gpclient disconnect failed: {error}"));
-                        self.set_error(error);
+                        self.set_failure(error.failure().for_disconnect());
                     }
                 }
             }
@@ -135,7 +135,7 @@ impl Engine {
                         self.connection.connected();
                         self.sync_state();
                     }
-                    Err(error) if error == backend::AUTH_CANCELLED => {
+                    Err(backend::BackendError::Cancelled) => {
                         let reason = self.complete_cancellation();
                         self.sync_state();
                         self.report_auth_cancelled(reason, false);
@@ -144,7 +144,7 @@ impl Engine {
                         self.connection.failed();
                         self.sync_state();
                         self.push_log(format!("connect failed: {error}"));
-                        self.set_error(error);
+                        self.set_failure(error.failure());
                     }
                 }
             }
@@ -164,7 +164,7 @@ impl Engine {
                         self.connection.failed();
                         self.sync_state();
                         self.push_log(format!("disconnect failed: {error}"));
-                        self.set_error(error);
+                        self.set_failure(error.failure().for_disconnect());
                     }
                 }
             }
@@ -174,7 +174,7 @@ impl Engine {
     pub(super) fn apply_client_snapshot(&mut self, snapshot: Snapshot) {
         let previous_state = self.connection.state();
         let previous_error = self.snapshot.error.clone();
-        let previous_poll_error = self.connection.poll_error().map(str::to_string);
+        let previous_poll_error = self.connection.poll_error().cloned();
 
         self.backend = snapshot.backend;
         let poll_state = VpnState::from_snapshot(&snapshot.status);
@@ -189,7 +189,7 @@ impl Engine {
             EngineSnapshot::from_client_snapshot(&self.config, self.preference, &snapshot);
         // A successful poll clears only the error it published itself, never a local failure.
         let poll_error_shown = previous_poll_error.is_some()
-            && previous_error.as_deref() == previous_poll_error.as_deref();
+            && previous_error.as_ref() == previous_poll_error.as_ref();
         match snapshot.error {
             Some(error) => {
                 if previous_error.is_none() || poll_error_shown {
@@ -213,9 +213,10 @@ impl Engine {
                 "gpclient process {} is still running after stop. Retry or stop it manually",
                 identity.pid
             );
-            self.push_log(message.clone());
-            mapped.error = Some(message.clone());
-            self.events.push_back(EngineEvent::Error(message));
+            let failure = Failure::local(message.clone());
+            self.push_log(message);
+            mapped.error = Some(failure.clone());
+            self.events.push_back(EngineEvent::Error(failure));
         }
         mapped.state = self.connection.state();
         mapped.has_child = self.connection.has_child();
@@ -225,7 +226,7 @@ impl Engine {
         self.sync_lifecycle_fields();
 
         if let Some(error) = &self.snapshot.error {
-            if previous_error.as_deref() != Some(error.as_str()) {
+            if previous_error.as_ref() != Some(error) {
                 self.events.push_back(EngineEvent::Error(error.clone()));
             }
         }
@@ -237,8 +238,16 @@ impl Engine {
         };
         self.push_log(format!("gpclient exited: {status}"));
         if !status.success() {
-            let log = log_hint(self.backends.gpclient().gpclient_log_path().as_deref());
-            self.set_error(format!("gpclient exited with {status}{log}"));
+            let backend = self.backends.gpclient();
+            let log_path = backend.gpclient_log_path();
+            let log = log_hint(log_path.as_deref());
+            let message = format!("gpclient exited with {status}{log}");
+            let output = backend
+                .gpclient_log_tail(20)
+                .map(|lines| lines.join("\n"))
+                .unwrap_or_default();
+            let failure = Failure::from_output_with_detail(&output, message);
+            self.set_failure(failure);
         }
         self.sync_state();
     }

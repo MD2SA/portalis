@@ -11,6 +11,7 @@ pub use crate::backend::{
     Backend, BackendLogFile, BackendPreference, Details, GpclientEarlyExit, GpclientStart,
     Snapshot, AUTH_CANCELLED,
 };
+pub use crate::failure::{Failure, FailureAction, FailureKind};
 
 fn error_string(error: BackendError) -> String {
     error.to_string()

@@ -3,6 +3,7 @@ use crate::backend::{
 };
 use crate::config::{normalize_server, AuthMethod, ClientOs, Config, ConnectMode, ConnectTarget};
 use crate::connection::{AuthCancelReason, ChildGuard, Connection, ReconcileOutcome, SudoAction};
+use crate::failure::Failure;
 use crate::platform::SystemEvent;
 use crate::session::{
     self, CredentialClearReport, ExpiryWarning, GatewayInfo, ReconnectReason, SessionInfo,
@@ -305,10 +306,13 @@ impl Engine {
         }
     }
 
+    fn set_failure(&mut self, failure: Failure) {
+        self.snapshot.error = Some(failure.clone());
+        self.events.push_back(EngineEvent::Error(failure));
+    }
+
     fn set_error(&mut self, message: impl Into<String>) {
-        let message = message.into();
-        self.snapshot.error = Some(message.clone());
-        self.events.push_back(EngineEvent::Error(message));
+        self.set_failure(Failure::local(message));
     }
 
     fn clear_error(&mut self) {

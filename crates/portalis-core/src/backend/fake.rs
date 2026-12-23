@@ -199,6 +199,14 @@ impl FakeBackend {
         self.update(|state| state.known_gateways = gateways);
     }
 
+    pub fn set_gpclient_log_path(&self, path: Option<PathBuf>) {
+        self.update(|state| state.log_path = path);
+    }
+
+    pub fn set_gpclient_log_tail(&self, result: Result<Vec<String>, BackendError>) {
+        self.update(|state| state.log_tail = result);
+    }
+
     pub fn set_clear_credentials_result(
         &self,
         result: Result<CredentialClearReport, BackendError>,

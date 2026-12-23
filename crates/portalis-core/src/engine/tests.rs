@@ -2,6 +2,7 @@ use super::*;
 use crate::backend::fake::FakeCall;
 use crate::backend::{BackendError, FakeBackend, VpnBackend};
 use crate::connection::{ChildGuard, ProcessIdentity, SudoAction};
+use crate::failure::FailureKind;
 use crate::platform::{
     ChildStopper, CommandRunner, LinuxCommandRunner, LinuxProcessInspector, ManagedChild,
     ProcessInspector, ProcessState, SpawnSpec,
@@ -118,7 +119,7 @@ fn client_snapshot(status: &str, error: Option<&str>) -> Snapshot {
         status: status.to_string(),
         details: Details::default(),
         gpa_active: false,
-        error: error.map(str::to_string),
+        error: error.map(Failure::unknown),
         tunnel_process: None,
     }
 }
@@ -163,7 +164,7 @@ fn maps_missing_backend_and_error_text() {
     client_snapshot.installed = false;
     client_snapshot.status = "Not installed".to_string();
     client_snapshot.gpa_active = false;
-    client_snapshot.error = Some("no usable backend".to_string());
+    client_snapshot.error = Some(Failure::unknown("no usable backend"));
 
     let mapped =
         EngineSnapshot::from_client_snapshot(&config, BackendPreference::Auto, &client_snapshot);
@@ -171,7 +172,10 @@ fn maps_missing_backend_and_error_text() {
     assert_eq!(mapped.state, VpnState::NoBackend);
     assert_eq!(mapped.backend_label, "none");
     assert!(!mapped.installed);
-    assert_eq!(mapped.error.as_deref(), Some("no usable backend"));
+    assert_eq!(
+        mapped.error.as_ref().map(Failure::technical_text),
+        Some("no usable backend")
+    );
 }
 
 #[test]
@@ -304,8 +308,11 @@ fn password_mode_without_username_errors_without_spawning_gpauth() {
     let events = engine.take_events();
     let message = "Password sign-in needs a username. Set it in the server's Connection tab.";
     assert_eq!(engine.snapshot().state, VpnState::Disconnected);
-    assert_eq!(engine.snapshot().error.as_deref(), Some(message));
-    assert!(events.contains(&EngineEvent::Error(message.to_string())));
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::OwnMessage);
+    assert_eq!(failure.summary, message);
+    assert_eq!(failure.detail, None);
+    assert!(events.contains(&EngineEvent::Error(Failure::local(message))));
     assert!(engine.password_pending.is_none());
     assert!(gpclient.calls().is_empty());
 }
@@ -499,10 +506,10 @@ fn sudo_failure_stays_waiting_and_reports_the_error() {
         .iter()
         .any(|event| matches!(event, EngineEvent::Error(_))));
     assert_eq!(engine.snapshot().state, VpnState::WaitingSudo);
-    assert_eq!(
-        engine.snapshot().error.as_deref(),
-        Some("incorrect password")
-    );
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::OwnMessage);
+    assert_eq!(failure.summary, "Incorrect password");
+    assert_eq!(failure.detail, None);
     assert!(engine.sudo_inflight.is_none());
 }
 
@@ -620,7 +627,7 @@ fn stalled_auth_cancellation_times_out_and_ignores_the_late_worker() {
 
     engine.handle_worker(WorkerMessage::GpclientAuth(
         epoch,
-        Err(backend::AUTH_CANCELLED.to_string()),
+        Err(BackendError::Cancelled),
     ));
     assert_eq!(engine.snapshot().state, VpnState::Disconnected);
     assert!(!engine.snapshot().auth_cancelling);
@@ -663,7 +670,7 @@ fn cancelling_auth_sets_the_snapshot_flag_until_the_worker_confirms() {
 
     engine.handle_worker(WorkerMessage::GpclientAuth(
         epoch,
-        Err(backend::AUTH_CANCELLED.to_string()),
+        Err(BackendError::Cancelled),
     ));
 
     assert_eq!(engine.snapshot().state, VpnState::Disconnected);
@@ -785,7 +792,7 @@ fn expired_sudo_on_disconnect_requests_the_password_again() {
 
     engine.handle_worker(WorkerMessage::GpclientDisconnected(
         epoch,
-        Err("sudo: a password is required".to_string()),
+        Err(BackendError::failed("sudo: a password is required")),
     ));
 
     let events = engine.take_events();
@@ -877,14 +884,28 @@ fn a_successful_poll_clears_only_its_own_error() {
     engine.set_error("connect failed");
     engine
         .connection
-        .set_poll_error(Some("pgrep timed out".to_string()));
+        .set_poll_error(Some(Failure::unknown("pgrep timed out")));
     engine.take_events();
 
     engine.apply_client_snapshot(client_snapshot("Unknown", Some("pgrep timed out")));
-    assert_eq!(engine.snapshot().error.as_deref(), Some("connect failed"));
+    assert_eq!(
+        engine
+            .snapshot()
+            .error
+            .as_ref()
+            .map(Failure::technical_text),
+        Some("Connect failed")
+    );
 
     engine.apply_client_snapshot(client_snapshot("Disconnected", None));
-    assert_eq!(engine.snapshot().error.as_deref(), Some("connect failed"));
+    assert_eq!(
+        engine
+            .snapshot()
+            .error
+            .as_ref()
+            .map(Failure::technical_text),
+        Some("Connect failed")
+    );
 }
 
 #[test]
@@ -895,10 +916,17 @@ fn polling_errors_are_reported_and_clear_again() {
     engine.take_events();
 
     engine.apply_client_snapshot(client_snapshot("Unknown", Some("ip timed out")));
-    assert_eq!(engine.snapshot().error.as_deref(), Some("ip timed out"));
+    assert_eq!(
+        engine
+            .snapshot()
+            .error
+            .as_ref()
+            .map(Failure::technical_text),
+        Some("ip timed out")
+    );
     assert!(engine
         .take_events()
-        .contains(&EngineEvent::Error("ip timed out".to_string())));
+        .contains(&EngineEvent::Error(Failure::unknown("ip timed out"))));
 
     engine.apply_client_snapshot(client_snapshot("Disconnected", None));
     assert!(engine.snapshot().error.is_none());
@@ -1091,7 +1119,7 @@ fn gpclient_auth_failure_and_disconnect_use_the_injected_backend() {
     assert!(events.contains(&EngineEvent::Log(
         "> fake-gpauth gw.example.com".to_string()
     )));
-    assert!(events.contains(&EngineEvent::Error("no browser".to_string())));
+    assert!(events.contains(&EngineEvent::Error(Failure::unknown("no browser"))));
 
     engine.connection.connected();
     engine.sync_state();
@@ -1161,10 +1189,16 @@ fn poll_for_a_stopped_tunnel_escalates_to_explicit_error() {
         .backdate_stop_suppression(Duration::from_secs(11));
     engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
     assert_eq!(engine.snapshot().state, VpnState::Error);
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::OwnMessage);
+    assert!(failure
+        .summary
+        .starts_with("Gpclient process 4242 is still running after stop."));
+    assert_eq!(failure.detail, None);
     let events = engine.take_events();
     assert!(events.iter().any(|event| matches!(
         event,
-        EngineEvent::Error(message) if message.contains("4242")
+        EngineEvent::Error(failure) if failure.technical_text().contains("4242")
     )));
     assert!(events.contains(&EngineEvent::StateChanged(VpnState::Error)));
 
@@ -1198,19 +1232,127 @@ fn failed_poll_derived_disconnect_stays_error_without_bouncing() {
     let epoch = engine.connection.operation_epoch();
     engine.handle_worker(WorkerMessage::GpclientDisconnected(
         epoch,
-        Err("gpclient process 5151 is running without a valid lock file".to_string()),
+        Err(BackendError::failed(
+            "gpclient process 5151 is running without a valid lock file",
+        )),
     ));
     assert_eq!(engine.snapshot().state, VpnState::Error);
-    assert!(engine
-        .snapshot()
-        .error
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::Unknown);
+    assert_eq!(failure.summary, "Could not disconnect from the VPN.");
+    assert!(failure
+        .detail
         .as_deref()
-        .is_some_and(|error| error.contains("without a valid lock file")));
+        .is_some_and(|detail| detail.contains("without a valid lock file")));
     engine.take_events();
 
     engine.apply_client_snapshot(client_snapshot_with_tunnel("Connecting", Some(identity)));
     assert_eq!(engine.snapshot().state, VpnState::Error);
     assert!(engine.take_events().is_empty());
+}
+
+#[test]
+fn disconnect_failures_use_a_disconnect_summary_unless_a_specific_kind_applies() {
+    let (mut engine, _official, _gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    engine.connection.reset(VpnState::Connected);
+    engine.snapshot.state = VpnState::Connected;
+    let epoch = engine.connection.begin_disconnect();
+    engine.sync_state();
+    engine.take_events();
+    engine.handle_worker(WorkerMessage::GpclientDisconnected(
+        epoch,
+        Err(BackendError::failed("socket closed")),
+    ));
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::Unknown);
+    assert_eq!(failure.summary, "Could not disconnect from the VPN.");
+    assert_eq!(failure.detail.as_deref(), Some("socket closed"));
+
+    let (mut engine, _official, _gpclient) = test_engine_with_fakes(Backend::Official);
+    engine.connection.reset(VpnState::Connected);
+    engine.snapshot.state = VpnState::Connected;
+    let epoch = engine.connection.begin_disconnect();
+    engine.sync_state();
+    engine.take_events();
+    engine.handle_worker(WorkerMessage::OfficialDisconnect(
+        epoch,
+        Err(BackendError::failed("cli failed")),
+    ));
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::Unknown);
+    assert_eq!(failure.summary, "Could not disconnect from the VPN.");
+    assert_eq!(failure.detail.as_deref(), Some("cli failed"));
+
+    let (mut engine, _official, _gpclient) = test_engine_with_fakes(Backend::Gpclient);
+    engine.connection.reset(VpnState::Connected);
+    engine.snapshot.state = VpnState::Connected;
+    let epoch = engine.connection.begin_disconnect();
+    engine.sync_state();
+    engine.take_events();
+    engine.handle_worker(WorkerMessage::GpclientDisconnected(
+        epoch,
+        Err(BackendError::timeout(
+            "gpclient disconnect timed out after 30s",
+        )),
+    ));
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::ClientNotResponding);
+    assert_eq!(
+        failure.summary,
+        "The VPN client is not responding. Try again or restart the computer."
+    );
+}
+
+#[test]
+fn exited_gpclient_is_classified_from_its_log_tail() {
+    fn reap_with_log(log: &str, path: &str) -> (Failure, Vec<EngineEvent>) {
+        let (mut engine, _official, gpclient) = test_engine_with_fakes(Backend::Gpclient);
+        gpclient.set_gpclient_log_path(Some(std::path::PathBuf::from(path)));
+        gpclient.set_gpclient_log_tail(Ok(vec![log.to_string()]));
+        let child = spawn_child(SpawnSpec::new("sh").args(["-c", "exit 1"]));
+        engine.connection.reset(VpnState::Connecting);
+        engine
+            .connection
+            .start_gpclient(ChildGuard::new_group(child));
+        engine.sync_state();
+        engine.events.clear();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            engine.reap_child();
+            if let Some(failure) = engine.snapshot().error.clone() {
+                return (failure, engine.take_events());
+            }
+            assert!(Instant::now() < deadline, "child did not exit in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let (failure, events) = reap_with_log(
+        "Invalid username or password",
+        "/tmp/portalis-gpclient-test.log",
+    );
+    assert_eq!(failure.kind, FailureKind::WrongCredentials);
+    assert_eq!(
+        failure.summary,
+        "Wrong username or password. Check both and try again."
+    );
+    let detail = failure.detail.as_deref().unwrap();
+    assert!(detail.contains("gpclient exited with"));
+    assert!(detail.contains("/tmp/portalis-gpclient-test.log"));
+    assert!(
+        events.contains(&EngineEvent::Error(failure.clone())),
+        "{events:?}"
+    );
+
+    let (failure, _) = reap_with_log(
+        "Could not resolve host: vpn.example.com",
+        "/tmp/portalis-gpclient-test.log",
+    );
+    assert_eq!(failure.kind, FailureKind::ServerUnavailable);
+    assert_eq!(
+        failure.summary,
+        "Could not reach the VPN server. Check the server address and your network."
+    );
 }
 
 #[test]
@@ -1731,7 +1873,13 @@ fn switch_gateway_signs_in_directly_to_the_chosen_gateway() {
 fn switch_gateway_is_refused_for_the_official_backend() {
     let (mut engine, official, _gpclient) = test_engine_with_fakes(Backend::Official);
     engine.switch_gateway("gw2.example.com");
-    assert!(engine.snapshot().error.is_some());
+    let failure = engine.snapshot().error.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::OwnMessage);
+    assert_eq!(
+        failure.summary,
+        "Switching gateways needs the gpclient backend"
+    );
+    assert_eq!(failure.detail, None);
     assert!(official.calls().is_empty());
     assert!(!engine.snapshot().can_switch_gateway);
 }

@@ -10,7 +10,10 @@ pub use official::OfficialBackend;
 
 use crate::config::{ConnectTarget, ConnectionOptions};
 use crate::connection::{AuthControl, ProcessIdentity};
-use crate::platform::{EnvSnapshot, ManagedChild, Platform, ToolId};
+use crate::failure::Failure;
+use crate::platform::{
+    EnvSnapshot, ManagedChild, Platform, ToolId, Unavailable, UnavailableReason,
+};
 use crate::session::{CredentialClearReport, CredentialLocation, GatewayInfo, SessionInfo};
 use std::fmt;
 use std::io::Read;
@@ -106,23 +109,24 @@ pub struct Snapshot {
     pub status: String,
     pub details: Details,
     pub gpa_active: bool,
-    pub error: Option<String>,
+    pub error: Option<Failure>,
     // Lets a frontend ignore polls for a process it just asked to stop, not a new tunnel.
     pub tunnel_process: Option<ProcessIdentity>,
 }
 
 impl Snapshot {
     pub(crate) fn not_installed(preference: BackendPreference) -> Self {
+        let detail = format!(
+            "no usable backend for '{}'. Install the official client or globalprotect-openconnect",
+            preference.as_str()
+        );
         Self {
             backend: Backend::None,
             installed: false,
             status: "Not installed".to_string(),
             details: Details::default(),
             gpa_active: false,
-            error: Some(format!(
-                "no usable backend for '{}'. Install the official client or globalprotect-openconnect",
-                preference.as_str()
-            )),
+            error: Some(Failure::no_backend(detail)),
             tunnel_process: None,
         }
     }
@@ -176,11 +180,24 @@ pub struct GpclientEarlyExit {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendError {
-    Unsupported { message: String },
-    Unavailable { message: String },
-    CredentialsRequired { message: String },
-    Timeout { message: String },
-    Failed { message: String },
+    Unsupported {
+        message: String,
+    },
+    Unavailable {
+        message: String,
+        failure: Option<Failure>,
+    },
+    CredentialsRequired {
+        message: String,
+    },
+    Timeout {
+        message: String,
+        failure: Option<Failure>,
+    },
+    Failed {
+        message: String,
+        failure: Option<Failure>,
+    },
     Cancelled,
 }
 
@@ -194,6 +211,16 @@ impl BackendError {
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::Unavailable {
             message: message.into(),
+            failure: None,
+        }
+    }
+
+    pub fn no_backend(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let failure = Failure::no_backend(&message);
+        Self::Unavailable {
+            message,
+            failure: Some(failure),
         }
     }
 
@@ -206,24 +233,75 @@ impl BackendError {
     pub fn timeout(message: impl Into<String>) -> Self {
         Self::Timeout {
             message: message.into(),
+            failure: None,
+        }
+    }
+
+    pub fn sign_in_timed_out(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let failure = Failure::sign_in_timed_out(&message);
+        Self::Timeout {
+            message,
+            failure: Some(failure),
         }
     }
 
     pub fn failed(message: impl Into<String>) -> Self {
         Self::Failed {
             message: message.into(),
+            failure: None,
+        }
+    }
+
+    pub fn classified(failure: Failure) -> Self {
+        let message = failure.technical_text().to_string();
+        Self::Failed {
+            message,
+            failure: Some(failure),
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
             Self::Unsupported { message }
-            | Self::Unavailable { message }
+            | Self::Unavailable { message, .. }
             | Self::CredentialsRequired { message }
-            | Self::Timeout { message }
-            | Self::Failed { message } => message,
+            | Self::Timeout { message, .. }
+            | Self::Failed { message, .. } => message,
             Self::Cancelled => AUTH_CANCELLED,
         }
+    }
+
+    pub fn failure(&self) -> Failure {
+        match self {
+            Self::Unavailable {
+                failure: Some(failure),
+                ..
+            }
+            | Self::Timeout {
+                failure: Some(failure),
+                ..
+            }
+            | Self::Failed {
+                failure: Some(failure),
+                ..
+            } => failure.clone(),
+            Self::Timeout { message, .. } => Failure::client_not_responding(message),
+            Self::Failed { message, .. } => Failure::from_output(message),
+            Self::Unsupported { message }
+            | Self::Unavailable { message, .. }
+            | Self::CredentialsRequired { message } => Failure::unknown(message),
+            Self::Cancelled => Failure::unknown(AUTH_CANCELLED),
+        }
+    }
+}
+
+pub(crate) fn tool_unavailable_error(action: &str, error: Unavailable) -> BackendError {
+    let message = format!("failed to run {action}: {error}");
+    if matches!(error.reason, UnavailableReason::NotFound { .. }) {
+        BackendError::no_backend(message)
+    } else {
+        BackendError::unavailable(message)
     }
 }
 

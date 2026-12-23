@@ -44,7 +44,7 @@ impl GpclientBackend {
             Ok(output) => output,
             Err(ControlledError::Cancelled) => return Err(BackendError::Cancelled),
             Err(ControlledError::TimedOut) => {
-                return Err(BackendError::timeout(format!(
+                return Err(BackendError::sign_in_timed_out(format!(
                     "gpauth timed out after {}s",
                     AUTH_TIMEOUT.as_secs()
                 )))
@@ -240,11 +240,17 @@ impl GpclientBackend {
             if helper_mode {
                 match status.code() {
                     Some(126) => {
-                        return Err(BackendError::failed("Polkit authorization was dismissed"))
+                        return Err(BackendError::classified(
+                            Failure::authorization_not_granted(
+                                "Polkit authorization was dismissed",
+                            ),
+                        ))
                     }
                     Some(127) => {
-                        return Err(BackendError::failed(
-                            "Polkit did not authorize the Portalis helper",
+                        return Err(BackendError::classified(
+                            Failure::authorization_not_granted(
+                                "Polkit did not authorize the Portalis helper",
+                            ),
                         ))
                     }
                     _ => {}

@@ -134,11 +134,11 @@ impl NotificationTone {
 pub(super) struct HomeNotification {
     pub(super) tone: NotificationTone,
     pub(super) title: &'static str,
-    pub(super) message: String,
+    pub(super) failure: Failure,
 }
 
 impl HomeNotification {
-    pub(super) fn from_error(state: VpnState, message: impl Into<String>) -> Self {
+    pub(super) fn from_failure(state: VpnState, failure: Failure) -> Self {
         let tone = if state == VpnState::Error {
             NotificationTone::Error
         } else {
@@ -151,7 +151,7 @@ impl HomeNotification {
         Self {
             tone,
             title,
-            message: message.into(),
+            failure,
         }
     }
 

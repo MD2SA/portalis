@@ -1,7 +1,67 @@
 use super::details::format_error_report;
 use super::*;
 
+pub(super) fn notification_copy_text(notification: &HomeNotification) -> String {
+    let failure = &notification.failure;
+    let mut text = failure.summary.clone();
+    if let Some(detail) = &failure.detail {
+        text.push('\n');
+        text.push_str(detail);
+    }
+    portalis_core::redact::redact(&text)
+}
+
 impl HomeView {
+    pub(super) fn copy_notification(&mut self, cx: &mut Context<Self>) {
+        let Some(notification) = self.notification.as_ref() else {
+            return;
+        };
+        let report = notification_copy_text(notification);
+        cx.write_to_clipboard(ClipboardItem::new_string(report));
+        self.notification_copied = true;
+        self.details_feedback = Some("Error copied to clipboard".to_string());
+        cx.notify();
+    }
+
+    pub(super) fn notification_action(&mut self, cx: &mut Context<Self>) {
+        let action = self
+            .notification
+            .as_ref()
+            .and_then(|notification| notification.failure.action);
+        match action {
+            Some(FailureAction::SwitchToGpclient) => self.switch_to_gpclient(cx),
+            None => {}
+        }
+    }
+
+    fn switch_to_gpclient(&mut self, cx: &mut Context<Self>) {
+        let result = self.store.update(cx, |store, cx| {
+            let result = store.set_home_backend(BackendPreference::Gpclient);
+            if result.is_ok() {
+                cx.notify();
+            }
+            result
+        });
+        match result {
+            Ok(()) => {
+                let store = self.store.clone();
+                self.apply_config(&store, cx);
+                self.notification = None;
+                self.notification_copied = false;
+                self.notification_details_open = false;
+            }
+            Err(error) => {
+                self.notification = Some(HomeNotification::from_failure(
+                    self.state(),
+                    Failure::local(error),
+                ));
+                self.notification_copied = false;
+                self.notification_details_open = false;
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn copy_error(&mut self, cx: &mut Context<Self>) {
         if self.snapshot.error.is_none() {
             return;

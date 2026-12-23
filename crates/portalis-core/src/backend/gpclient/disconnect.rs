@@ -134,10 +134,16 @@ impl GpclientBackend {
             return Ok(());
         }
         match output.status.code() {
-            Some(126) => return Err(BackendError::failed("Polkit authorization was dismissed")),
+            Some(126) => {
+                return Err(BackendError::classified(
+                    Failure::authorization_not_granted("Polkit authorization was dismissed"),
+                ))
+            }
             Some(127) => {
-                return Err(BackendError::failed(
-                    "Polkit did not authorize the Portalis helper",
+                return Err(BackendError::classified(
+                    Failure::authorization_not_granted(
+                        "Polkit did not authorize the Portalis helper",
+                    ),
                 ))
             }
             _ => {}

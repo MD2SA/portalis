@@ -1,8 +1,9 @@
 use crate::backend::{
-    combine_bytes, error_message, lines, parse_details, parse_ssl_only, parse_status, Backend,
-    BackendError, BackendLogFile, Details, Snapshot, VpnBackend,
+    combine_bytes, error_message, lines, parse_details, parse_ssl_only, parse_status,
+    tool_unavailable_error, Backend, BackendError, BackendLogFile, Details, Snapshot, VpnBackend,
 };
 use crate::connection::AuthControl;
+use crate::failure::Failure;
 use crate::platform::{
     CommandError, CommandSpec, Platform, Service, ServiceError, ServiceState, SpawnSpec,
     SpawnStdio, StdioConfig, ToolId,
@@ -45,9 +46,7 @@ impl OfficialBackend {
             .tools
             .resolve(ToolId::Globalprotect)
             .map(|tool| tool.path)
-            .map_err(|error| {
-                BackendError::unavailable(format!("failed to run globalprotect: {error}"))
-            })
+            .map_err(|error| tool_unavailable_error("globalprotect", error))
     }
 
     fn command_spec(&self, args: &[&str], timeout_secs: u64) -> Result<CommandSpec, BackendError> {
@@ -69,17 +68,17 @@ impl OfficialBackend {
     }
 
     fn session_conflict_error(&self, raw: &str) -> BackendError {
-        let mut message = String::from(
+        let mut detail = String::from(
             "GlobalProtect is already running for another user or a stale session on this Linux system.",
         );
-        message.push(' ');
-        message.push_str(&self.pan_gpa_diagnostic());
-        message.push_str(" Sign out other users or reboot, then retry.");
+        detail.push(' ');
+        detail.push_str(&self.pan_gpa_diagnostic());
+        detail.push_str(" Sign out other users or reboot, then retry.");
         if self.gpclient_installed() {
-            message.push_str(" You can also switch Backend to gpclient in Settings › Servers.");
+            detail.push_str(" You can also switch Backend to gpclient in Settings › Servers.");
         }
-        message.push_str(&format!(" The official CLI said: {raw}"));
-        BackendError::failed(message)
+        detail.push_str(&format!(" The official CLI said: {raw}"));
+        BackendError::classified(Failure::session_conflict(detail, self.gpclient_installed()))
     }
 
     fn pan_gpa_diagnostic(&self) -> String {
@@ -183,7 +182,7 @@ impl OfficialBackend {
                 status: "Not installed".to_string(),
                 details: Details::default(),
                 gpa_active: self.gpa_active(),
-                error: Some(error),
+                error: Some(Failure::no_backend(error)),
                 tunnel_process: None,
             };
         }
@@ -197,7 +196,7 @@ impl OfficialBackend {
                     status: "Error".to_string(),
                     details: Details::default(),
                     gpa_active: self.gpa_active(),
-                    error: Some(error.to_string()),
+                    error: Some(error.failure()),
                     tunnel_process: None,
                 };
             }
@@ -266,7 +265,7 @@ impl OfficialBackend {
             Ok(output) => output,
             Err(crate::backend::ControlledError::Cancelled) => return Err(BackendError::Cancelled),
             Err(crate::backend::ControlledError::TimedOut) => {
-                return Err(BackendError::timeout(format!(
+                return Err(BackendError::sign_in_timed_out(format!(
                     "globalprotect connect timed out after {CONNECT_TIMEOUT_SECS}s"
                 )))
             }
@@ -432,12 +431,16 @@ impl VpnBackend for OfficialBackend {
 }
 
 fn map_command_error(error: CommandError, action: &str, timeout_secs: u64) -> BackendError {
+    let rendered = error.to_string();
     match error {
         CommandError::Timeout { .. } => {
             BackendError::timeout(format!("{action} timed out after {timeout_secs}s"))
         }
-        CommandError::NotFound { .. } | CommandError::PermissionDenied { .. } => {
-            BackendError::unavailable(format!("failed to run globalprotect: {error}"))
+        CommandError::NotFound { .. } => {
+            BackendError::no_backend(format!("failed to run globalprotect: {rendered}"))
+        }
+        CommandError::PermissionDenied { .. } => {
+            BackendError::unavailable(format!("failed to run globalprotect: {rendered}"))
         }
         other => BackendError::failed(format!("failed to run globalprotect: {other}")),
     }

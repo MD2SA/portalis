@@ -6,6 +6,7 @@ pub mod clock;
 pub mod config;
 pub mod connection;
 pub mod engine;
+pub mod failure;
 pub mod helper;
 pub mod logtail;
 pub mod options;

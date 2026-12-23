@@ -1468,3 +1468,36 @@ fn add_organisation_profile_stores_gateway_and_portal_settings() {
     let error = store.add_organisation_profile(&uab.name, &uab).unwrap_err();
     assert!(error.contains("already exists"), "{error}");
 }
+
+#[test]
+fn set_home_backend_updates_the_active_profile_without_detaching_or_connecting() {
+    let mut config = profile_config();
+    config.set_backend("official".to_string());
+    let (mut store, backend) = store(config);
+
+    store.set_home_backend(BackendPreference::Gpclient).unwrap();
+
+    assert_eq!(store.revision(), 1);
+    assert_eq!(backend.saves(), 1);
+    assert_eq!(store.connection().backend, BackendPreference::Gpclient);
+    assert_eq!(store.config().active_profile().unwrap().backend, "gpclient");
+    assert!(!store.is_no_profile());
+
+    store.set_home_backend(BackendPreference::Gpclient).unwrap();
+    assert_eq!(store.revision(), 1);
+    assert_eq!(backend.saves(), 1);
+}
+
+#[test]
+fn set_home_backend_updates_the_manual_connection_in_no_profile_mode() {
+    let (mut store, backend) = store(Config::default());
+    assert!(store.is_no_profile());
+
+    store.set_home_backend(BackendPreference::Gpclient).unwrap();
+
+    assert_eq!(store.revision(), 1);
+    assert_eq!(backend.saves(), 1);
+    assert!(store.is_no_profile());
+    assert_eq!(store.connection().backend, BackendPreference::Gpclient);
+    assert_eq!(backend.config().manual.unwrap().backend, "gpclient");
+}

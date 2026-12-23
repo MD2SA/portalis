@@ -647,12 +647,11 @@ fn snapshot_surfaces_tunnel_address_probe_failure_instead_of_guessing() {
     .with_lock_candidates(vec![lock]);
     let snapshot = backend.snapshot();
     assert_eq!(snapshot.status, "Unknown");
-    assert!(snapshot
-        .error
-        .as_deref()
-        .is_some_and(|error| error.contains("tunnel address probe failed")
-            && error.contains("getifaddrs")
-            && error.contains("timed out")));
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
+        .contains("tunnel address probe failed")
+        && error.technical_text().contains("getifaddrs")
+        && error.technical_text().contains("timed out")));
     assert!(snapshot.details.ip.is_empty());
 }
 
@@ -674,9 +673,10 @@ fn snapshot_surfaces_process_probe_failure_when_lock_is_missing() {
     .with_lock_candidates(vec![missing_lock]);
     let snapshot = backend.snapshot();
     assert_eq!(snapshot.status, "Unknown");
-    assert!(snapshot.error.as_deref().is_some_and(|error| error
+    assert!(snapshot.error.as_ref().is_some_and(|error| error
+        .technical_text()
         .contains("process inspection failed")
-        && error.contains("timed out")));
+        && error.technical_text().contains("timed out")));
 }
 
 #[test]
@@ -1240,6 +1240,68 @@ fn gpclient_start_reports_missing_cache_directory() {
         .unwrap_err();
     assert!(matches!(error, BackendError::Unavailable { .. }));
     assert_eq!(error.message(), "cannot determine cache directory");
+}
+
+#[test]
+fn tool_resolution_only_uses_no_backend_when_the_tool_is_missing() {
+    use crate::failure::FailureKind;
+    use crate::platform::{ResolvedTool, ToolId, ToolLocator, Unavailable, UnavailableReason};
+
+    struct DeniedTools;
+
+    impl ToolLocator for DeniedTools {
+        fn resolve(&self, tool: ToolId) -> Result<ResolvedTool, Unavailable> {
+            Err(Unavailable::new(
+                tool,
+                UnavailableReason::PermissionDenied {
+                    path: PathBuf::from("/usr/bin/gpclient"),
+                    detail: "denied".to_string(),
+                },
+            ))
+        }
+    }
+
+    let platform = platform_with(
+        EnvSnapshot::new(),
+        Arc::new(DeniedTools),
+        unused_runner(),
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(platform);
+    let denied = backend
+        .gpclient_auth(
+            &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+            Arc::new(AuthControl::new()),
+        )
+        .unwrap_err();
+    assert_eq!(denied.failure().kind, FailureKind::Unknown);
+    assert!(
+        denied.message().contains("permission denied"),
+        "{}",
+        denied.message()
+    );
+
+    let empty = TempDir::new("gpclient-tool-missing");
+    let platform = platform_with(
+        EnvSnapshot::new(),
+        Arc::new(locator_for(empty.path())),
+        unused_runner(),
+        Arc::new(FakeProcessInspector::new(1000)),
+        Arc::new(FakeNetworkProbe::none()),
+        no_privileges(),
+        Arc::new(FakeServiceManager::new()),
+    );
+    let backend = GpclientBackend::new(platform);
+    let missing = backend
+        .gpclient_auth(
+            &target("vpn.example.com", ConnectMode::Portal, ClientOs::Linux),
+            Arc::new(AuthControl::new()),
+        )
+        .unwrap_err();
+    assert_eq!(missing.failure().kind, FailureKind::NoBackend);
 }
 
 #[test]
@@ -1885,6 +1947,16 @@ fn helper_mode_maps_polkit_cancel_and_denial_exit_codes() {
             .expect_err("polkit failure must be reported");
         assert!(matches!(error, BackendError::Failed { .. }));
         assert_eq!(error.message(), expected);
+        let failure = error.failure();
+        assert_eq!(
+            failure.kind,
+            crate::failure::FailureKind::AuthorizationDismissed
+        );
+        assert_eq!(
+            failure.summary,
+            "Authorization was not granted. Connect again and approve the prompt."
+        );
+        assert_eq!(failure.detail.as_deref(), Some(expected));
     }
 }
 
@@ -1986,6 +2058,15 @@ fn helper_mode_disconnect_maps_polkit_and_timeout_errors() {
             .with_helper_path(HELPER_PATH);
         let error = backend.gpclient_disconnect().unwrap_err();
         assert_eq!(error.message(), expected);
+        let failure = error.failure();
+        assert_eq!(
+            failure.kind,
+            crate::failure::FailureKind::AuthorizationDismissed
+        );
+        assert_eq!(
+            failure.summary,
+            "Authorization was not granted. Connect again and approve the prompt."
+        );
     }
 
     let commands = FakeRunner::new(|_| {

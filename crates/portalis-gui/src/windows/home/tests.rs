@@ -1,5 +1,6 @@
 use portalis_core::backend_api::{BackendPreference, Details};
 use portalis_core::config::ClientOs;
+use portalis_core::failure::{Failure, FailureAction, FailureKind};
 
 use super::*;
 use crate::components::text_field::scroll_offset_for_caret;
@@ -27,7 +28,7 @@ fn report_snapshot() -> EngineSnapshot {
             ..Details::default()
         },
         gpa_active: false,
-        error: Some("gateway refused the session".to_string()),
+        error: Some(Failure::unknown("gateway refused the session")),
         has_child: true,
         auth_cancelling: false,
         session_expires_at: None,
@@ -159,46 +160,101 @@ fn cancelling_sign_in_replaces_waiting_browser_feedback() {
 fn error_events_create_and_replace_the_notification() {
     let mut notification = None;
     let mut last_error = None;
+    let failure = Failure::unknown("gateway refused the session");
 
     reconcile_notification(
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("gateway refused the session"),
-        Some("gateway refused the session"),
+        Some(&failure),
+        Some(&failure),
         false,
         false,
     );
     let shown = notification.as_ref().unwrap();
     assert_eq!(shown.tone, NotificationTone::Error);
     assert_eq!(shown.title, "Connection failed");
-    assert_eq!(shown.message, "gateway refused the session");
+    assert_eq!(shown.failure.summary, "Could not connect to the VPN.");
+    assert_eq!(
+        shown.failure.detail.as_deref(),
+        Some("gateway refused the session")
+    );
 
+    let timed_out = Failure::sign_in_timed_out("authentication timed out");
     reconcile_notification(
         &mut notification,
         &mut last_error,
         VpnState::WaitingBrowser,
-        Some("authentication timed out"),
-        Some("authentication timed out"),
+        Some(&timed_out),
+        Some(&timed_out),
         false,
         false,
     );
     let shown = notification.as_ref().unwrap();
     assert_eq!(shown.tone, NotificationTone::Warning);
     assert_eq!(shown.title, "Alert");
-    assert_eq!(shown.message, "authentication timed out");
+    assert_eq!(shown.failure.summary, "Sign-in timed out. Try again.");
+    assert_eq!(shown.failure.kind, FailureKind::SignInTimedOut);
+    assert_eq!(
+        shown.failure.detail.as_deref(),
+        Some("authentication timed out")
+    );
+}
+
+#[test]
+fn session_conflict_notification_matches_the_action_choice() {
+    let with_gpclient = HomeNotification::from_failure(
+        VpnState::Error,
+        Failure::session_conflict("official CLI output", true),
+    );
+    assert_eq!(
+        with_gpclient.failure.summary,
+        "The VPN client is already in use on this computer, maybe by another user."
+    );
+    assert_eq!(
+        with_gpclient.failure.action,
+        Some(FailureAction::SwitchToGpclient)
+    );
+    assert_eq!(
+        with_gpclient.failure.action.unwrap().label(),
+        "Switch to gpclient"
+    );
+
+    let without_gpclient = HomeNotification::from_failure(
+        VpnState::Error,
+        Failure::session_conflict("official CLI output", false),
+    );
+    assert_eq!(
+        without_gpclient.failure.summary,
+        "The VPN client is already in use on this computer, maybe by another user. Ask other users to sign out, or restart the computer."
+    );
+    assert_eq!(without_gpclient.failure.action, None);
+}
+
+#[test]
+fn notification_copy_includes_summary_detail_and_redaction() {
+    let failure = Failure::wrong_credentials("auth failed with cookie=secret-token");
+    let notification = HomeNotification::from_failure(VpnState::Error, failure);
+    let copied = super::details_actions::notification_copy_text(&notification);
+
+    assert!(copied.starts_with("Wrong username or password."));
+    assert!(copied.contains(&notification.failure.summary));
+    assert!(copied.contains("auth failed with cookie="));
+    assert!(!copied.contains("secret-token"));
+    assert!(copied.contains("[REDACTED]"));
 }
 
 #[test]
 fn dismissed_notification_stays_hidden_for_a_persistent_error() {
     let mut notification = None;
     let mut last_error = None;
+    let connect_failed = Failure::unknown("connect failed");
     reconcile_notification(
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("connect failed"),
-        Some("connect failed"),
+        Some(&connect_failed),
+        Some(&connect_failed),
         false,
         false,
     );
@@ -209,7 +265,7 @@ fn dismissed_notification_stays_hidden_for_a_persistent_error() {
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("connect failed"),
+        Some(&connect_failed),
         None,
         false,
         false,
@@ -232,14 +288,16 @@ fn dismissed_notification_stays_hidden_for_a_persistent_error() {
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("connect failed"),
+        Some(&connect_failed),
         None,
         false,
         false,
     );
     assert_eq!(
-        notification.as_ref().map(|notice| notice.message.as_str()),
-        Some("connect failed")
+        notification
+            .as_ref()
+            .map(|notice| notice.failure.summary.as_str()),
+        Some("Could not connect to the VPN.")
     );
 
     notification = None;
@@ -247,7 +305,7 @@ fn dismissed_notification_stays_hidden_for_a_persistent_error() {
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("connect failed"),
+        Some(&connect_failed),
         None,
         false,
         false,
@@ -257,8 +315,8 @@ fn dismissed_notification_stays_hidden_for_a_persistent_error() {
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("connect failed"),
-        Some("connect failed"),
+        Some(&connect_failed),
+        Some(&connect_failed),
         false,
         false,
     );
@@ -269,12 +327,13 @@ fn dismissed_notification_stays_hidden_for_a_persistent_error() {
 fn cleared_error_hides_the_visible_notification() {
     let mut notification = None;
     let mut last_error = None;
+    let failure = Failure::unknown("ip timed out");
     reconcile_notification(
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("ip timed out"),
-        Some("ip timed out"),
+        Some(&failure),
+        Some(&failure),
         false,
         false,
     );
@@ -296,12 +355,13 @@ fn cleared_error_hides_the_visible_notification() {
 fn sudo_errors_stay_in_the_prompt_notification() {
     let mut notification = None;
     let mut last_error = None;
+    let failure = Failure::local("incorrect password");
     reconcile_notification(
         &mut notification,
         &mut last_error,
         VpnState::WaitingSudo,
-        Some("incorrect password"),
-        Some("incorrect password"),
+        Some(&failure),
+        Some(&failure),
         true,
         true,
     );
@@ -313,26 +373,26 @@ fn sudo_errors_stay_in_the_prompt_notification() {
         &mut notification,
         &mut last_error,
         VpnState::WaitingSudo,
-        Some("incorrect password"),
+        Some(&failure),
         None,
         false,
         false,
     );
     assert!(notification.is_none());
 
+    let next = Failure::local("next failure");
     reconcile_notification(
         &mut notification,
         &mut last_error,
         VpnState::Error,
-        Some("next failure"),
-        Some("next failure"),
+        Some(&next),
+        Some(&next),
         false,
         false,
     );
-    assert_eq!(
-        notification.as_ref().map(|notice| notice.message.as_str()),
-        Some("next failure")
-    );
+    let shown = notification.as_ref().expect("local failure notification");
+    assert_eq!(shown.failure.summary, "Next failure");
+    assert_eq!(shown.failure.detail, None);
 }
 
 #[test]
@@ -533,7 +593,7 @@ fn error_report_keeps_only_the_recent_log_tail() {
 fn error_report_does_not_truncate_long_errors() {
     let mut snapshot = report_snapshot();
     let long_error = format!("backend failed: {}", "detail ".repeat(100));
-    snapshot.error = Some(long_error.clone());
+    snapshot.error = Some(Failure::unknown(long_error.clone()));
     let report = format_error_report(&snapshot, "");
 
     assert!(report.contains(&format!("Error: {long_error}\n")));
@@ -548,7 +608,7 @@ fn error_and_logs_are_available_untruncated_for_details() {
         VpnState::Error,
         None,
         &[
-            EngineEvent::Error(error.clone()),
+            EngineEvent::Error(Failure::unknown(error.clone())),
             EngineEvent::Log("gpclient exited with status 1".to_string()),
             EngineEvent::Log("gateway refused the session".to_string()),
         ],

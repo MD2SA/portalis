@@ -11,6 +11,7 @@ pub(crate) use child_guard::process_identity;
 pub use child_guard::{ChildGuard, ProcessIdentity};
 pub use suppression::ReconcileOutcome;
 
+use crate::failure::Failure;
 use crate::platform::{ProcessControl, ProcessInspector};
 use crate::vpn_state::VpnState;
 use child_guard::{linux_platform, merge_identities};
@@ -88,7 +89,7 @@ pub struct Connection {
     // Advances on local completions too, so earlier snapshots cannot regress them.
     epoch: u64,
     // A good poll clears only its own error, never a local one.
-    poll_error: Option<String>,
+    poll_error: Option<Failure>,
     sudo_epoch: u64,
     auth_cancel: Option<AuthCancelReason>,
     auth_cancel_started: Option<Instant>,
@@ -474,12 +475,12 @@ impl Connection {
         self.next_generation();
     }
 
-    pub(crate) fn set_poll_error(&mut self, error: Option<String>) {
+    pub(crate) fn set_poll_error(&mut self, error: Option<Failure>) {
         self.poll_error = error;
     }
 
-    pub(crate) fn poll_error(&self) -> Option<&str> {
-        self.poll_error.as_deref()
+    pub(crate) fn poll_error(&self) -> Option<&Failure> {
+        self.poll_error.as_ref()
     }
 
     pub(crate) fn terminate_child(&mut self) {

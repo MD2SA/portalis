@@ -2,34 +2,34 @@ use super::*;
 
 pub(super) fn reconcile_notification(
     notification: &mut Option<HomeNotification>,
-    last_error: &mut Option<String>,
+    last_error: &mut Option<Failure>,
     state: VpnState,
-    snapshot_error: Option<&str>,
-    error_event: Option<&str>,
+    snapshot_error: Option<&Failure>,
+    error_event: Option<&Failure>,
     prompt_open: bool,
     prompt_owns_error: bool,
 ) -> bool {
     let mut replaced = false;
-    if let Some(message) = error_event {
+    if let Some(failure) = error_event {
         if prompt_owns_error {
             // The sudo modal shows this error itself; remember it so closing
             // the prompt cannot surface the same lockout as a stale toast.
-            *last_error = Some(snapshot_error.unwrap_or(message).to_string());
+            *last_error = snapshot_error.or(Some(failure)).cloned();
         } else {
-            *notification = Some(HomeNotification::from_error(state, message));
-            *last_error = Some(message.to_string());
+            *notification = Some(HomeNotification::from_failure(state, failure.clone()));
+            *last_error = Some(failure.clone());
             replaced = true;
         }
     }
 
     match snapshot_error {
         Some(error) => {
-            if last_error.as_deref() != Some(error) {
+            if last_error.as_ref() != Some(error) {
                 if prompt_open {
-                    *last_error = Some(error.to_string());
+                    *last_error = Some(error.clone());
                 } else {
-                    *notification = Some(HomeNotification::from_error(state, error));
-                    *last_error = Some(error.to_string());
+                    *notification = Some(HomeNotification::from_failure(state, error.clone()));
+                    *last_error = Some(error.clone());
                     replaced = true;
                 }
             }
@@ -68,6 +68,9 @@ impl HomeView {
         } else {
             "Copy error"
         };
+        let failure = &notification.failure;
+        let detail = failure.detail.clone();
+        let details_open = self.notification_details_open;
 
         Some(
             div()
@@ -140,9 +143,8 @@ impl HomeView {
                                     div()
                                         .text_size(px(10.0))
                                         .line_height(px(13.0))
-                                        .text_color(theme::muted())
-                                        .line_clamp(2)
-                                        .child(notification.message),
+                                        .text_color(theme::text())
+                                        .child(failure.summary.clone()),
                                 )
                                 .child(
                                     div()
@@ -151,54 +153,80 @@ impl HomeView {
                                         .items_center()
                                         .justify_end()
                                         .gap(px(5.0))
-                                        .child(Self::action_button(
-                                            "home-notification-retry",
-                                            "Retry",
-                                            !self.state().is_busy() && self.snapshot.installed,
-                                            |this, cx| {
-                                                this.dismiss_notification(cx);
-                                                this.worker.retry();
-                                            },
-                                            cx,
-                                        ))
+                                        .when_some(failure.action, |this, action| {
+                                            this.child(Self::action_button(
+                                                "home-notification-action",
+                                                action.label(),
+                                                !self.state().is_busy() && self.snapshot.installed,
+                                                HomeView::notification_action,
+                                                cx,
+                                            ))
+                                        })
                                         .child(Self::copy_button(
                                             "home-notification-copy",
                                             copy_label,
                                             has_error,
-                                            HomeView::copy_error,
+                                            HomeView::copy_notification,
                                             cx,
                                         ))
-                                        .child(
-                                            div()
-                                                .id("home-notification-details")
-                                                .h(px(22.0))
-                                                .px(px(8.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded(px(6.0))
-                                                .border_1()
-                                                .border_color(theme::border())
-                                                .bg(theme::surface_raised())
-                                                .text_size(px(9.5))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme::text())
-                                                .cursor_pointer()
-                                                .hover(|this| {
-                                                    this.border_color(theme::accent_line())
-                                                })
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.open_details(cx);
-                                                }))
-                                                .child("Details"),
-                                        )
+                                        .when_some(detail.clone(), |this, _| {
+                                            this.child(
+                                                div()
+                                                    .id("home-notification-details")
+                                                    .h(px(22.0))
+                                                    .px(px(8.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .rounded(px(6.0))
+                                                    .border_1()
+                                                    .border_color(theme::border())
+                                                    .bg(theme::surface_raised())
+                                                    .text_size(px(9.5))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(theme::text())
+                                                    .cursor_pointer()
+                                                    .hover(|this| {
+                                                        this.border_color(theme::accent_line())
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.notification_details_open =
+                                                            !this.notification_details_open;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if details_open {
+                                                        "Hide details"
+                                                    } else {
+                                                        "Details"
+                                                    }),
+                                            )
+                                        })
                                         .when(view_logs_action_visible(self.state()), |this| {
                                             this.child(Self::view_logs_button(
                                                 "home-notification-logs",
                                                 cx,
                                             ))
                                         }),
-                                ),
+                                )
+                                .when_some(detail.filter(|_| details_open), |this, detail| {
+                                    this.child(
+                                        div()
+                                            .id("home-notification-technical")
+                                            .w_full()
+                                            .max_h(px(110.0))
+                                            .overflow_y_scroll()
+                                            .scrollbar_width(px(5.0))
+                                            .rounded(px(6.0))
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .bg(theme::bg())
+                                            .p(px(7.0))
+                                            .text_size(px(9.5))
+                                            .line_height(px(13.0))
+                                            .text_color(theme::muted())
+                                            .child(detail),
+                                    )
+                                }),
                         ),
                 ),
         )
@@ -207,6 +235,7 @@ impl HomeView {
     fn dismiss_notification(&mut self, cx: &mut Context<Self>) {
         if self.notification.take().is_some() {
             self.notification_copied = false;
+            self.notification_details_open = false;
             cx.notify();
         }
     }

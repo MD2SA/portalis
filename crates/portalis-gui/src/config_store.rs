@@ -397,6 +397,15 @@ impl ConfigStore {
         self.commit(next)
     }
 
+    pub(crate) fn set_home_backend(&mut self, backend: BackendPreference) -> Result<(), String> {
+        if BackendPreference::parse(self.view.config().backend()) == backend {
+            return Ok(());
+        }
+        let mut next = self.view.config().clone();
+        next.set_backend(backend.as_str().to_string());
+        self.commit(next)
+    }
+
     pub(crate) fn set_home_mode(&mut self, mode: ConnectMode) -> Result<(), String> {
         if self.view.config().mode() == mode {
             return Ok(());

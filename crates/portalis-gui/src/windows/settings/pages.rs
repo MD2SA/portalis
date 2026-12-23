@@ -28,7 +28,7 @@ impl SettingsView {
                     ui::setting_row(
                         "User",
                         "Optional username for sign-in.",
-                        self.text_input(Field::Username, 300.0, window, cx),
+                        self.field_control(Field::Username, 300.0, window, cx),
                         false,
                     )
                     .into_any_element(),

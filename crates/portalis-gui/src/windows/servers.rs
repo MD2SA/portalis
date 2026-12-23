@@ -133,7 +133,7 @@ impl ServersView {
                             .child(ui::section_heading(
                                 "Saved servers",
                                 "Select a server to view and edit its settings. Home uses the active server for the next connection.",
-                            ))
+                            ).flex_1().min_w(px(0.0)))
                             .child(add),
                     )
                     .when_some(unsaved, |this, unsaved| this.child(unsaved))

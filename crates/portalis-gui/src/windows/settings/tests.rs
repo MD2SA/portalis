@@ -237,3 +237,11 @@ fn every_field_has_a_short_label() {
         assert!(!label.contains('—'));
     }
 }
+
+#[test]
+fn fields_shrink_only_when_the_window_is_too_narrow() {
+    assert_eq!(super::controls::fitted_field_width(360.0, 1150.0), 360.0);
+    assert_eq!(super::controls::fitted_field_width(360.0, 640.0), 284.0);
+    assert_eq!(super::controls::fitted_field_width(120.0, 640.0), 120.0);
+    assert_eq!(super::controls::fitted_field_width(360.0, 200.0), 120.0);
+}

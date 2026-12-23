@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The official GlobalProtect CLI now fails immediately when another Linux user or a stale session blocks it, lists the visible `PanGPA` owners, suggests switching to `gpclient` when installed, and no longer waits for browser sign-in to time out.
+- The Update and close buttons of the update notice on Home no longer close the app.
 - Certificate errors from `gpclient` 3.8 are recognised and explained.
 - A frozen official client no longer blocks the app, and sign-in no longer hangs when a browser keeps its output open.
 - Quitting during an update no longer interrupts the package installation.

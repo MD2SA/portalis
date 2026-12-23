@@ -292,8 +292,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         if self.servers.read(cx).has_dialog() {
-            self.servers.update(cx, |servers, cx| {
-                servers.handle_dialog_key(event, window, cx);
+            // Closing a dialog can focus this view, which GPUI forbids during its own update.
+            let servers = self.servers.clone();
+            let event = event.clone();
+            window.defer(cx, move |window, cx| {
+                servers.update(cx, |servers, cx| {
+                    servers.handle_dialog_key(&event, window, cx);
+                });
             });
             return;
         }

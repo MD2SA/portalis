@@ -56,6 +56,26 @@ a system-wide tarball install through the tarball's own `install.sh`. It leaves
 `~/.config/portalis` and `~/.cache/portalis` untouched. For a manual
 uninstall per distribution see the sections below.
 
+## Verify a download
+
+Release files are listed in `SHA256SUMS`. To check the files you downloaded,
+run from their directory:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+Releases made after this change also have signed build provenance from the
+GitHub Actions release workflow. With the GitHub CLI installed, verify a
+downloaded file:
+
+```bash
+gh attestation verify <file> --repo MD2SA/portalis
+```
+
+This works for every release asset, including `install.sh` and `SHA256SUMS`.
+It does not apply to 0.2.0 and older releases, which have no attestation.
+
 ## Debian, Ubuntu and Mint
 
 Install Portalis from the release `.deb`:
@@ -177,8 +197,10 @@ sudo pacman -U portalis-*.pkg.tar.zst
 ```
 
 The AUR packages `portalis` and `portalis-git` are prepared in
-[`packaging/aur/`](../packaging/aur/) but are not published on the AUR yet.
-To build the AUR `portalis` package locally from a checkout instead:
+[`packaging/aur/`](../packaging/aur/) but are not published yet. Publishing is
+on hold because the AUR does not accept new maintainers, so the packages cannot
+be published. To build the AUR `portalis` package locally from a checkout
+instead:
 
 ```bash
 git clone https://github.com/MD2SA/portalis.git
@@ -186,8 +208,8 @@ cd portalis/packaging/aur/portalis
 makepkg -si
 ```
 
-After the AUR packages are uploaded, `yay -S portalis` and
-`yay -S portalis-git` become available; the upload steps are in
+Once the AUR accepts new maintainers, `yay -S portalis` and
+`yay -S portalis-git` will become available. The upload steps are in
 [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 Install `gpclient` and `gpauth` with the package name

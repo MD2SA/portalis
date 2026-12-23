@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - In-app updates from Settings › About and the Home update notice. The app downloads the release asset for its install method, verifies it against `SHA256SUMS` and installs it with the system package manager or release installer.
 
+### Fixed
+
+- The official GlobalProtect CLI now fails immediately when another Linux user or a stale session blocks it, lists the visible `PanGPA` owners, suggests switching to `gpclient` when installed, and no longer waits for browser sign-in to time out.
+- A frozen official client no longer blocks the app, and sign-in no longer hangs when a browser keeps its output open.
+- Quitting during an update no longer interrupts the package installation.
+- A settings file with invalid text is backed up before it is replaced.
+- The tarball installer handles paths with spaces when uninstalling, and both installers clean up when interrupted.
+
+### Security
+
+- Updates are copied to a root-owned location and verified again there before they are installed, so the file cannot be swapped after the check.
+- Updated `serde_json` to fix RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+- Passwords and login cookies are wiped from memory more reliably.
+- A custom HIP script no longer runs as root through `sudo` or `doas` when the current user cannot be determined.
+- Exported logs hide the sign-in callback link, and the `gpclient` log is private from the moment it is created.
+
 ## [0.2.0] - 2026-12-20
 
 ### Changed

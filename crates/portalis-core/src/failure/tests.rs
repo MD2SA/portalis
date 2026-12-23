@@ -25,6 +25,18 @@ fn classifies_known_outputs_without_guessing_unknown_ones() {
         FailureKind::TlsCertificate
     );
     assert_eq!(
+        classify_output(
+            "[2026-12-23T15:31:01Z ERROR rustls_platform_verifier::verification::others] failed to verify TLS certificate: invalid peer certificate: UnknownIssuer"
+        ),
+        FailureKind::TlsCertificate
+    );
+    assert_eq!(
+        classify_output(
+            "Failed to connect portal with prelogin: The server's certificate could not be verified: https://127.0.0.1:43717"
+        ),
+        FailureKind::TlsCertificate
+    );
+    assert_eq!(
         classify_output("Invalid username or password"),
         FailureKind::WrongCredentials
     );

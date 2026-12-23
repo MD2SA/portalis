@@ -13,10 +13,10 @@ pub(crate) fn update_install_state(cx: &App) -> update_install::State {
 }
 
 pub(crate) fn start_update(cx: &mut App, release: update_check::ReleaseInfo) {
-    if !cx.has_global::<Desktop>() {
-        return;
-    }
-    let home = home(cx);
+    with_home(cx, move |home, cx| start_update_with(home, cx, release));
+}
+
+fn start_update_with(home: Entity<HomeView>, cx: &mut App, release: update_check::ReleaseInfo) {
     let vpn_active = cx.global::<Desktop>().launch_connect.is_some() || home.read(cx).vpn_active();
     let version = release.version;
     let result = if vpn_active {

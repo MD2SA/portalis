@@ -275,25 +275,29 @@ pub(crate) fn prefs(cx: &App) -> DesktopPrefs {
 }
 
 fn app_log(cx: &mut App, level: LogLevel, message: String) {
-    let home = cx
-        .try_global::<Desktop>()
-        .map(|desktop| desktop.home.clone());
-    if let Some(home) = home {
+    with_home(cx, move |home, cx| {
         let logs = home.read(cx).logs();
         logs.update(cx, |store, cx| {
             store.mutate(cx, |buffer| buffer.push_engine_now(level, message));
         });
-    }
+    });
 }
 
 fn notify_views_changed(cx: &mut App) {
-    let home = cx
-        .try_global::<Desktop>()
-        .map(|desktop| desktop.home.clone());
-    if let Some(home) = home {
-        home.update(cx, |_, cx| cx.notify());
-    }
+    with_home(cx, |home, cx| home.update(cx, |_, cx| cx.notify()));
     cx.refresh_windows();
+}
+
+// GPUI panics when a view is read or updated during its own update, as in a Home click handler.
+fn with_home(cx: &mut App, run: impl FnOnce(Entity<HomeView>, &mut App) + 'static) {
+    cx.defer(move |cx| {
+        let home = cx
+            .try_global::<Desktop>()
+            .map(|desktop| desktop.home.clone());
+        if let Some(home) = home {
+            run(home, cx);
+        }
+    });
 }
 
 pub(crate) fn update_prefs(

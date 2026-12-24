@@ -83,7 +83,20 @@ impl FakeServer {
         Self::start_with_tls(name, "untrusted.crt", "untrusted.key")
     }
 
-    pub(super) fn start_with_tls(name: &str, cert: &str, key: &str) -> Self {
+    pub(super) fn start_browser_sign_in(name: &str, idp: &str) -> Self {
+        Self::start_with(
+            name,
+            "server.crt",
+            "server.key",
+            &["--sign-in", "browser", "--idp", idp],
+        )
+    }
+
+    fn start_with_tls(name: &str, cert: &str, key: &str) -> Self {
+        Self::start_with(name, cert, key, &[])
+    }
+
+    fn start_with(name: &str, cert: &str, key: &str, extra_args: &[&str]) -> Self {
         let log_path = artifact_dir().join(format!("{name}-fake-server.json"));
         let _ = fs::remove_file(&log_path);
         let tls = tls_dir();
@@ -97,6 +110,7 @@ impl FakeServer {
             .arg(tls.join(key))
             .arg("--log")
             .arg(&log_path)
+            .args(extra_args)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -285,6 +299,10 @@ pub(super) fn tun_interfaces() -> Vec<String> {
 }
 
 pub(super) fn gpclient_pids() -> Vec<u32> {
+    pids_named("gpclient")
+}
+
+pub(super) fn pids_named(process: &str) -> Vec<u32> {
     let mut pids: Vec<u32> = fs::read_dir("/proc")
         .map(|entries| {
             entries
@@ -293,7 +311,7 @@ pub(super) fn gpclient_pids() -> Vec<u32> {
                 .filter_map(|name| name.parse::<u32>().ok())
                 .filter(|pid| {
                     fs::read_to_string(format!("/proc/{pid}/comm"))
-                        .map(|comm| comm.trim() == "gpclient")
+                        .map(|comm| comm.trim() == process)
                         .unwrap_or(false)
                 })
                 .collect()

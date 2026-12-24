@@ -226,7 +226,7 @@ Repository rulesets:
 
 `packaging/tests/e2e/run.sh` runs the real `gpclient` binary from the Arch
 `extra` package and the latest upstream `.deb` on Ubuntu 24.04 inside
-rootless containers. Both variants print the detected `gpclient` version. The
+rootless containers. Every variant prints the detected `gpclient` version. The
 test binary uses the public `portalis-core` API the same way the GUI worker
 does. It starts `packaging/tests/e2e/fake_gp_server.py` from scratch inside the
 container and trusts a throwaway CA created at container start.
@@ -254,6 +254,26 @@ The scenarios cover:
   `gpclient` finishes logout, DNS restore and route cleanup before the 5 second
   kill delay in `crates/portalis-helper/src/process.rs`.
 
+- browser sign-in through the portal and directly on a gateway. The real
+  `gpauth` opens `fake_browser.py`, which signs in on a fake login page and
+  returns the result through the `globalprotectcallback` link and its desktop
+  handler. A refused login is classified as `SignInRejected`, and cancelling
+  while the page is open leaves no `gpauth` behind.
+
+The `gui` variant opens the real app window on a virtual X11 display (Xvfb with
+Mesa's software Vulkan driver). `gui/scenarios.py` finds controls by their
+accessible names and uses the mouse and keyboard:
+
+- first use: type a server address, connect, sign in with the browser, reach
+  **Connected** and disconnect;
+- a wrong password, then **Retry** with the right one, connect and disconnect,
+  with no password in the config or app output;
+- Settings › Servers: add an organisation, edit and save it, close the message,
+  then delete the only server. The deletion runs in a 640 px wide window and
+  fails when a control is cut off at the sides.
+
+A failed scenario saves a screenshot next to its log.
+
 The test runs as an unprivileged container user with passwordless `sudo`.
 The helper scenario starts the real helper through `sudo` with `PKEXEC_UID`
 set to the test user. Minimal containers have no polkit daemon, so the
@@ -266,9 +286,10 @@ Run it locally with Podman or Docker:
 packaging/tests/e2e/run.sh
 packaging/tests/e2e/run.sh --variant arch-extra
 packaging/tests/e2e/run.sh --variant ubuntu-deb --no-build
+packaging/tests/e2e/run.sh --variant gui
 ```
 
-`.github/workflows/compat.yml` runs both variants weekly, by manual dispatch
+`.github/workflows/compat.yml` runs all variants weekly, by manual dispatch
 and on pull requests to `main`, and uploads logs when a variant fails.
 
 ### Not covered by the container test
@@ -276,8 +297,7 @@ and on pull requests to `main`, and uploads logs when a variant fails.
 These need a real desktop, real network path, real identity provider or real
 vendor deployment, so the fake server does not cover them:
 
-- browser SSO with a real identity provider, MFA, SAML redirects and callback
-  handling;
+- browser SSO with a real identity provider, MFA and client certificates;
 - sleep and resume with an active tunnel;
 - Wi-Fi to Ethernet changes, roaming and reconnects;
 - the official `globalprotect` CLI backend and its service integration;

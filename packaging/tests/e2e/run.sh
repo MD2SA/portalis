@@ -4,9 +4,10 @@
 #
 # Usage: packaging/tests/e2e/run.sh [--variant NAME]... [--no-build] [--list]
 #
-# Variants (default: both):
+# Variants (default: all):
 #   arch-extra  Arch Linux extra/globalprotect-openconnect
 #   ubuntu-deb  latest upstream .deb on Ubuntu 24.04
+#   gui         the app window on Ubuntu 24.04 with the latest upstream .deb
 #
 # Environment: CONTAINER_RUNTIME (podman|docker; auto-detected).
 # Test binaries are built in the portalis-e2e-builder image and reused through
@@ -49,10 +50,11 @@ if [ "$LIST" -eq 1 ]; then
     printf 'E2E variants:\n'
     printf '  %-12s %s\n' arch-extra 'Arch Linux extra/globalprotect-openconnect'
     printf '  %-12s %s\n' ubuntu-deb 'latest upstream .deb on Ubuntu 24.04'
+    printf '  %-12s %s\n' gui 'the app window on Ubuntu 24.04 with the latest upstream .deb'
     exit 0
 fi
 
-[ "${#VARIANTS[@]}" -gt 0 ] || VARIANTS=(arch-extra ubuntu-deb)
+[ "${#VARIANTS[@]}" -gt 0 ] || VARIANTS=(arch-extra ubuntu-deb gui)
 
 RT="${CONTAINER_RUNTIME:-}"
 if [ -z "$RT" ]; then
@@ -67,6 +69,15 @@ fi
     echo "no container runtime (podman/docker) found" >&2
     exit 3
 }
+
+BINARIES=(portalis-helper)
+for variant in "${VARIANTS[@]}"; do
+    case "$variant" in
+    gui) binary=portalis ;;
+    *) binary=gpclient_e2e ;;
+    esac
+    [[ " ${BINARIES[*]} " == *" $binary "* ]] || BINARIES+=("$binary")
+done
 
 DECLARED_CONTAINERS=()
 cleanup() {
@@ -84,7 +95,7 @@ log() { printf '\n##### %s\n' "$*"; }
 build_binaries() {
     log "builder image ($BUILDER)"
     "$RT" build -t "$BUILDER" -f "$HERE/Containerfile.builder" "$HERE"
-    log "build gpclient e2e test and portalis-helper"
+    log "build ${BINARIES[*]}"
     mkdir -p "$BIN_DIR"
     local name="portalis-e2e-build-$$"
     DECLARED_CONTAINERS+=("$name")
@@ -97,21 +108,25 @@ build_binaries() {
         -e CARGO_BUILD_JOBS=3 \
         "$BUILDER" bash -euo pipefail -c '
             cd /src
-            helper_json="$(cargo build -p portalis-helper --message-format=json-render-diagnostics)"
-            helper_exe="$(printf "%s\n" "$helper_json" | sed -n "s/.*\"executable\":\"\([^\"]*portalis-helper[^\"]*\)\".*/\1/p" | tail -n 1)"
-            test -n "$helper_exe"
-            test_json="$(cargo test -p portalis-core --test gpclient_e2e --no-run --message-format=json-render-diagnostics)"
-            test_exe="$(printf "%s\n" "$test_json" | sed -n "s/.*\"executable\":\"\([^\"]*gpclient_e2e[^\"]*\)\".*/\1/p" | tail -n 1)"
-            test -n "$test_exe"
-            install -m 0755 "$helper_exe" /out/portalis-helper
-            install -m 0755 "$test_exe" /out/gpclient_e2e
-        '
+            export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+            for binary in "$@"; do
+                if [ "$binary" = gpclient_e2e ]; then
+                    build=(cargo test -p portalis-core --test gpclient_e2e --no-run)
+                else
+                    build=(cargo build -p "$binary")
+                fi
+                messages="$("${build[@]}" --message-format=json-render-diagnostics)"
+                exe="$(printf "%s\n" "$messages" | sed -n "s/.*\"executable\":\"\([^\"]*\/$binary[^\"\/]*\)\".*/\1/p" | tail -n 1)"
+                test -n "$exe"
+                install -m 0755 "$exe" "/out/$binary"
+            done
+        ' build "${BINARIES[@]}"
 }
 
 variant_image() {
     case "$1" in
     arch-extra) printf '%s' docker.io/library/archlinux:latest ;;
-    ubuntu-deb) printf '%s' docker.io/library/ubuntu:24.04 ;;
+    ubuntu-deb | gui) printf '%s' docker.io/library/ubuntu:24.04 ;;
     *)
         echo "unknown variant: $1" >&2
         return 2
@@ -121,9 +136,13 @@ variant_image() {
 
 if [ "$DO_BUILD" -eq 1 ]; then
     build_binaries
-elif [ ! -x "$BIN_DIR/gpclient_e2e" ] || [ ! -x "$BIN_DIR/portalis-helper" ]; then
-    echo "no built test binaries in $BIN_DIR; run without --no-build first" >&2
-    exit 1
+else
+    for binary in "${BINARIES[@]}"; do
+        [ -x "$BIN_DIR/$binary" ] || {
+            echo "no built $binary in $BIN_DIR; run without --no-build first" >&2
+            exit 1
+        }
+    done
 fi
 
 mkdir -p "$LOGS"

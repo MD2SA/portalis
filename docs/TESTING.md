@@ -207,6 +207,9 @@ Daily work goes on `develop` and `main` holds released code.
 | `audit` | pull requests to `develop` or `main` | installs `cargo-audit` and runs `cargo audit`. Vulnerabilities fail the job. Unmaintained and yanked crate warnings do not fail it |
 | `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix and the smoke test, and uploads logs and screenshots |
 
+`.github/workflows/main-source.yml` runs `from-develop` on pull requests to
+`main`. It fails unless they come from the `develop` branch of this repository.
+
 The workflow actions are pinned to full commit SHAs. Dependabot checks GitHub
 Actions and Cargo dependencies weekly against `develop` with Conventional
 Commit prefixes.
@@ -218,8 +221,8 @@ Repository rulesets:
 
 | Ref | Protection |
 |---|---|
-| `develop` | no deletion or force push, linear history. Pull requests need an up-to-date branch and a passing `portalis` check. The owner can push directly. |
-| `main` | no deletion or force push. Changes only arrive through a pull request with passing `portalis` and `packages` checks, merged with a merge commit. |
+| `develop` | no deletion or force push, linear history. Pull requests need an up-to-date branch and a passing `portalis` check. Nobody can push directly, including the owner. |
+| `main` | no deletion or force push. Changes only arrive through a pull request with passing `portalis`, `packages` and `from-develop` checks, merged with a merge commit. |
 | `v*` tags | cannot be moved or deleted |
 
 ## Real gpclient end-to-end tests

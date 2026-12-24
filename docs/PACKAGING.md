@@ -93,10 +93,11 @@ instructions are in [`packaging/aur/README.md`](../packaging/aur/README.md).
 
 ## Release
 
-1. On `develop`, bump `version` in `[workspace.package]` of the root
+1. On a branch from `develop`, bump `version` in `[workspace.package]` of the root
    `Cargo.toml` (every crate inherits it) and `pkgver` in
    `packaging/aur/portalis/PKGBUILD`. Move the `Unreleased` section of
-   `CHANGELOG.md` under the new version and date it. Push `develop`.
+   `CHANGELOG.md` under the new version and date it. Open a
+   pull request to `develop` and merge it when `portalis` passes.
 2. Open a pull request from `develop` to `main`:
 
    ```bash
@@ -104,8 +105,8 @@ instructions are in [`packaging/aur/README.md`](../packaging/aur/README.md).
    ```
 
    It runs the full CI: `portalis`, package builds, the install matrix and the
-   smoke test. Fix failures on `develop` and push. The pull request updates and
-   CI runs again.
+   smoke test. Fix failures through a pull request to `develop`. The release
+   pull request then updates and CI runs again.
 3. When CI passes, merge the pull request with **Create a merge commit**.
 4. Tag the merge commit and push the tag:
 

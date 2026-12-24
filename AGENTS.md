@@ -68,9 +68,9 @@ Good: `// pkexec (polkit 128) sets PR_SET_PDEATHSIG to SIGTERM; clear it so gpcl
 
 ## Branches
 
-- Do daily work on `develop`. Base new branches and worktrees on `develop`.
+- Base new branches and worktrees on `develop`. Every change reaches `develop` through a pull request, including release preparation.
 - Pull requests to `develop` must be up to date with it and pass the `portalis` check (fmt, Clippy, tests). They merge by squash or rebase.
-- A release is a pull request from `develop` to `main`. It runs the full CI with the install matrix and merges with a merge commit. Tag the release on that merge commit.
+- `main` only accepts pull requests from `develop`. A release is that pull request. It runs the full CI with the install matrix and merges with a merge commit. Tag the release on that merge commit.
 
 ## Commits
 

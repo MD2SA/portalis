@@ -188,7 +188,7 @@ size of 820x560, and has a left sidebar.
 | General | Desktop preferences and session recovery. |
 | Servers | Saved servers and per-server editing. |
 | Privileges & diagnostics | Passwordless status, old sudo rule removal, logs and config path. |
-| About | Version, links, licences and affiliation. |
+| About | Version, links, licences, affiliation and where to report problems. |
 
 #### General
 
@@ -248,8 +248,12 @@ group or other users.
 
 #### About
 
-Shows the app version, MIT licence, GitHub links, affiliation notice and
-third-party components (GPUI, Inter and Lucide).
+Shows the app version, MIT licence, GitHub links, the privacy policy,
+affiliation notice, third-party components (GPUI, Inter and Lucide) and a
+**Report a problem** section. That section links to GitHub Issues for public bug
+reports and to GitHub Security Advisories for private vulnerability reports. It
+reminds you to copy the error from Connection details and to keep passwords,
+cookies and private portal details out of reports.
 
 ### Logs window
 

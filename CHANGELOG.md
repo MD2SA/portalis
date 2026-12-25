@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A privacy policy covering local data, network requests and removal steps.
+- Links to the privacy policy and GitHub Issues and Security Advisories in Settings › About.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

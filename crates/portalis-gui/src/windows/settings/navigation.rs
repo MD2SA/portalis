@@ -34,7 +34,7 @@ impl SettingsSection {
             Section::General => "Appearance, launch behaviour and session recovery.",
             Section::Servers => "Your saved servers. Open one to edit it.",
             Section::Privileges => "Backend, administrator access, logs and config location.",
-            Section::About => "Version, links and legal notices.",
+            Section::About => "Version, links, legal notices and support.",
         }
     }
 

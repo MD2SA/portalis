@@ -78,5 +78,5 @@ package() {
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
   install -Dm644 crates/portalis-gui/assets/fonts/LICENSE-Inter.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
   install -Dm644 crates/portalis-gui/assets/icons/LICENSE-Lucide.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
-  install -Dm644 README.md docs/gpui.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 README.md docs/gpui.md PRIVACY.md -t "$pkgdir/usr/share/doc/$pkgname/"
 }

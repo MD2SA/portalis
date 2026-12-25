@@ -69,6 +69,7 @@ assets = [
     ["../../packaging/icons/hicolor/512x512/apps/portalis.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
     ["../../README.md", "usr/share/doc/portalis/", "644"],
     ["../../docs/gpui.md", "usr/share/doc/portalis/", "644"],
+    ["../../PRIVACY.md", "usr/share/doc/portalis/", "644"],
     ["assets/fonts/LICENSE-Inter.txt", "usr/share/doc/portalis/", "644"],
     ["assets/icons/LICENSE-Lucide.txt", "usr/share/doc/portalis/", "644"],
 ]
@@ -101,6 +102,7 @@ assets = [
     { source = "assets/icons/LICENSE-Lucide.txt", dest = "/usr/share/licenses/portalis/LICENSE-Lucide.txt", mode = "644", doc = true },
     { source = "../../README.md", dest = "/usr/share/doc/portalis/README.md", mode = "644", doc = true },
     { source = "../../docs/gpui.md", dest = "/usr/share/doc/portalis/gpui.md", mode = "644", doc = true },
+    { source = "../../PRIVACY.md", dest = "/usr/share/doc/portalis/PRIVACY.md", mode = "644", doc = true },
 ]
 
 [package.metadata.generate-rpm.requires]

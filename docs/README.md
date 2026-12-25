@@ -4,6 +4,7 @@
 |---|---|---|
 | [Install](INSTALL.md) | Users | Install and uninstall on every supported distribution, backends and the in-app Install button |
 | [User guide](gpui.md) | Users | Every window and setting, the configuration file and overrides |
+| [Privacy](PRIVACY.md) | Users | What Portalis stores locally, what it sends to GitHub and how to remove it |
 | [Troubleshooting](TROUBLESHOOTING.md) | Users | Common problems, logs and how to report a bug |
 | [Architecture](ARCHITECTURE.md) | Contributors | Crates, connect flow and the helper security model |
 | [Testing](TESTING.md) | Contributors | Test layers, the install matrix and manual checks |

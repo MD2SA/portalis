@@ -1,0 +1,24 @@
+name: Main source
+
+on:
+  pull_request:
+    branches: [main]
+    # "edited" also covers a pull request retargeted to main after its CI passed.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  from-develop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the develop branch of this repository
+        env:
+          SOURCE: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}
+          EXPECTED: ${{ github.repository }}:develop
+        run: |
+          if [ "$SOURCE" != "$EXPECTED" ]; then
+            echo "::error::Pull requests to main must come from $EXPECTED. Open this one against develop."
+            exit 1
+          fi

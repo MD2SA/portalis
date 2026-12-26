@@ -1,0 +1,71 @@
+.lanes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-block: 1.25rem 3rem;
+}
+
+.lanes section {
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.lanes .icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--accent);
+}
+
+.lanes h3 {
+  margin-block: 1rem 0.5rem;
+  font-size: 1.3rem;
+}
+
+.lanes p {
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.page-security #it > h2 + p {
+  margin-top: 0.6rem;
+  color: var(--muted);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 2.5rem;
+  margin-top: 1.5rem;
+}
+
+.facts div {
+  padding-block: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.facts dt {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.facts dt span {
+  display: block;
+  color: var(--ink);
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.facts dd {
+  margin-top: 0.4rem;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+@media (max-width: 48rem) {
+  .lanes,
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

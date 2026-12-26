@@ -63,7 +63,7 @@ bash packaging/test-privilege-setup.sh
 
 The shell scripts touched by packaging are checked with `shellcheck`
 (`packaging/build.sh`, `packaging/test-install.sh`,
-`packaging/tests/gui-smoke.sh`).
+`packaging/test-release-installer.sh`, `packaging/tests/gui-smoke.sh`).
 
 ## Packaging install matrix
 
@@ -85,6 +85,7 @@ packaging/build.sh --no-image build test  # reuse the existing builder image
 packaging/build.sh test --only deb:debian,rpm:fedora,tarball:arch
 packaging/build.sh smoke                  # optional GUI smoke step
 packaging/build.sh smoke --only deb:debian
+packaging/build.sh installer              # run installers/install.sh against the artifacts
 packaging/build.sh arch                   # build/test the Arch PKGBUILD
 ```
 
@@ -95,6 +96,8 @@ Artifacts and results land under `target/`:
   screenshots (`smoke-<label>-wayland.png`).
 - `target/test-logs/<format>-<name>.log` — full output for each install target.
 - `target/smoke-logs/<format>-<name>.log` — full output for each smoke target.
+- `target/installer-logs/<format>-<name>.log` — full output for each release
+  installer target, with a summary in `target/packages/installer-summary.txt`.
 
 A `FAIL` line in the summary includes the target's glibc version and the
 first `FAIL` reason from the script. Targets marked `expected-unsupported`
@@ -159,6 +162,23 @@ lavapipe software Vulkan driver (`mesa-vulkan-drivers`) and then:
 - also attempts an X11 launch under `Xvfb` with `DISPLAY` set. The X11 result
   is informational: a failure prints `WARN` and does not fail the smoke step.
 
+### What `test-release-installer.sh` checks (`build.sh installer`)
+
+Runs `installers/install.sh`, piped into `bash`, against the built artifacts in
+clean containers of Debian, Ubuntu, Fedora, openSUSE, Rocky, Arch and Void. The
+Arch target needs the package from `build.sh arch`.
+
+- With recommended packages off and no driver, the install exits 0 and prints
+  one warning with the commands for that package manager.
+- A dry run and an uninstall print no driver warning.
+- A manifest in a loader directory, the user's XDG directories,
+  `VK_DRIVER_FILES`, `VK_ICD_FILENAMES` or `VK_ADD_DRIVER_FILES` silences the
+  warning. A 32-bit manifest does not, and neither does a system manifest when
+  an override variable points to a missing file.
+- With recommended packages on, `apt`, `dnf` and `zypper` install a Vulkan
+  driver themselves, without the 32-bit one. On Fedora and RHEL the loader
+  recommends the same driver, so the package metadata is checked too.
+
 ### Current matrix status
 
 Filled from a local Podman run (`packaging/build.sh build test` and
@@ -205,7 +225,10 @@ Daily work goes on `develop` and `main` holds released code.
 |---|---|---|
 | `portalis` | pull requests to `develop` or `main`, manual runs | `cargo fmt`, Clippy and tests |
 | `audit` | pull requests to `develop` or `main` | installs `cargo-audit` and runs `cargo audit`. Vulnerabilities fail the job. Unmaintained and yanked crate warnings do not fail it |
-| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix, the release installer tests and the smoke test, and uploads logs and screenshots |
+
+`.github/workflows/main-source.yml` runs `from-develop` on pull requests to
+`main`. It fails unless they come from the `develop` branch of this repository.
 
 The workflow actions are pinned to full commit SHAs. Dependabot checks GitHub
 Actions and Cargo dependencies weekly against `develop` with Conventional
@@ -218,15 +241,15 @@ Repository rulesets:
 
 | Ref | Protection |
 |---|---|
-| `develop` | no deletion or force push, linear history. Pull requests need an up-to-date branch and a passing `portalis` check. The owner can push directly. |
-| `main` | no deletion or force push. Changes only arrive through a pull request with passing `portalis` and `packages` checks, merged with a merge commit. |
+| `develop` | no deletion or force push, linear history. Pull requests need an up-to-date branch and a passing `portalis` check. Nobody can push directly, including the owner. |
+| `main` | no deletion or force push. Changes only arrive through a pull request with passing `portalis`, `packages` and `from-develop` checks, merged with a merge commit. |
 | `v*` tags | cannot be moved or deleted |
 
 ## Real gpclient end-to-end tests
 
 `packaging/tests/e2e/run.sh` runs the real `gpclient` binary from the Arch
 `extra` package and the latest upstream `.deb` on Ubuntu 24.04 inside
-rootless containers. Both variants print the detected `gpclient` version. The
+rootless containers. Every variant prints the detected `gpclient` version. The
 test binary uses the public `portalis-core` API the same way the GUI worker
 does. It starts `packaging/tests/e2e/fake_gp_server.py` from scratch inside the
 container and trusts a throwaway CA created at container start.
@@ -254,6 +277,26 @@ The scenarios cover:
   `gpclient` finishes logout, DNS restore and route cleanup before the 5 second
   kill delay in `crates/portalis-helper/src/process.rs`.
 
+- browser sign-in through the portal and directly on a gateway. The real
+  `gpauth` opens `fake_browser.py`, which signs in on a fake login page and
+  returns the result through the `globalprotectcallback` link and its desktop
+  handler. A refused login is classified as `SignInRejected`, and cancelling
+  while the page is open leaves no `gpauth` behind.
+
+The `gui` variant opens the real app window on a virtual X11 display (Xvfb with
+Mesa's software Vulkan driver). `gui/scenarios.py` finds controls by their
+accessible names and uses the mouse and keyboard:
+
+- first use: type a server address, connect, sign in with the browser, reach
+  **Connected** and disconnect;
+- a wrong password, then **Retry** with the right one, connect and disconnect,
+  with no password in the config or app output;
+- Settings › Servers: add an organisation, edit and save it, close the message,
+  then delete the only server. The deletion runs in a 640 px wide window and
+  fails when a control is cut off at the sides.
+
+A failed scenario saves a screenshot next to its log.
+
 The test runs as an unprivileged container user with passwordless `sudo`.
 The helper scenario starts the real helper through `sudo` with `PKEXEC_UID`
 set to the test user. Minimal containers have no polkit daemon, so the
@@ -266,9 +309,10 @@ Run it locally with Podman or Docker:
 packaging/tests/e2e/run.sh
 packaging/tests/e2e/run.sh --variant arch-extra
 packaging/tests/e2e/run.sh --variant ubuntu-deb --no-build
+packaging/tests/e2e/run.sh --variant gui
 ```
 
-`.github/workflows/compat.yml` runs both variants weekly, by manual dispatch
+`.github/workflows/compat.yml` runs all variants weekly, by manual dispatch
 and on pull requests to `main`, and uploads logs when a variant fails.
 
 ### Not covered by the container test
@@ -276,8 +320,7 @@ and on pull requests to `main`, and uploads logs when a variant fails.
 These need a real desktop, real network path, real identity provider or real
 vendor deployment, so the fake server does not cover them:
 
-- browser SSO with a real identity provider, MFA, SAML redirects and callback
-  handling;
+- browser SSO with a real identity provider, MFA and client certificates;
 - sleep and resume with an active tunnel;
 - Wi-Fi to Ethernet changes, roaming and reconnects;
 - the official `globalprotect` CLI backend and its service integration;

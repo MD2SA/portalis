@@ -22,7 +22,8 @@ Runtime requirements (not installed by this script)
   - x86_64 Linux with glibc 2.34 or newer (Debian 12, Ubuntu 22.04, RHEL/Rocky 9,
     Fedora, openSUSE Tumbleweed/Leap 16, Arch, or newer)
   - libxcb, libxkbcommon, libxkbcommon-x11, libwayland-client, the Vulkan loader
-    (libvulkan.so.1) and a Vulkan driver for your GPU
+    (libvulkan.so.1) and a Vulkan driver for your GPU (install.sh warns when
+    none is installed)
   - a Wayland or X11 session
   - pkexec/polkit for passwordless connect (system install only). Without
     polkit or outside an active local desktop session, Portalis falls back to

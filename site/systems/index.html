@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Systems that run Portalis</title>
+  <meta name="description" content="Which Linux distributions Portalis is tested on, how to get a backend there, and what does not work.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Systems that run Portalis">
+  <meta property="og:description" content="Which Linux distributions Portalis is tested on, how to get a backend there, and what does not work.">
+  <meta property="og:url" content="https://md2sa.github.io/portalis/systems/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="../assets/img/portalis.png">
+  <link rel="preload" href="../assets/fonts/inter-variable-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/tables.css">
+  <link rel="stylesheet" href="../css/systems.css">
+  <script src="../js/saved-theme.js"></script>
+  <script type="module" src="../js/theme.js"></script>
+  <script type="module" src="../js/navigation.js"></script>
+  <script type="module" src="../js/search.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="sidebar">
+    <a class="brand" href="../"><img src="../assets/img/portalis.png" width="32" height="32" alt="">Portalis</a>
+    <button type="button" class="search-button" aria-keyshortcuts="Control+K"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-search"/></svg>Search<kbd>Ctrl K</kbd></button>
+    <button type="button" class="menu-button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <div class="nav" id="nav">
+      <nav aria-label="Main">
+        <p>Get started</p>
+        <ul>
+          <li><a href="../">Overview</a></li>
+          <li><a href="../install/">Install</a></li>
+          <li><a href="../systems/" aria-current="page">Supported systems</a></li>
+        </ul>
+        <p>Learn more</p>
+        <ul>
+          <li><a href="../compare/">Compare the options</a></li>
+          <li><a href="../security/">Security and privacy</a></li>
+          <li><a href="../help/">Help</a></li>
+        </ul>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/MD2SA/portalis">GitHub</a></li>
+          <li><a href="https://github.com/MD2SA/portalis/releases">Releases</a></li>
+          <li><a class="star" href="https://github.com/MD2SA/portalis">Star on GitHub<svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-star"/></svg></a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme" aria-label="Switch theme"><svg class="icon sun" aria-hidden="true"><use href="../assets/icons.svg#i-sun"/></svg><span aria-hidden="true">/</span><svg class="icon moon" aria-hidden="true"><use href="../assets/icons.svg#i-moon"/></svg></button>
+    </div>
+  </div>
+  <div class="page">
+    <main id="main" tabindex="-1">
+      <header class="page-head">
+        <p class="eyebrow">Get started</p>
+        <h1>Does it work on my system?</h1>
+        <p>Yes, on almost any modern Linux PC. Find yours below.</p>
+      </header>
+      <div class="content">
+        <table class="systems" id="list" role="table">
+          <caption class="sr-only">Tested versions and how to get the free backend on each system</caption>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">System</th>
+              <th role="columnheader" scope="col">Tested versions</th>
+              <th role="columnheader" scope="col">Free backend</th>
+              <th role="columnheader" scope="col"><span class="sr-only">Steps</span></th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-ubuntu"/></svg>Ubuntu</th>
+              <td role="cell" data-col="Tested versions">22.04, 24.04, 26.04</td>
+              <td role="cell" data-col="Free backend">Install in the app</td>
+              <td role="cell" class="go"><a href="../install/?system=ubuntu">Install<span class="sr-only"> on Ubuntu</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-mint"/></svg>Linux Mint</th>
+              <td role="cell" data-col="Tested versions">22, through its Ubuntu 24.04 base</td>
+              <td role="cell" data-col="Free backend">Install in the app</td>
+              <td role="cell" class="go"><a href="../install/?system=mint">Install<span class="sr-only"> on Linux Mint</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-debian"/></svg>Debian</th>
+              <td role="cell" data-col="Tested versions">12, 13, testing</td>
+              <td role="cell" data-col="Free backend">Download it</td>
+              <td role="cell" class="go"><a href="../install/?system=debian">Install<span class="sr-only"> on Debian</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-fedora"/></svg>Fedora</th>
+              <td role="cell" data-col="Tested versions">44, 45</td>
+              <td role="cell" data-col="Free backend">Install in the app</td>
+              <td role="cell" class="go"><a href="../install/?system=fedora">Install<span class="sr-only"> on Fedora</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-rocky"/></svg>RHEL and Rocky</th>
+              <td role="cell" data-col="Tested versions">Rocky 9, 10</td>
+              <td role="cell" data-col="Free backend">Download it</td>
+              <td role="cell" class="go"><a href="../install/?system=rocky">Install<span class="sr-only"> on RHEL and Rocky</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-opensuse"/></svg>openSUSE</th>
+              <td role="cell" data-col="Tested versions">Leap 16, Tumbleweed</td>
+              <td role="cell" data-col="Free backend">Download it</td>
+              <td role="cell" class="go"><a href="../install/?system=opensuse">Install<span class="sr-only"> on openSUSE</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-arch"/></svg>Arch Linux</th>
+              <td role="cell" data-col="Tested versions">Current release</td>
+              <td role="cell" data-col="Free backend">Install in the app</td>
+              <td role="cell" class="go"><a href="../install/?system=arch">Install<span class="sr-only"> on Arch Linux</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-void"/></svg>Void Linux</th>
+              <td role="cell" data-col="Tested versions">glibc version</td>
+              <td role="cell" data-col="Free backend">Download it</td>
+              <td role="cell" class="go"><a href="../install/?system=void">Install<span class="sr-only"> on Void Linux</span></a></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row"><svg aria-hidden="true"><use href="../assets/icons.svg#i-other"/></svg>Other systems</th>
+              <td role="cell" data-col="Tested versions">Not tested, but should work with glibc 2.34 or newer</td>
+              <td role="cell" data-col="Free backend">Download it</td>
+              <td role="cell" class="go"><a href="../install/?system=other">Install<span class="sr-only"> on Other systems</span></a></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="hint">Tested means that Portalis installs, starts and uninstalls on a clean copy of that system. The tests do not connect to a real organisation's VPN. <a href="https://github.com/MD2SA/portalis/blob/develop/docs/TESTING.md">Test details</a></p>
+        <div class="notes">
+          <section id="not">
+            <h2>What you need</h2>
+            <div class="fit">
+              <div>
+                <h3>Works</h3>
+                <ul>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg><span>An Intel or AMD computer, 64-bit</span></li>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg><span>A Linux system with glibc 2.34 or newer. To see yours, run <code>ldd --version</code></span></li>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg><span>A Vulkan graphics driver. Most desktops <a href="../help/#blank">already have one</a></span></li>
+                </ul>
+              </div>
+              <div class="bad">
+                <h3>Does not work</h3>
+                <ul>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg><span>ARM computers, such as a Raspberry Pi or a Mac with an M chip</span></li>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg><span>Older systems, such as Ubuntu 20.04 and Debian 11</span></li>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg><span>Alpine and other musl systems</span></li>
+                  <li><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg><span>Windows, macOS and phones</span></li>
+                </ul>
+              </div>
+            </div>
+          </section>
+          <section id="official-tests">
+            <h2>Compared with the official app</h2>
+            <p>The official app has a window version and a terminal version. We installed both, version 6.3.3, on clean copies of ten systems.</p>
+            <table class="systems plain-rows" role="table">
+              <caption class="sr-only">Portalis and the official app on ten systems</caption>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">System</th>
+                  <th role="columnheader" scope="col">Portalis</th>
+                  <th role="columnheader" scope="col">Official window</th>
+                  <th role="columnheader" scope="col">Official terminal</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                <tr role="row">
+                  <th role="rowheader" scope="row">Ubuntu 24.04</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Ubuntu 26.04</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="no"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg>Does not work</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Debian 12</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Debian 13</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="no"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg>Does not work</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Fedora 44</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Fedora 45</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="part">After extra steps</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Rocky 9</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="part">After extra steps</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">Rocky 10</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="no"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg>Does not work</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">openSUSE Leap 16</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="no"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg>Does not work</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Manual install</span></td>
+                </tr>
+                <tr role="row">
+                  <th role="rowheader" scope="row">openSUSE Tumbleweed</th>
+                  <td role="cell" data-col="Portalis"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Works</span></td>
+                  <td role="cell" data-col="Official window"><span class="no"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-x"/></svg>Does not work</span></td>
+                  <td role="cell" data-col="Official terminal"><span class="yes"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-check"/></svg>Manual install</span></td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="hint">Works means that it installs and starts. We tested the official app on 25 December 2026 and did not sign in to a VPN. Portalis can use the terminal version as its backend, but this test did not cover the two together.</p>
+          </section>
+          <section id="vendor-list">
+            <h2>What the vendor supports</h2>
+            <p>Palo Alto Networks lists only these systems for version 6.3 of its app, and supports the window only on GNOME with X11:</p>
+            <ul>
+              <li><strong>Ubuntu:</strong> 20.04, 22.04, 24.04</li>
+              <li><strong>Fedora:</strong> 41, 42</li>
+              <li><strong>RHEL and Rocky:</strong> RHEL 8.10, RHEL 9.4, Rocky 9.5</li>
+            </ul>
+            <p>The app may still run on other systems, without support. The list is from the <a href="https://docs.paloaltonetworks.com/compatibility-matrix/reference/globalprotect/where-can-i-install-the-globalprotect-app">vendor's compatibility page</a> on 25 December 2026.</p>
+          </section>
+        </div>
+      </div>
+      <nav class="pager" aria-label="Previous and next page"><a href="../install/"><span>Previous</span>Install</a> <a class="next" href="../compare/"><span>Next</span>Compare the options</a></nav>
+    </main>
+    <nav class="toc" aria-labelledby="toc-title">
+      <p id="toc-title">On this page</p>
+      <ul>
+        <li><a href="#list">Tested systems</a></li>
+        <li><a href="#not">What you need</a></li>
+        <li><a href="#official-tests">Compared with the official app</a></li>
+        <li><a href="#vendor-list">What the vendor supports</a></li>
+      </ul>
+      <a class="edit" href="https://github.com/MD2SA/portalis/edit/develop/site/systems/index.html">Edit this page on GitHub</a>
+    </nav>
+    <footer class="site-footer">
+      <nav aria-label="Footer"><a href="https://github.com/MD2SA/portalis/blob/develop/CHANGELOG.md">Changelog</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/INSTALL.md">Install guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md">User guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/SECURITY.md">Security policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md">Privacy policy</a> <a href="https://github.com/MD2SA/portalis/issues">Issues</a> <a href="https://github.com/MD2SA/portalis/blob/develop/LICENSE">MIT licence</a></nav>
+      <p>Unofficial project, not affiliated with Palo Alto Networks.</p>
+    </footer>
+  </div>
+</body>
+</html>

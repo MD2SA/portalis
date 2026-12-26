@@ -23,12 +23,12 @@ ksni = { version = "0.3.9", default-features = false, features = ["async-io", "b
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 # Settings portal (`org.freedesktop.appearance color-scheme`).
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
-dirs = "5"
+dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
-toml = "0.8"
+toml = "1.2"
 zeroize = "1"
 
 # Distribution packaging metadata (cargo-deb / cargo-generate-rpm). Built by
@@ -37,7 +37,7 @@ zeroize = "1"
 [package.metadata.deb]
 name = "portalis"
 maintainer = "MD2SA <https://github.com/MD2SA>"
-copyright = "Portalis contributors"
+copyright = "2026 Manuel Albuquerque (MD2SA) and Portalis contributors"
 license-file = ["../../LICENSE", "0"]
 extended-description = """\
 Unofficial GlobalProtect VPN desktop client for Linux, written in Rust with \
@@ -69,6 +69,7 @@ assets = [
     ["../../packaging/icons/hicolor/512x512/apps/portalis.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
     ["../../README.md", "usr/share/doc/portalis/", "644"],
     ["../../docs/gpui.md", "usr/share/doc/portalis/", "644"],
+    ["../../PRIVACY.md", "usr/share/doc/portalis/", "644"],
     ["assets/fonts/LICENSE-Inter.txt", "usr/share/doc/portalis/", "644"],
     ["assets/icons/LICENSE-Lucide.txt", "usr/share/doc/portalis/", "644"],
 ]
@@ -101,6 +102,7 @@ assets = [
     { source = "assets/icons/LICENSE-Lucide.txt", dest = "/usr/share/licenses/portalis/LICENSE-Lucide.txt", mode = "644", doc = true },
     { source = "../../README.md", dest = "/usr/share/doc/portalis/README.md", mode = "644", doc = true },
     { source = "../../docs/gpui.md", dest = "/usr/share/doc/portalis/gpui.md", mode = "644", doc = true },
+    { source = "../../PRIVACY.md", dest = "/usr/share/doc/portalis/PRIVACY.md", mode = "644", doc = true },
 ]
 
 [package.metadata.generate-rpm.requires]
@@ -114,6 +116,13 @@ doas = "*"
 fontconfig = "*"
 curl = "*"
 "/usr/bin/gdbus" = "*"
+# dnf and zypper skip recommended names the distribution lacks.
+# Without (x86-64), dnf on RHEL 9 installs the i686 driver as well.
+"mesa-vulkan-drivers(x86-64)" = "*"
+libvulkan_intel = "*"
+libvulkan_radeon = "*"
+libvulkan_nouveau = "*"
+libvulkan_lvp = "*"
 
 [lints]
 workspace = true

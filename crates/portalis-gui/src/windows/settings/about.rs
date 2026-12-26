@@ -2,6 +2,10 @@ use super::*;
 use crate::desktop::update_check::{CheckResult, ReleaseInfo};
 use crate::desktop::update_install::State as UpdateState;
 
+const ISSUES_URL: &str = "https://github.com/MD2SA/portalis/issues/new/choose";
+const PRIVACY_URL: &str = "https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md";
+const SECURITY_ADVISORY_URL: &str = "https://github.com/MD2SA/portalis/security/advisories/new";
+
 fn update_install_button(
     id: &'static str,
     label: String,
@@ -138,6 +142,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(ui::PAGE_GAP))
             .child(identity_section(cx))
+            .child(report_section(cx))
             .child(built_with_section())
     }
 }
@@ -221,6 +226,20 @@ fn identity_section(cx: &mut Context<SettingsView>) -> Div {
             )
             .into_any_element(),
             ui::setting_row(
+                "Privacy",
+                "What Portalis stores locally and what it sends to GitHub.",
+                ui::link_button(
+                    "about-privacy",
+                    "icons/external-link.svg",
+                    "Privacy policy",
+                    cx.listener(|_, _, _, cx| {
+                        cx.open_url(PRIVACY_URL);
+                    }),
+                ),
+                false,
+            )
+            .into_any_element(),
+            ui::setting_row(
                 "Repository",
                 "Source, releases and the issue tracker.",
                 ui::link_button(
@@ -259,6 +278,43 @@ fn identity_section(cx: &mut Context<SettingsView>) -> Div {
                 "Affiliation",
                 "Unofficial project, not endorsed by Palo Alto Networks.",
                 ui::read_only_value("Community project", 140.0),
+                true,
+            )
+            .into_any_element(),
+        ],
+    )
+}
+
+fn report_section(cx: &mut Context<SettingsView>) -> Div {
+    ui::section(
+        "Report a problem",
+        "If an error occurs, report it through GitHub.",
+        vec![
+            ui::setting_row(
+                "Bugs and errors",
+                "Open a GitHub issue with the error from Connection details. Include your distribution, desktop and backend. Keep passwords, cookies and private portal details out.",
+                ui::link_button(
+                    "about-report-issue",
+                    "icons/external-link.svg",
+                    "New issue",
+                    cx.listener(|_, _, _, cx| {
+                        cx.open_url(ISSUES_URL);
+                    }),
+                ),
+                false,
+            )
+            .into_any_element(),
+            ui::setting_row(
+                "Security issue",
+                "Report vulnerabilities privately through GitHub Security Advisories. Do not open a public issue.",
+                ui::link_button(
+                    "about-report-security",
+                    "icons/external-link.svg",
+                    "Report privately",
+                    cx.listener(|_, _, _, cx| {
+                        cx.open_url(SECURITY_ADVISORY_URL);
+                    }),
+                ),
                 true,
             )
             .into_any_element(),

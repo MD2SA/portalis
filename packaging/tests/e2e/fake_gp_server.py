@@ -2,6 +2,7 @@
 """Minimal fake GlobalProtect portal and gateway for Portalis end-to-end tests."""
 
 import argparse
+import base64
 import json
 import os
 import secrets
@@ -11,7 +12,7 @@ import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 USERNAME = "portalis-e2e"
 PASSWORD = "portalis-e2e-pass"
@@ -20,14 +21,18 @@ CLIENT_NETMASK = "255.255.255.0"
 FAKE_DNS = "10.99.0.53"
 FAKE_DOMAIN = "portalis.test"
 FAKE_ROUTE = "10.99.0.0/24"
+LOGIN_PATH = "/idp/login"
 TUNNEL_PATH = "/ssl-tunnel-connect.sslvpn"
 PACKET_MAGIC = b"\x1a\x2b\x3c\x4d"
 DPD_RESPONSE = PACKET_MAGIC + b"\x00" * 12
 
 
 class ServerState:
-    def __init__(self, log_path, host):
+    def __init__(self, log_path, host, sign_in, idp):
         self.log_path = log_path
+        self.sign_in = sign_in
+        self.idp = idp
+        self.prelogin_cookies = set()
         self.host = host
         self.lock = threading.Lock()
         self.requests = []
@@ -87,6 +92,16 @@ class ServerState:
         with self.lock:
             return bool(cookie) and cookie in self.portal_cookies
 
+    def new_prelogin_cookie(self):
+        cookie = secrets.token_hex(16)
+        with self.lock:
+            self.prelogin_cookies.add(cookie)
+        return cookie
+
+    def valid_prelogin_cookie(self, cookie):
+        with self.lock:
+            return bool(cookie) and cookie in self.prelogin_cookies
+
     def new_auth_cookie(self):
         cookie = secrets.token_hex(16)
         with self.lock:
@@ -137,12 +152,16 @@ def credentials_valid(state, form):
     portal_cookie = first(form, "portal-userauthcookie")
     if user != USERNAME:
         return False
-    if password == PASSWORD:
+    if state.valid_portal_cookie(portal_cookie):
         return True
-    return state.valid_portal_cookie(portal_cookie)
+    if state.sign_in == "browser":
+        return state.valid_prelogin_cookie(first(form, "prelogin-cookie"))
+    return password == PASSWORD
 
 
-def prelogin_xml():
+def prelogin_xml(state, host, is_gateway):
+    if state.sign_in == "browser":
+        return browser_prelogin_xml(host, is_gateway)
     return (
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
         "<prelogin-response>"
@@ -155,6 +174,58 @@ def prelogin_xml():
         "<panos-version>1</panos-version>"
         "</prelogin-response>"
     )
+
+
+def browser_prelogin_xml(host, is_gateway):
+    """Portals redirect to the identity provider and gateways post a form, to cover both bindings."""
+    login_url = f"https://{host}{LOGIN_PATH}"
+    if is_gateway:
+        method = "POST"
+        request = (
+            f"<html><body onload=\"document.forms[0].submit()\"><form method=\"post\" action={quoteattr(login_url)}>"
+            "<input type=\"hidden\" name=\"SAMLRequest\" value=\"fake\"/></form></body></html>"
+        )
+    else:
+        method = "REDIRECT"
+        request = f"{login_url}?SAMLRequest=fake"
+    encoded = base64.b64encode(request.encode("utf-8")).decode("ascii")
+    return (
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<prelogin-response>"
+        "<status>Success</status>"
+        "<msg></msg>"
+        "<saml-auth-status>0</saml-auth-status>"
+        f"<saml-auth-method>{method}</saml-auth-method>"
+        "<saml-request-timeout>600</saml-request-timeout>"
+        "<saml-request-id>0</saml-request-id>"
+        f"<saml-request>{encoded}</saml-request>"
+        "<saml-default-browser>yes</saml-default-browser>"
+        "<region>US</region>"
+        "</prelogin-response>"
+    )
+
+
+def login_page():
+    return (
+        "<html><body><form method=\"post\" action=\"/idp/login\">"
+        "<input type=\"text\" name=\"username\"/>"
+        "<input type=\"password\" name=\"password\"/>"
+        "</form></body></html>"
+    )
+
+
+def callback_page(prelogin_cookie):
+    """An empty cookie reports a sign-in that the identity provider refused."""
+    if prelogin_cookie:
+        result = (
+            "<saml-auth-status>1</saml-auth-status>"
+            f"<prelogin-cookie>{prelogin_cookie}</prelogin-cookie>"
+            f"<saml-username>{USERNAME}</saml-username>"
+        )
+    else:
+        result = "<saml-auth-status>-1</saml-auth-status>"
+    encoded = base64.b64encode(f"<html>{result}</html>".encode("utf-8")).decode("ascii")
+    return f"<html><body><a href=\"globalprotectcallback:{encoded}\">Continue</a></body></html>"
 
 
 def portal_config_xml(state, host, portal_cookie, prelogon_cookie):
@@ -290,6 +361,29 @@ class FakeGPHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
         self.wfile.flush()
 
+    def send_html(self, status, body):
+        payload = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+        self.wfile.flush()
+
+    def handle_login(self, form):
+        if "username" not in form:
+            self.state.record_request("POST", LOGIN_PATH, "idp_page", "ok", 200)
+            self.send_html(200, login_page())
+            return
+        accepted = (
+            self.state.idp == "accept"
+            and first(form, "username") == USERNAME
+            and first(form, "password") == PASSWORD
+        )
+        outcome = "ok" if accepted else "rejected_credentials"
+        self.state.record_request("POST", LOGIN_PATH, "idp_login", outcome, 200)
+        self.send_html(200, callback_page(self.state.new_prelogin_cookie() if accepted else ""))
+
     def reject_credentials(self, endpoint, path):
         self.state.record_request("POST", path, endpoint, "rejected_credentials", 403)
         body = "<response status=\"error\"><error>Invalid username or password</error></response>"
@@ -308,8 +402,13 @@ class FakeGPHandler(BaseHTTPRequestHandler):
             return
         if path in ("/global-protect/prelogin.esp", "/ssl-vpn/prelogin.esp"):
             endpoint = "portal_prelogin" if path.startswith("/global-protect") else "gateway_prelogin"
+            host = self.headers.get("Host") or self.server.host
             self.state.record_request("GET", path, endpoint, "ok", 200)
-            self.send_xml(200, prelogin_xml())
+            self.send_xml(200, prelogin_xml(self.state, host, endpoint == "gateway_prelogin"))
+            return
+        if path == LOGIN_PATH:
+            self.state.record_request("GET", path, "idp_page", "ok", 200)
+            self.send_html(200, login_page())
             return
         self.state.record_request("GET", path, "unknown", "not_found", 404)
         self.send_xml(404, "<response status=\"error\"><error>Not found</error></response>")
@@ -322,11 +421,14 @@ class FakeGPHandler(BaseHTTPRequestHandler):
         host = self.headers.get("Host") or self.server.host
         if path == "/global-protect/prelogin.esp":
             self.state.record_request("POST", path, "portal_prelogin", "ok", 200)
-            self.send_xml(200, prelogin_xml())
+            self.send_xml(200, prelogin_xml(self.state, host, False))
             return
         if path == "/ssl-vpn/prelogin.esp":
             self.state.record_request("POST", path, "gateway_prelogin", "ok", 200)
-            self.send_xml(200, prelogin_xml())
+            self.send_xml(200, prelogin_xml(self.state, host, True))
+            return
+        if path == LOGIN_PATH:
+            self.handle_login(form)
             return
         if path == "/global-protect/getconfig.esp":
             if not credentials_valid(self.state, form):
@@ -465,12 +567,14 @@ def main():
     parser.add_argument("--log", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--sign-in", choices=("password", "browser"), default="password")
+    parser.add_argument("--idp", choices=("accept", "reject"), default="accept")
     args = parser.parse_args()
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.key)
     host = args.host
-    state = ServerState(args.log, host)
+    state = ServerState(args.log, host, args.sign_in, args.idp)
     server = FakeGPServer((host, args.port), state, context)
     server.host = f"{host}:{server.server_address[1]}"
     print(server.server_address[1], flush=True)

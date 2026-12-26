@@ -1,6 +1,9 @@
 #[path = "gpclient_e2e/support.rs"]
 mod support;
 
+#[path = "gpclient_e2e/browser_sign_in.rs"]
+mod browser_sign_in;
+
 use portalis_core::config::{ClientOs, ConnectMode, ConnectTarget};
 use portalis_core::failure::FailureKind;
 use portalis_core::helper::{encode_hex, ConnectRequest};

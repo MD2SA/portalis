@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Read the help page
+    url: https://md2sa.github.io/portalis/help/
+    about: Find answers to common problems and questions.
   - name: Report a security vulnerability
     url: https://github.com/MD2SA/portalis/security/advisories/new
     about: Report a vulnerability privately. Do not open a public issue.

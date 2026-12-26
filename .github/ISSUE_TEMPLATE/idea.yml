@@ -1,0 +1,19 @@
+name: Suggest an idea
+description: Suggest a new feature or an improvement.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe the need or the problem first.
+      placeholder: I switch between two VPNs every day and it takes too many clicks.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you think Portalis could help. Leave empty if you are not sure.
+    validations:
+      required: false

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compare Portalis, the official app and gpclient</title>
+  <meta name="description" content="Three ways to use a GlobalProtect VPN on Linux, side by side.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Compare Portalis, the official app and gpclient">
+  <meta property="og:description" content="Three ways to use a GlobalProtect VPN on Linux, side by side.">
+  <meta property="og:url" content="https://md2sa.github.io/portalis/compare/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="../assets/img/portalis.png">
+  <link rel="preload" href="../assets/fonts/inter-variable-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/tables.css">
+  <link rel="stylesheet" href="../css/compare.css">
+  <script src="../js/saved-theme.js"></script>
+  <script type="module" src="../js/theme.js"></script>
+  <script type="module" src="../js/navigation.js"></script>
+  <script type="module" src="../js/search.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="sidebar">
+    <a class="brand" href="../"><img src="../assets/img/portalis.png" width="32" height="32" alt="">Portalis</a>
+    <button type="button" class="search-button" aria-keyshortcuts="Control+K"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-search"/></svg>Search<kbd>Ctrl K</kbd></button>
+    <button type="button" class="menu-button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <div class="nav" id="nav">
+      <nav aria-label="Main">
+        <p>Get started</p>
+        <ul>
+          <li><a href="../">Overview</a></li>
+          <li><a href="../install/">Install</a></li>
+          <li><a href="../systems/">Supported systems</a></li>
+        </ul>
+        <p>Learn more</p>
+        <ul>
+          <li><a href="../compare/" aria-current="page">Compare the options</a></li>
+          <li><a href="../security/">Security and privacy</a></li>
+          <li><a href="../help/">Help</a></li>
+        </ul>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/MD2SA/portalis">GitHub</a></li>
+          <li><a href="https://github.com/MD2SA/portalis/releases">Releases</a></li>
+          <li><a class="star" href="https://github.com/MD2SA/portalis">Star on GitHub<svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-star"/></svg></a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme" aria-label="Switch theme"><svg class="icon sun" aria-hidden="true"><use href="../assets/icons.svg#i-sun"/></svg><span aria-hidden="true">/</span><svg class="icon moon" aria-hidden="true"><use href="../assets/icons.svg#i-moon"/></svg></button>
+    </div>
+  </div>
+  <div class="page wide">
+    <main id="main" tabindex="-1">
+      <header class="page-head">
+        <p class="eyebrow">Learn more</p>
+        <h1>Three ways to use GlobalProtect on Linux</h1>
+        <p>All three connect you to the same VPN. The difference is how much work it takes.</p>
+      </header>
+      <div class="content">
+        <table class="compare" role="table">
+          <caption class="sr-only">Official GlobalProtect app, gpclient and Portalis compared</caption>
+          <thead role="rowgroup">
+            <tr role="row">
+              <td role="cell"></td>
+              <th role="columnheader" scope="col">Official app</th>
+              <th role="columnheader" scope="col">gpclient in a terminal</th>
+              <th role="columnheader" scope="col">Portalis</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr role="row" class="best">
+              <th role="rowheader" scope="row">Best when</th>
+              <td role="cell" data-col="Official app">Your organisation requires it, and your system is one of <a href="../systems/#vendor-list">the few it supports</a>.</td>
+              <td role="cell" data-col="gpclient in a terminal">You work over SSH, write scripts, or use ARM or Alpine Linux.</td>
+              <td role="cell" data-col="Portalis">You want to click once and get connected, with a polished, free app that runs on almost any modern Linux PC.</td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">How you use it</th>
+              <td role="cell" data-col="Official app">A window on some systems, and terminal commands on the others.</td>
+              <td role="cell" data-col="gpclient in a terminal">Terminal commands only</td>
+              <td role="cell" data-col="Portalis">One Connect button, saved servers, a tray icon and clear error messages.</td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">Where it runs</th>
+              <td role="cell" data-col="Official app">Its window opened on 5 of the 10 systems <a href="../systems/#official-tests">we tried</a>.</td>
+              <td role="cell" data-col="gpclient in a terminal">The widest choice, including ARM and Alpine</td>
+              <td role="cell" data-col="Portalis">All 10 of those systems, plus Arch and Void</td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">Admin password</th>
+              <td role="cell" data-col="Official app">Only to install</td>
+              <td role="cell" data-col="gpclient in a terminal">Every time you connect, through <code>sudo</code></td>
+              <td role="cell" data-col="Portalis">Only to install</td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">Price and licence</th>
+              <td role="cell" data-col="Official app">Proprietary. You can only get it from your organisation.</td>
+              <td role="cell" data-col="gpclient in a terminal">Free and open source, GPL-3.0</td>
+              <td role="cell" data-col="Portalis">Free and open source, MIT</td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">Made by</th>
+              <td role="cell" data-col="Official app">Palo Alto Networks</td>
+              <td role="cell" data-col="gpclient in a terminal">The independent globalprotect-openconnect project</td>
+              <td role="cell" data-col="Portalis">Manuel Albuquerque (MD2SA) and Portalis contributors</td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">Who helps you</th>
+              <td role="cell" data-col="Official app">Your IT team and the vendor</td>
+              <td role="cell" data-col="gpclient in a terminal">Its community on GitHub</td>
+              <td role="cell" data-col="Portalis">Its community on GitHub</td>
+            </tr>
+          </tbody>
+        </table>
+        <section class="aside-note" id="gp-connect">
+          <h2>What about GP Connect?</h2>
+          <p><strong>GP Connect is a paid app with a free trial.</strong> It does essentially the same job as Portalis on Linux, and it also runs on Windows and macOS. It comes from the project that makes <code>gpclient</code>, the free backend Portalis uses.</p>
+          <p>Portalis is a separate project and is free. You do not need GP Connect to use it. <a href="https://github.com/yuezk/GlobalProtect-openconnect#readme">Read about GP Connect</a></p>
+        </section>
+      </div>
+      <nav class="pager" aria-label="Previous and next page"><a href="../systems/"><span>Previous</span>Supported systems</a> <a class="next" href="../security/"><span>Next</span>Security and privacy</a></nav>
+    </main>
+    <footer class="site-footer">
+      <nav aria-label="Footer"><a href="https://github.com/MD2SA/portalis/blob/develop/CHANGELOG.md">Changelog</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/INSTALL.md">Install guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md">User guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/SECURITY.md">Security policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md">Privacy policy</a> <a href="https://github.com/MD2SA/portalis/issues">Issues</a> <a href="https://github.com/MD2SA/portalis/blob/develop/LICENSE">MIT licence</a></nav>
+      <p>Unofficial project, not affiliated with Palo Alto Networks.</p>
+    </footer>
+  </div>
+</body>
+</html>

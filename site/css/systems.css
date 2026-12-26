@@ -1,0 +1,140 @@
+.systems tbody th {
+  position: relative;
+  padding-left: 2.5rem;
+  font-size: 1.1rem;
+}
+
+.systems th svg {
+  position: absolute;
+  left: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.systems .go {
+  padding-right: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+.systems td:nth-child(3) {
+  white-space: nowrap;
+}
+
+.fit code {
+  white-space: nowrap;
+}
+
+.plain-rows {
+  margin-top: 1.25rem;
+}
+
+.plain-rows tbody th {
+  padding-left: 0;
+  font-size: 1rem;
+}
+
+.plain-rows th,
+.plain-rows td {
+  padding-block: 0.7rem;
+}
+
+.yes,
+.no {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.yes .icon,
+.no .icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.yes .icon,
+.fit .icon {
+  color: var(--good);
+}
+
+.no .icon,
+.fit .bad .icon {
+  color: var(--bad);
+}
+
+.no,
+.part {
+  color: var(--muted);
+}
+
+.content .hint {
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 0.925rem;
+}
+
+.fit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.fit > div {
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.notes .fit ul {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 0.9rem;
+  padding: 0;
+  list-style: none;
+}
+
+.fit li {
+  display: flex;
+  gap: 0.7rem;
+}
+
+.fit .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 0.2rem;
+}
+
+@media (max-width: 48rem) {
+  .fit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .systems tbody th {
+    padding-left: 2.5rem;
+  }
+
+  .plain-rows tbody th {
+    padding-left: 0;
+  }
+
+  .plain-rows tbody tr {
+    padding-block: 0.9rem;
+  }
+
+  .plain-rows tbody th,
+  .plain-rows tbody td {
+    padding-block: 0.15rem;
+  }
+
+  .systems .go {
+    display: block;
+    text-align: left;
+  }
+
+  .systems td {
+    display: grid;
+    grid-template-columns: 9rem minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+}

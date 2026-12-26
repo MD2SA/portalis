@@ -19,7 +19,7 @@ jobs:
   portalis:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install GPUI system packages
@@ -41,7 +41,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install cargo-audit
@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build tarball, .deb, .rpm (Rocky Linux 9 builder image)
@@ -69,18 +69,23 @@ jobs:
       - name: Install tests across the distribution matrix
         id: matrix
         run: CONTAINER_RUNTIME=docker packaging/build.sh test
+      - name: Release installer and Vulkan driver tests
+        if: always() && steps.build.outcome == 'success'
+        run: CONTAINER_RUNTIME=docker packaging/build.sh installer
       - name: GUI smoke test (headless sway + Mesa lavapipe)
         if: always() && steps.build.outcome == 'success'
         run: CONTAINER_RUNTIME=docker packaging/build.sh smoke
       - name: Upload test summary, logs and screenshots
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-test-results
           path: |
             target/packages/install-summary.txt
             target/packages/smoke-summary.txt
+            target/packages/installer-summary.txt
             target/packages/smoke-*.png
             target/test-logs
             target/smoke-logs
+            target/installer-logs
           if-no-files-found: ignore

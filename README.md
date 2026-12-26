@@ -140,7 +140,7 @@ these distributions:
 |---|---|
 | Debian | 12, 13, testing |
 | Ubuntu | 22.04, 24.04, 26.04 |
-| Linux Mint | 22 |
+| Linux Mint | 22, through its Ubuntu 24.04 base |
 | Fedora | 44, 45 |
 | openSUSE | Leap 16, Tumbleweed |
 | Rocky Linux | 9, 10 |
@@ -171,6 +171,7 @@ Portalis falls back to `sudo` or `doas` and asks for your password. See
 |---|---|
 | [Install](docs/INSTALL.md) | Per-distribution install, uninstall and backends |
 | [User guide](docs/gpui.md) | Every window and setting, configuration file and overrides |
+| [Privacy](PRIVACY.md) | What Portalis stores locally, what it sends to GitHub and how to remove it |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common problems, logs and bug reports |
 | [Architecture](docs/ARCHITECTURE.md) | Crates, connect flow and helper security model |
 | [Testing](docs/TESTING.md) | Test layers, install matrix and manual checks |

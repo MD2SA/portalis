@@ -63,7 +63,7 @@ bash packaging/test-privilege-setup.sh
 
 The shell scripts touched by packaging are checked with `shellcheck`
 (`packaging/build.sh`, `packaging/test-install.sh`,
-`packaging/tests/gui-smoke.sh`).
+`packaging/test-release-installer.sh`, `packaging/tests/gui-smoke.sh`).
 
 ## Packaging install matrix
 
@@ -85,6 +85,7 @@ packaging/build.sh --no-image build test  # reuse the existing builder image
 packaging/build.sh test --only deb:debian,rpm:fedora,tarball:arch
 packaging/build.sh smoke                  # optional GUI smoke step
 packaging/build.sh smoke --only deb:debian
+packaging/build.sh installer              # run installers/install.sh against the artifacts
 packaging/build.sh arch                   # build/test the Arch PKGBUILD
 ```
 
@@ -95,6 +96,8 @@ Artifacts and results land under `target/`:
   screenshots (`smoke-<label>-wayland.png`).
 - `target/test-logs/<format>-<name>.log` — full output for each install target.
 - `target/smoke-logs/<format>-<name>.log` — full output for each smoke target.
+- `target/installer-logs/<format>-<name>.log` — full output for each release
+  installer target, with a summary in `target/packages/installer-summary.txt`.
 
 A `FAIL` line in the summary includes the target's glibc version and the
 first `FAIL` reason from the script. Targets marked `expected-unsupported`
@@ -159,6 +162,23 @@ lavapipe software Vulkan driver (`mesa-vulkan-drivers`) and then:
 - also attempts an X11 launch under `Xvfb` with `DISPLAY` set. The X11 result
   is informational: a failure prints `WARN` and does not fail the smoke step.
 
+### What `test-release-installer.sh` checks (`build.sh installer`)
+
+Runs `installers/install.sh`, piped into `bash`, against the built artifacts in
+clean containers of Debian, Ubuntu, Fedora, openSUSE, Rocky, Arch and Void. The
+Arch target needs the package from `build.sh arch`.
+
+- With recommended packages off and no driver, the install exits 0 and prints
+  one warning with the commands for that package manager.
+- A dry run and an uninstall print no driver warning.
+- A manifest in a loader directory, the user's XDG directories,
+  `VK_DRIVER_FILES`, `VK_ICD_FILENAMES` or `VK_ADD_DRIVER_FILES` silences the
+  warning. A 32-bit manifest does not, and neither does a system manifest when
+  an override variable points to a missing file.
+- With recommended packages on, `apt`, `dnf` and `zypper` install a Vulkan
+  driver themselves, without the 32-bit one. On Fedora and RHEL the loader
+  recommends the same driver, so the package metadata is checked too.
+
 ### Current matrix status
 
 Filled from a local Podman run (`packaging/build.sh build test` and
@@ -205,7 +225,7 @@ Daily work goes on `develop` and `main` holds released code.
 |---|---|---|
 | `portalis` | pull requests to `develop` or `main`, manual runs | `cargo fmt`, Clippy and tests |
 | `audit` | pull requests to `develop` or `main` | installs `cargo-audit` and runs `cargo audit`. Vulnerabilities fail the job. Unmaintained and yanked crate warnings do not fail it |
-| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix and the smoke test, and uploads logs and screenshots |
+| `packages` | pull requests to `main`, manual runs | builds the artifacts in the Rocky Linux 9 and Arch Linux containers, runs the full install matrix, the release installer tests and the smoke test, and uploads logs and screenshots |
 
 `.github/workflows/main-source.yml` runs `from-develop` on pull requests to
 `main`. It fails unless they come from the `develop` branch of this repository.

@@ -69,6 +69,9 @@ jobs:
       - name: Install tests across the distribution matrix
         id: matrix
         run: CONTAINER_RUNTIME=docker packaging/build.sh test
+      - name: Release installer and Vulkan driver tests
+        if: always() && steps.build.outcome == 'success'
+        run: CONTAINER_RUNTIME=docker packaging/build.sh installer
       - name: GUI smoke test (headless sway + Mesa lavapipe)
         if: always() && steps.build.outcome == 'success'
         run: CONTAINER_RUNTIME=docker packaging/build.sh smoke
@@ -80,7 +83,9 @@ jobs:
           path: |
             target/packages/install-summary.txt
             target/packages/smoke-summary.txt
+            target/packages/installer-summary.txt
             target/packages/smoke-*.png
             target/test-logs
             target/smoke-logs
+            target/installer-logs
           if-no-files-found: ignore

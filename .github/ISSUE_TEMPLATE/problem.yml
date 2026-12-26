@@ -1,0 +1,80 @@
+name: Something is not working
+description: Get help with a problem with your VPN, the app or the installation.
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not paste passwords, cookies or real VPN
+        credentials. Logs exported from the app redact secrets, but check them
+        before you post them.
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What is the problem?
+      options:
+        - I cannot sign in or connect to my VPN
+        - The app crashes, freezes or looks wrong
+        - I cannot install or update Portalis
+        - Something else, or I am not sure
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: distribution
+    attributes:
+      label: Linux distribution and desktop
+      description: For example Ubuntu 24.04 with GNOME.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Portalis version
+      description: From Settings › About. Write "not installed" if you could not install it.
+    validations:
+      required: true
+  - type: input
+    id: organisation
+    attributes:
+      label: University or company
+      description: Only for VPN problems. Leave it empty if you prefer not to say.
+      placeholder: Iscte
+    validations:
+      required: false
+  - type: dropdown
+    id: sign_in
+    attributes:
+      label: How do you sign in?
+      description: Only for VPN problems.
+      options:
+        - In the browser (single sign-on)
+        - With a username and password
+        - I do not know
+    validations:
+      required: false
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      description: The tool Portalis uses to connect. Skip this if you are not sure.
+      options:
+        - gpclient (globalprotect-openconnect)
+        - Official GlobalProtect CLI
+        - None installed
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Exported from Settings › Privileges & diagnostics › Open logs.
+      render: text
+    validations:
+      required: false

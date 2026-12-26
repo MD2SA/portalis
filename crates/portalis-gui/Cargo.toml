@@ -116,6 +116,13 @@ doas = "*"
 fontconfig = "*"
 curl = "*"
 "/usr/bin/gdbus" = "*"
+# dnf and zypper skip recommended names the distribution lacks.
+# Without (x86-64), dnf on RHEL 9 installs the i686 driver as well.
+"mesa-vulkan-drivers(x86-64)" = "*"
+libvulkan_intel = "*"
+libvulkan_radeon = "*"
+libvulkan_nouveau = "*"
+libvulkan_lvp = "*"
 
 [lints]
 workspace = true

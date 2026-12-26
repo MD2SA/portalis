@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portalis security and privacy</title>
+  <meta name="description" content="What Portalis stores, what it sends, what runs as root, and facts for IT teams.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Portalis security and privacy">
+  <meta property="og:description" content="What Portalis stores, what it sends, what runs as root, and facts for IT teams.">
+  <meta property="og:url" content="https://md2sa.github.io/portalis/security/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="../assets/img/portalis.png">
+  <link rel="preload" href="../assets/fonts/inter-variable-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/security.css">
+  <script src="../js/saved-theme.js"></script>
+  <script type="module" src="../js/theme.js"></script>
+  <script type="module" src="../js/navigation.js"></script>
+  <script type="module" src="../js/search.js"></script>
+</head>
+<body class="page-security">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="sidebar">
+    <a class="brand" href="../"><img src="../assets/img/portalis.png" width="32" height="32" alt="">Portalis</a>
+    <button type="button" class="search-button" aria-keyshortcuts="Control+K"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-search"/></svg>Search<kbd>Ctrl K</kbd></button>
+    <button type="button" class="menu-button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <div class="nav" id="nav">
+      <nav aria-label="Main">
+        <p>Get started</p>
+        <ul>
+          <li><a href="../">Overview</a></li>
+          <li><a href="../install/">Install</a></li>
+          <li><a href="../systems/">Supported systems</a></li>
+        </ul>
+        <p>Learn more</p>
+        <ul>
+          <li><a href="../compare/">Compare the options</a></li>
+          <li><a href="../security/" aria-current="page">Security and privacy</a></li>
+          <li><a href="../help/">Help</a></li>
+        </ul>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/MD2SA/portalis">GitHub</a></li>
+          <li><a href="https://github.com/MD2SA/portalis/releases">Releases</a></li>
+          <li><a class="star" href="https://github.com/MD2SA/portalis">Star on GitHub<svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-star"/></svg></a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme" aria-label="Switch theme"><svg class="icon sun" aria-hidden="true"><use href="../assets/icons.svg#i-sun"/></svg><span aria-hidden="true">/</span><svg class="icon moon" aria-hidden="true"><use href="../assets/icons.svg#i-moon"/></svg></button>
+    </div>
+  </div>
+  <div class="page">
+    <main id="main" tabindex="-1">
+      <header class="page-head">
+        <p class="eyebrow">Learn more</p>
+        <h1>Your data and your system</h1>
+        <p>Portalis has no accounts, no analytics and no servers of its own. This website has none either. Here is what the app does touch.</p>
+      </header>
+      <div class="content">
+        <h2 id="data">Where your data goes</h2>
+        <div class="lanes">
+          <section>
+            <svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-monitor"/></svg>
+            <h3>Stays on your computer</h3>
+            <p>Server addresses, optional user names, settings and logs, in <code>~/.config/portalis</code> and <code>~/.cache/portalis</code>. Logs can contain host names and user names. Copy and export hide passwords and cookies.</p>
+          </section>
+          <section>
+            <svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-shield-check"/></svg>
+            <h3>Goes to your organisation</h3>
+            <p>Your VPN traffic. It goes through the backend to your organisation. Portalis does not carry it and the project cannot see it.</p>
+          </section>
+          <section>
+            <svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-globe"/></svg>
+            <h3>Goes to GitHub</h3>
+            <p>Portalis asks GitHub once a day if there is a new version. Like any website you visit, GitHub sees your IP address. Portalis sends only its version number. You can turn this off in <strong>Settings › General</strong>. Updates and backends are downloaded only when you ask.</p>
+          </section>
+        </div>
+        <div class="notes">
+          <section id="sign-in">
+            <h2>Your sign-in</h2>
+            <p>With browser sign-in, you type your password on your organisation's page. The free backend then gives Portalis a session cookie. With password sign-in, you type the password in Portalis. Portalis holds these in memory, passes them to the backend and does not write them to its settings. The backends keep their own sign-in files.</p>
+          </section>
+          <section id="root">
+            <h2>Administrator rights</h2>
+            <p>The app window runs as your normal user. Only root can set up a VPN on Linux. The official client brings its own root service for this. The free backend does not, so a small program called <code>portalis-helper</code> <strong>runs as root</strong> to start it. It is limited on purpose:</p>
+            <ul>
+              <li><strong>It does very little.</strong> It starts and stops <code>gpclient</code>, and starts no other program.</li>
+              <li><strong>It trusts nothing it receives.</strong> It checks every request, only runs a <code>gpclient</code> that normal users cannot change, and does not let you stop another user's connection.</li>
+              <li><strong>Automatic tests attack these rules.</strong> They send invalid requests, swapped files and files of other users. <a href="https://github.com/MD2SA/portalis/blob/develop/docs/ARCHITECTURE.md#helper-security-model">Read the security model</a></li>
+            </ul>
+            <p>Installing an update or a backend also needs root, and your system asks for your password.</p>
+          </section>
+        </div>
+      </div>
+      <section class="content" id="it">
+        <h2>For IT teams</h2>
+        <p>Facts to help you decide if you want to mention Portalis as an unofficial alternative.</p>
+        <dl class="facts">
+          <div>
+            <dt>Affiliation<span>None</span></dt>
+            <dd>None with Palo Alto Networks, which owns the GlobalProtect trademark, or with any organisation in the app's address list.</dd>
+          </div>
+          <div>
+            <dt>Licence<span>MIT, public source</span></dt>
+            <dd><a href="https://github.com/MD2SA/portalis/blob/develop/LICENSE">MIT</a>. The source is public. The backends have their own licences.</dd>
+          </div>
+          <div>
+            <dt>Root access<span>Through polkit</span></dt>
+            <dd>The polkit rule lets a user in an active local desktop session start the VPN without a password. Remote sessions need an administrator password. Without polkit, Portalis uses <code>sudo</code> or <code>doas</code>.</dd>
+          </div>
+          <div>
+            <dt>Device checks (HIP)<span>Possible with the free backend</span></dt>
+            <dd>The free backend can send a HIP report or run a custom HIP script. A gateway may still refuse it.</dd>
+          </div>
+          <div>
+            <dt>Certificates<span>Checked by default</span></dt>
+            <dd>They are checked against the system store by default. Users can turn this off for one server, and the app warns them that it is unsafe.</dd>
+          </div>
+          <div>
+            <dt>Downloads<span>SHA-256 checksums</span></dt>
+            <dd>The installer and in-app updates verify SHA-256 checksums. Releases after 0.2.0 also have signed build provenance.</dd>
+          </div>
+          <div>
+            <dt>Test limits<span>No real gateway or MFA</span></dt>
+            <dd>Automated tests use a simulated GlobalProtect server. They do not cover the official client, a real identity provider with MFA, or a real organisation's gateway.</dd>
+          </div>
+          <div>
+            <dt>Support<span>Volunteers, latest release only</span></dt>
+            <dd>Volunteers maintain it. Only the latest release gets security fixes, and no response time is promised.</dd>
+          </div>
+        </dl>
+        <p class="after"><a href="https://github.com/MD2SA/portalis/blob/develop/SECURITY.md">Security policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md">Privacy policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/ARCHITECTURE.md">Architecture and helper security model</a></p>
+      </section>
+      <nav class="pager" aria-label="Previous and next page"><a href="../compare/"><span>Previous</span>Compare the options</a> <a class="next" href="../help/"><span>Next</span>Help</a></nav>
+    </main>
+    <nav class="toc" aria-labelledby="toc-title">
+      <p id="toc-title">On this page</p>
+      <ul>
+        <li><a href="#data">Where your data goes</a></li>
+        <li><a href="#sign-in">Your sign-in</a></li>
+        <li><a href="#root">Administrator rights</a></li>
+        <li><a href="#it">For IT teams</a></li>
+      </ul>
+      <a class="edit" href="https://github.com/MD2SA/portalis/edit/develop/site/security/index.html">Edit this page on GitHub</a>
+    </nav>
+    <footer class="site-footer">
+      <nav aria-label="Footer"><a href="https://github.com/MD2SA/portalis/blob/develop/CHANGELOG.md">Changelog</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/INSTALL.md">Install guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md">User guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/SECURITY.md">Security policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md">Privacy policy</a> <a href="https://github.com/MD2SA/portalis/issues">Issues</a> <a href="https://github.com/MD2SA/portalis/blob/develop/LICENSE">MIT licence</a></nav>
+      <p>Unofficial project, not affiliated with Palo Alto Networks.</p>
+    </footer>
+  </div>
+</body>
+</html>

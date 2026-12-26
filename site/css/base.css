@@ -1,0 +1,168 @@
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../assets/fonts/inter-variable-normal.woff2") format("woff2");
+}
+
+/* Colours follow the app's own theme, crates/portalis-gui/src/components/theme.rs. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #18181b);
+  --tint: light-dark(#f4f4f5, #202024);
+  --raised: light-dark(#ffffff, #2a2a2e);
+  --line: light-dark(#d4d4d8, #3f3f46);
+  --ink: light-dark(#18181b, #f4f4f5);
+  --muted: light-dark(#52525b, #b4b4bd);
+  --accent: light-dark(#2360e8, #7eacff);
+  --brand: light-dark(#2360e8, #1d4ed8);
+  --soft: light-dark(#e6edfd, #1f2c4a);
+  --good: light-dark(#15803d, #22c55e);
+  --bad: light-dark(#c81e1e, #f87171);
+  --radius: 14px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 2rem;
+}
+
+body {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  margin: 0;
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--ink);
+  font: 1rem/1.65 "Inter", "DejaVu Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2rem, 1.6rem + 1.6vw, 2.6rem);
+}
+
+h2 {
+  font-size: 1.55rem;
+}
+
+h3 {
+  font-size: 1.1rem;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+main:focus {
+  outline: none;
+}
+
+:where(p, dd, li) code {
+  padding: 0.12em 0.35em;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+code {
+  font-family: "JetBrains Mono", "CaskaydiaMono Nerd Font", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.icon {
+  flex: none;
+  width: 1.35rem;
+  height: 1.35rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 60rem) {
+  html {
+    scroll-padding-top: 5.5rem;
+  }
+
+  body {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

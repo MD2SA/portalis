@@ -1,0 +1,269 @@
+.picker {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 1.1rem;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 0.4rem 1.4rem rgb(0 0 0 / 0.08);
+  line-height: 1.4;
+}
+
+/* Hides the text that scrolls above the picker. */
+.picker::before {
+  position: absolute;
+  inset: -0.85rem -0.25rem auto;
+  height: 0.8rem;
+  background: var(--bg);
+  content: "";
+}
+
+.picker label {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.choice .icon {
+  position: absolute;
+  left: 0.6rem;
+  width: 1.3rem;
+  height: 1.3rem;
+  pointer-events: none;
+}
+
+.choice .icon:last-child {
+  right: 0.5rem;
+  left: auto;
+  width: 1rem;
+  height: 1rem;
+  color: var(--muted);
+}
+
+.picker select {
+  min-height: 2.6rem;
+  padding: 0.3rem 2rem 0.3rem 2.5rem;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+  font: 600 1rem/1.4 "Inter", sans-serif;
+  cursor: pointer;
+}
+
+.picker select:hover {
+  background: var(--tint);
+}
+
+.picker option {
+  background: var(--raised);
+}
+
+.picker p {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* The sticky picker covers the top of the page. */
+.page-install [id] {
+  scroll-margin-top: 5rem;
+}
+
+.needs {
+  margin-block: 2.75rem;
+}
+
+.needs h2 {
+  font-size: 1.2rem;
+}
+
+.needs ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem 1.75rem;
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 1rem;
+  list-style: none;
+}
+
+.needs strong {
+  display: block;
+  color: var(--ink);
+}
+
+.steps {
+  counter-reset: step;
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  padding: 0 0 3rem 3.75rem;
+  counter-increment: step;
+}
+
+.step::before {
+  position: absolute;
+  top: -0.35rem;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  background: var(--soft);
+  border-radius: 9px;
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: 700;
+  content: counter(step);
+}
+
+.step:not(:last-child)::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1.1rem;
+  width: 1px;
+  background: var(--line);
+  content: "";
+}
+
+.step > h2 {
+  margin-bottom: 0.9rem;
+}
+
+.step p + p {
+  margin-top: 0.9rem;
+}
+
+.small {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.substeps,
+.moments {
+  display: grid;
+  gap: 1.1rem;
+  margin-bottom: 1.1rem;
+  padding-left: 1.4rem;
+}
+
+.substeps li::marker,
+.moments li::marker {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.substeps h3 {
+  font-size: 1.0625rem;
+}
+
+.beside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14rem;
+  gap: 2.5rem;
+}
+
+#free {
+  margin-block: 1.25rem;
+}
+
+#free .moments {
+  margin-bottom: 0;
+}
+
+.even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.notice {
+  padding: 1rem 1.15rem 1.15rem;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.1);
+  font-size: 0.925rem;
+}
+
+.notice p {
+  margin-block: 0.25rem 0.9rem;
+  color: var(--muted);
+}
+
+.notice span {
+  display: inline-block;
+  margin-right: 0.5rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.notice .go-on {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+}
+
+@media (max-width: 60rem) {
+  .picker {
+    top: 4.95rem;
+  }
+}
+
+@media (max-width: 48rem) {
+  .needs ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .picker p {
+    display: none;
+  }
+
+  .choice,
+  .picker select {
+    flex: 1;
+  }
+
+  .step {
+    padding-left: 0;
+  }
+
+  .step > h2 {
+    display: flex;
+    align-items: center;
+    min-height: 2.25rem;
+    padding-left: 3rem;
+  }
+
+  .step::before {
+    top: 0;
+  }
+
+  .step:not(:last-child)::after {
+    display: none;
+  }
+
+  .beside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .beside .window {
+    width: 14rem;
+  }
+}

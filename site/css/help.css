@@ -1,0 +1,25 @@
+.plain {
+  margin-block: 0.75rem;
+  padding-left: 1.2rem;
+}
+
+.page-help .content section + section {
+  margin-top: 3rem;
+}
+
+.page-help h2 {
+  margin-bottom: 0.75rem;
+}
+
+.ask div {
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.ask dt {
+  font-weight: 600;
+}
+
+.ask dd {
+  color: var(--muted);
+}

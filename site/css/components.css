@@ -1,0 +1,176 @@
+.window img {
+  border-radius: 12px;
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 0.18), 0 0 0 1px var(--line);
+}
+
+.after {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.75rem;
+  margin-top: 1.5rem;
+  font-weight: 600;
+}
+
+.page-head .eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.page-head p {
+  margin-top: 0.9rem;
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+
+.content {
+  margin-top: 2.5rem;
+}
+
+.fold-body * + p {
+  margin-top: 0.9rem;
+}
+
+.cmd {
+  margin-block: 1rem;
+  overflow: hidden;
+  background: #18181b;
+  border: 1px solid light-dark(#18181b, #3f3f46);
+  border-radius: 12px;
+  color: #f4f4f5;
+}
+
+.cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3rem;
+  padding: 0.35rem 0.4rem 0.35rem 1.1rem;
+  color: #b4b4bd;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.copy {
+  flex: none;
+  min-width: 5rem;
+  min-height: 2.5rem;
+  padding: 0.3rem 0.9rem;
+  background: #3f3f46;
+  border: 0;
+  border-radius: 8px;
+  color: #ffffff;
+  font: 600 0.9rem/1.2 "Inter", sans-serif;
+  cursor: pointer;
+}
+
+.copy:hover {
+  background: #52525b;
+}
+
+.cmd :focus-visible {
+  outline-color: #ffffff;
+  outline-offset: -3px;
+}
+
+.cmd pre {
+  margin: 0;
+  padding: 0.35rem 1.1rem 1.1rem;
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+.cmd code {
+  display: block;
+  padding: 0;
+  background: none;
+  border: 0;
+  white-space: pre-wrap;
+}
+
+.cmd code span {
+  display: inline-block;
+  padding-left: 1.4em;
+  text-indent: -1.4em;
+}
+
+.cmd code span::before {
+  display: inline-block;
+  width: 1.4em;
+  color: #7eacff;
+  content: "$";
+  text-indent: 0;
+}
+
+.fold {
+  border-bottom: 1px solid var(--line);
+}
+
+.fold summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.5rem;
+  padding-block: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold summary::after {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.4rem;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  content: "";
+  transform: translateY(-0.15rem) rotate(45deg);
+}
+
+.fold[open] summary::after {
+  transform: translateY(0.15rem) rotate(225deg);
+}
+
+.fold summary:hover {
+  color: var(--accent);
+}
+
+.fold-body {
+  padding-bottom: 1.4rem;
+  color: var(--muted);
+}
+
+.fold-body strong {
+  color: var(--ink);
+}
+
+.notes section {
+  margin-top: 2.75rem;
+}
+
+.notes h2 {
+  margin-bottom: 0.6rem;
+}
+
+.notes p,
+.notes ul {
+  color: var(--muted);
+}
+
+.notes ul {
+  margin-top: 0.5rem;
+  padding-left: 1.1rem;
+}
+
+.notes ul + p {
+  margin-top: 0.75rem;
+}

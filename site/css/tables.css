@@ -1,0 +1,58 @@
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+th,
+td {
+  padding: 1.1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+thead th {
+  border-bottom: 2px solid var(--ink);
+}
+
+tr > :first-child {
+  padding-left: 0;
+}
+
+/* display: block removes table semantics, so the HTML sets the table roles itself. */
+@media (max-width: 48rem) {
+  table,
+  tbody,
+  tr,
+  tbody th,
+  td {
+    display: block;
+  }
+
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  tbody tr {
+    padding-block: 1.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  tbody th,
+  tbody td {
+    padding: 0.2rem 0;
+    border: 0;
+  }
+
+  td[data-col]::before {
+    display: block;
+    color: var(--muted);
+    font-size: 0.93rem;
+    font-weight: 500;
+    content: attr(data-col);
+  }
+}

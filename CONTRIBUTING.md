@@ -16,13 +16,22 @@ Report security vulnerabilities privately as described in
 
 ## Making a change
 
-1. Fork the repository and create your branch from `develop`:
+For a large feature, open an issue first so the design can be agreed before you
+write code. Small fixes can go straight to a pull request.
+
+1. Fork the repository, clone your fork and create a branch from the latest
+   `develop`:
 
    ```bash
-   git switch develop
-   git pull
-   git switch -c fix/short-description
+   git clone https://github.com/<your-user>/portalis.git
+   cd portalis
+   git remote add upstream https://github.com/MD2SA/portalis.git
+   git fetch upstream
+   git switch -c fix/short-description --no-track upstream/develop
    ```
+
+   To build it, install the tools and libraries listed in
+   [Build and run](docs/gpui.md#build-and-run).
 
 2. Keep the change focused. One logical change per commit. Use
    [Conventional Commits](https://www.conventionalcommits.org) for commit
@@ -37,12 +46,17 @@ Report security vulnerabilities privately as described in
    cargo test --workspace
    ```
 
-4. Open a pull request against `develop`.
+4. Push the branch to your fork with `git push -u origin HEAD` and open a pull
+   request against `develop`. If it fully resolves an issue, write `Closes #123`
+   in the description. If it only does part of the work, write `Part of #123`.
+   An issue is not required.
 
 ## Before your pull request can merge
 
-- The `portalis` check (formatting, Clippy and tests) must pass.
-- Your branch must be up to date with `develop`. Rebase it when `develop` moves:
+- The `portalis` check (formatting, Clippy and tests) must pass. On your first
+  contribution, checks wait until the maintainer approves them.
+- Your branch must be up to date with `develop`. Rebase it when `develop` moves
+  and do not merge `develop` into it:
 
   ```bash
   git fetch upstream
@@ -50,7 +64,8 @@ Report security vulnerabilities privately as described in
   git push --force-with-lease
   ```
 
-  You can also press **Update branch** on the pull request.
+  You can also open the menu next to **Update branch** on the pull request and
+  choose **Update with rebase**.
 - The maintainer reviews and merges every pull request. Changes land by squash
   or rebase, so `develop` stays linear.
 

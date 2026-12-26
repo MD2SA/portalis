@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A privacy policy covering local data, network requests and removal steps.
 - Links to the privacy policy and GitHub Issues and Security Advisories in Settings › About.
 
+### Changed
+
+- The `.rpm` package now recommends the Mesa Vulkan drivers on Fedora, RHEL, Rocky and openSUSE, so a normal install brings one.
+- The release installer and the tarball installer warn when no Vulkan driver is installed and name the package to install.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

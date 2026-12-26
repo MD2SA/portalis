@@ -142,9 +142,17 @@ GPUI renders through Vulkan. A missing or broken Vulkan driver usually causes a
 blank window, a crash or an error at startup. Install the driver for your GPU:
 
 - Mesa on Debian and Ubuntu: `sudo apt install mesa-vulkan-drivers`
-- Mesa on Fedora: `sudo dnf install mesa-vulkan-drivers`
-- Mesa on Arch: `sudo pacman -S vulkan-radeon` or `vulkan-intel`
-- NVIDIA: install the matching NVIDIA driver package for your distribution
+- Mesa on Fedora, RHEL and Rocky: `sudo dnf install mesa-vulkan-drivers`
+- Mesa on openSUSE: `sudo zypper install libvulkan_radeon` for AMD or
+  `libvulkan_intel` for Intel
+- Mesa on Arch: `sudo pacman -S vulkan-radeon` for AMD or `vulkan-intel` for Intel
+- Mesa on Void: `sudo xbps-install -S mesa-vulkan-radeon` for AMD or
+  `mesa-vulkan-intel` for Intel
+- NVIDIA: install the matching NVIDIA driver package for your distribution. On
+  Arch it is `nvidia-utils`
+
+The `.deb` and `.rpm` packages recommend the Mesa drivers. They are missing if
+your package manager is set to skip recommended packages.
 
 Check that Vulkan works with `vulkaninfo` from `vulkan-tools`. Run Portalis from
 the graphical session, not from a TTY or an SSH shell. Make sure

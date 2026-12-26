@@ -16,6 +16,12 @@ Use the package names below and do not mix different upstream versions.
 The `.deb`, `.rpm` and Arch packages pull in the required libraries and
 recommend the optional tools. The tarball installs none of them.
 
+The `.deb` and `.rpm` packages also recommend the free Mesa Vulkan drivers, which
+`apt`, `dnf` and `zypper` install by default. On Arch and with the tarball,
+install the Vulkan driver for your graphics card yourself. See
+[Vulkan drivers](TROUBLESHOOTING.md#the-window-is-blank-or-portalis-crashes-at-start)
+for the package names.
+
 | Requirement | Used for | Needed |
 |---|---|---|
 | x86_64 Linux with glibc 2.34 or newer | the app binary | yes |
@@ -46,7 +52,8 @@ curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh
 It uses `.deb` with `apt-get`, `.rpm` with `dnf` or `zypper`, `.pkg.tar.zst`
 with `pacman` on Arch, and the portable tarball on other glibc distributions.
 Download the script from the release page first if you want to inspect it
-before running it with root.
+before running it with root. If no Vulkan driver is installed at the end, the
+script prints a warning with the package to install.
 
 To uninstall with the same script:
 

@@ -5,7 +5,7 @@ resolver = "2"
 
 # Single user-facing version for every crate; the release tag is v<version>.
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Portalis</title>
+  <meta name="description" content="Install Portalis and a GlobalProtect backend on Ubuntu, Mint, Debian, Fedora, RHEL, Rocky, openSUSE, Arch or Void Linux.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Install Portalis">
+  <meta property="og:description" content="Install Portalis and a GlobalProtect backend on Ubuntu, Mint, Debian, Fedora, RHEL, Rocky, openSUSE, Arch or Void Linux.">
+  <meta property="og:url" content="https://md2sa.github.io/portalis/install/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="../assets/img/portalis.png">
+  <link rel="preload" href="../assets/fonts/inter-variable-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/install.css">
+  <script src="../js/saved-theme.js"></script>
+  <script type="module" src="../js/copy-commands.js"></script>
+  <script type="module" src="../js/system-picker.js"></script>
+  <script type="module" src="../js/linked-folds.js"></script>
+  <script type="module" src="../js/theme.js"></script>
+  <script type="module" src="../js/navigation.js"></script>
+  <script type="module" src="../js/search.js"></script>
+</head>
+<body class="page-install">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="sidebar">
+    <a class="brand" href="../"><img src="../assets/img/portalis.png" width="32" height="32" alt="">Portalis</a>
+    <button type="button" class="search-button" aria-keyshortcuts="Control+K"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-search"/></svg>Search<kbd>Ctrl K</kbd></button>
+    <button type="button" class="menu-button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <div class="nav" id="nav">
+      <nav aria-label="Main">
+        <p>Get started</p>
+        <ul>
+          <li><a href="../">Overview</a></li>
+          <li><a href="../install/" aria-current="page">Install</a></li>
+          <li><a href="../systems/">Supported systems</a></li>
+        </ul>
+        <p>Learn more</p>
+        <ul>
+          <li><a href="../compare/">Compare the options</a></li>
+          <li><a href="../security/">Security and privacy</a></li>
+          <li><a href="../help/">Help</a></li>
+        </ul>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/MD2SA/portalis">GitHub</a></li>
+          <li><a href="https://github.com/MD2SA/portalis/releases">Releases</a></li>
+          <li><a class="star" href="https://github.com/MD2SA/portalis">Star on GitHub<svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-star"/></svg></a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme" aria-label="Switch theme"><svg class="icon sun" aria-hidden="true"><use href="../assets/icons.svg#i-sun"/></svg><span aria-hidden="true">/</span><svg class="icon moon" aria-hidden="true"><use href="../assets/icons.svg#i-moon"/></svg></button>
+    </div>
+  </div>
+  <div class="page">
+    <main id="main" tabindex="-1">
+      <header class="page-head">
+        <p class="eyebrow">Get started</p>
+        <h1>Install Portalis</h1>
+        <p>Three steps from nothing to connected. You need an administrator password for the first two.</p>
+      </header>
+      <div class="content">
+        <div class="picker" hidden>
+          <label for="system">Steps for</label>
+          <div class="choice">
+            <svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-ubuntu"/></svg>
+            <select id="system">
+              <option value="ubuntu" data-answer="Works on Ubuntu 22.04 and newer.">Ubuntu</option>
+              <option value="mint" data-answer="Should work on Linux Mint 22.">Linux Mint</option>
+              <option value="debian" data-answer="Works on Debian 12 and newer.">Debian</option>
+              <option value="fedora" data-answer="Works on Fedora 44 and 45.">Fedora</option>
+              <option value="rocky" data-answer="Works on version 9 and newer.">RHEL, Rocky</option>
+              <option value="opensuse" data-answer="Works on Leap 16 and Tumbleweed.">openSUSE</option>
+              <option value="arch" data-answer="Works on an up-to-date system.">Arch</option>
+              <option value="void" data-answer="Works on the glibc version.">Void</option>
+              <option value="other" data-answer="Should work on a 64-bit PC with glibc 2.34 or newer.">Other</option>
+            </select>
+            <svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-chevron-down"/></svg>
+          </div>
+          <p aria-live="polite"></p>
+        </div>
+        <div class="needs">
+          <h2 id="before">Before you start</h2>
+          <ul>
+            <li><strong>Your VPN address.</strong> Your IT team gives you this. It looks like <code>vpn.example.edu</code>.</li>
+            <li><strong>Permission.</strong> Ask your IT team if they allow unofficial VPN apps.</li>
+            <li><strong>An Intel or AMD computer.</strong> Most PCs are. See <a href="../systems/#not">what you need</a>.</li>
+          </ul>
+        </div>
+        <ol class="steps">
+          <li class="step" id="step-app">
+            <h2>Install Portalis</h2>
+            <p>Open a terminal, paste this command and press Enter. It finds the right package for your system, checks that the download is intact and installs it.</p>
+            <div class="cmd">
+              <div class="cmd-head"><span>Any supported system</span></div>
+              <pre><code><span>curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash</span></code></pre>
+            </div>
+            <details class="fold" id="i-prefer-not-to-run-a-script-from-the-internet">
+              <summary><span class="q">I prefer not to run a script from the internet</span></summary>
+              <div class="fold-body">
+                <p>That is a good habit. You can <a href="https://github.com/MD2SA/portalis/blob/main/installers/install.sh">read the script</a> first.</p>
+                <p data-for="ubuntu mint debian fedora rocky opensuse arch">You can also download a package from the <a href="https://github.com/MD2SA/portalis/releases/latest">latest release</a>. Open a terminal in your download folder and run:</p>
+                <div data-for="ubuntu mint debian">
+                  <div class="cmd">
+                    <div class="cmd-head"><span>Debian, Ubuntu, Mint</span></div>
+                    <pre><code><span>sudo apt install ./portalis_*_amd64.deb</span></code></pre>
+                  </div>
+                </div>
+                <div data-for="fedora rocky">
+                  <div class="cmd">
+                    <div class="cmd-head"><span>Fedora, RHEL, Rocky</span></div>
+                    <pre><code><span>sudo dnf install ./portalis-*.x86_64.rpm</span></code></pre>
+                  </div>
+                </div>
+                <div data-for="opensuse">
+                  <div class="cmd">
+                    <div class="cmd-head"><span>openSUSE</span></div>
+                    <pre><code><span>sudo zypper install --allow-unsigned-rpm ./portalis-*.x86_64.rpm</span></code></pre>
+                  </div>
+                  <p>The option is needed because the package is not signed. The install command above checks its checksum for you.</p>
+                </div>
+                <div data-for="arch">
+                  <div class="cmd">
+                    <div class="cmd-head"><span>Arch, Manjaro, EndeavourOS</span></div>
+                    <pre><code><span>sudo pacman -U portalis-*.pkg.tar.zst</span></code></pre>
+                  </div>
+                </div>
+                <p>For other systems, and to verify a download, see the <a href="https://github.com/MD2SA/portalis/blob/develop/docs/INSTALL.md">full install guide</a>.</p>
+              </div>
+            </details>
+          </li>
+          <li class="step" id="step-backend">
+            <h2>Add the VPN backend</h2>
+            <p>Portalis is the window. A second program, called the backend, makes the connection. Most people use the free one:</p>
+            <div id="free">
+              <div data-for="ubuntu mint fedora arch">
+                <div class="beside even">
+                  <ol class="moments">
+                    <li><strong>Open Portalis</strong> from your app menu.</li>
+                    <li><strong>Press Install</strong> when you see this message, and confirm.</li>
+                    <li><strong>Type your computer password</strong> when your system asks for it.</li>
+                  </ol>
+                  <div class="notice" role="img" aria-label="The message in Portalis. GlobalProtect client not found. Portalis needs globalprotect-openconnect to connect. Buttons: Install and Check again.">
+                    <strong>GlobalProtect client not found</strong>
+                    <p>Portalis needs globalprotect-openconnect to connect.</p>
+                    <span class="go-on">Install</span><span>Check again</span>
+                  </div>
+                </div>
+              </div>
+              <ol class="moments" data-for="debian">
+                <li><strong>Download the free backend.</strong> Take the file that ends in <code>_amd64.deb</code> from <a href="https://github.com/yuezk/GlobalProtect-openconnect/releases/latest">its release page</a>.</li>
+                <li>
+                  <strong>Install it.</strong> Open a terminal in your download folder and run:
+                  <div class="cmd">
+                    <div class="cmd-head"><span>Debian, LMDE</span></div>
+                    <pre><code><span>sudo apt install ./globalprotect-openconnect_*_amd64.deb</span></code></pre>
+                  </div>
+                </li>
+                <li><strong>Open Portalis</strong> from your app menu.</li>
+              </ol>
+              <ol class="moments" data-for="rocky">
+                <li><strong>Download the free backend.</strong> Take the file that ends in <code>.x86_64.rpm</code> from <a href="https://github.com/yuezk/GlobalProtect-openconnect/releases/latest">its release page</a>.</li>
+                <li>
+                  <strong>Install it.</strong> Open a terminal in your download folder and run:
+                  <div class="cmd">
+                    <div class="cmd-head"><span>RHEL, Rocky and similar</span></div>
+                    <pre><code><span>sudo dnf install ./globalprotect-openconnect-*.x86_64.rpm</span></code></pre>
+                  </div>
+                </li>
+                <li><strong>Open Portalis</strong> from your app menu.</li>
+              </ol>
+              <ol class="moments" data-for="opensuse">
+                <li><strong>Download the free backend.</strong> Take the file that ends in <code>.x86_64.rpm</code> from <a href="https://github.com/yuezk/GlobalProtect-openconnect/releases/latest">its release page</a>.</li>
+                <li>
+                  <strong>Install it.</strong> Open a terminal in your download folder and run:
+                  <div class="cmd">
+                    <div class="cmd-head"><span>openSUSE</span></div>
+                    <pre><code><span>sudo zypper install ./globalprotect-openconnect-*.x86_64.rpm</span></code></pre>
+                  </div>
+                </li>
+                <li><strong>Open Portalis</strong> from your app menu.</li>
+              </ol>
+              <ol class="moments" data-for="void other">
+                <li><strong>Download the free backend.</strong> Take the file that ends in <code>_x86_64.bin.tar.xz</code> from <a href="https://github.com/yuezk/GlobalProtect-openconnect/releases/latest">its release page</a>.</li>
+                <li>
+                  <strong>Install it.</strong> Open a terminal in your download folder and run:
+                  <div class="cmd">
+                    <div class="cmd-head"><span>Void, Artix, Fedora Silverblue and other glibc systems</span></div>
+                    <pre><code><span>tar -xJf globalprotect-openconnect_*_x86_64.bin.tar.xz</span>
+<span>cd globalprotect-openconnect_*/</span>
+<span>sudo make install</span></code></pre>
+                  </div>
+                </li>
+                <li><strong>Open Portalis</strong> from your app menu.</li>
+              </ol>
+            </div>
+            <p>If Portalis does not say <strong>GlobalProtect client not found</strong>, you have a backend. <a href="#step-connect">Go to step 3</a>. If the message stays after you install one, press <strong>Check again</strong>.</p>
+            <div data-for="ubuntu mint fedora arch">
+              <details class="fold" id="use-the-terminal-instead">
+                <summary><span class="q">Use the terminal instead</span></summary>
+                <div class="fold-body">
+                  <p>This does the same as the Install button.</p>
+                  <div data-for="ubuntu mint">
+                    <div class="cmd">
+                      <div class="cmd-head"><span>Ubuntu, Mint, Pop!_OS, Zorin OS, elementary OS</span></div>
+                      <pre><code><span>sudo add-apt-repository ppa:yuezk/globalprotect-openconnect</span>
+<span>sudo apt update</span>
+<span>sudo apt install globalprotect-openconnect</span></code></pre>
+                    </div>
+                    <p>On LMDE, choose Debian in the bar at the top.</p>
+                  </div>
+                  <div data-for="fedora">
+                    <div class="cmd">
+                      <div class="cmd-head"><span>Fedora</span></div>
+                      <pre><code><span>sudo dnf copr enable yuezk/globalprotect-openconnect</span>
+<span>sudo dnf install globalprotect-openconnect</span></code></pre>
+                    </div>
+                    <p>On Fedora Silverblue, choose Other in the bar at the top.</p>
+                  </div>
+                  <div data-for="arch">
+                    <div class="cmd">
+                      <div class="cmd-head"><span>Arch, Manjaro, EndeavourOS</span></div>
+                      <pre><code><span>sudo pacman -S globalprotect-openconnect</span></code></pre>
+                    </div>
+                    <p>If it fails, update your system with <code>sudo pacman -Syu</code> and try again. On Artix, choose Other in the bar at the top.</p>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <details class="fold" id="official">
+              <summary><span class="q">My organisation requires the official client</span></summary>
+              <div class="fold-body">
+                <p data-for="arch void other"><strong>The official archive has no package for these systems.</strong> It only has packages for Debian, Fedora and Red Hat style systems. Use the free backend.</p>
+                <div data-for="ubuntu mint debian fedora rocky opensuse">
+                  <ol class="substeps">
+                    <li>
+                      <h3>Get the Linux archive</h3>
+                      <p>Download it from your organisation's IT page, or ask the IT team. The name usually starts with <code>PanGPLinux</code>.</p>
+                    </li>
+                    <li>
+                      <h3>Extract it and run the installer</h3>
+                      <div data-for="ubuntu mint debian fedora rocky">
+                        <p>Open a terminal in your download folder. Run this as your normal user, <strong>without <code>sudo</code></strong>. The installer asks for your password itself.</p>
+                        <div class="cmd">
+                          <div class="cmd-head"><span>Official client, command line version</span></div>
+                          <pre><code><span>mkdir globalprotect</span>
+<span>tar -xf PanGPLinux-*.tgz -C globalprotect</span>
+<span>cd globalprotect</span>
+<span>./gp_install.sh --cli-only</span></code></pre>
+                        </div>
+                      </div>
+                      <div data-for="opensuse">
+                        <p>The installer of version 6.3.3 fails on openSUSE. Install the package directly instead. The option is needed because the package is not signed.</p>
+                        <div class="cmd">
+                          <div class="cmd-head"><span>Official client on openSUSE, command line version</span></div>
+                          <pre><code><span>mkdir globalprotect</span>
+<span>tar -xf PanGPLinux-*.tgz -C globalprotect</span>
+<span>cd globalprotect</span>
+<span>sudo zypper install --allow-unsigned-rpm ./GlobalProtect_rpm-*.rpm</span></code></pre>
+                        </div>
+                      </div>
+                      <p>Your file may have another name. If so, change it in the second line.</p>
+                    </li>
+                    <li>
+                      <h3>Choose it in Portalis</h3>
+                      <p>Open <strong>Settings › Servers</strong>, open your server and set <strong>Backend</strong> to <code>official</code>. With <code>auto</code>, Portalis also picks the official client when both are installed.</p>
+                    </li>
+                  </ol>
+                </div>
+                <p class="small">The official client is proprietary software by Palo Alto Networks. Portalis does not include it and cannot give it to you. Sign-in and security checks are done by that client. Most advanced server options in Portalis only work with the free backend.</p>
+              </div>
+            </details>
+            <details class="fold" id="what-is-the-free-backend">
+              <summary><span class="q">What is the free backend?</span></summary>
+              <div class="fold-body">
+                <p>It is <a href="https://github.com/yuezk/GlobalProtect-openconnect">globalprotect-openconnect</a>, an independent open source project. Portalis uses its two command line tools, <code>gpclient</code> and <code>gpauth</code>.</p>
+              </div>
+            </details>
+          </li>
+          <li class="step" id="step-connect">
+            <h2>Connect</h2>
+            <div class="beside">
+              <ol class="moments">
+                <li><strong>Type your VPN address</strong> in <strong>Server address</strong>.</li>
+                <li><strong>Press Connect.</strong> Your browser opens your organisation's sign-in page.</li>
+                <li><strong>Sign in as usual.</strong> If your organisation asks for a code or an app approval, do it there.</li>
+                <li><strong>Return to Portalis.</strong> When the window says Connected, the VPN is on.</li>
+                <li><strong>Press Disconnect</strong> when you finish.</li>
+              </ol>
+              <picture class="window">
+                <source media="(prefers-color-scheme: dark)" srcset="../assets/img/home-dark.webp">
+                <img src="../assets/img/home-light.webp" width="608" height="847" loading="lazy" alt="The Portalis window. A round power button, the word Disconnected, a server address field with vpn.example.edu and a blue Connect button.">
+              </picture>
+            </div>
+            <details class="fold" id="no-address">
+              <summary><span class="q">I do not know my VPN address</span></summary>
+              <div class="fold-body">
+                <p>Press <strong>Choose your organisation</strong> to search a short list of published university addresses. A name on that list does not mean the organisation supports Portalis, or that Portalis was tested there. If yours is missing, ask your IT team.</p>
+              </div>
+            </details>
+            <details class="fold" id="gateway">
+              <summary><span class="q">My IT team gave me a gateway</span></summary>
+              <div class="fold-body">
+                <p>Change the choice next to the address from <strong>Portal</strong> to <strong>Gateway</strong>. Otherwise leave it on <strong>Portal</strong>.</p>
+              </div>
+            </details>
+            <details class="fold" id="no-browser">
+              <summary><span class="q">My organisation does not sign in with a browser</span></summary>
+              <div class="fold-body">
+                <p>Save your server in <strong>Settings › Servers</strong>. Open its <strong>Authentication</strong> tab and change <strong>Sign-in method</strong> to use a user name and password.</p>
+              </div>
+            </details>
+            <details class="fold" id="save">
+              <summary><span class="q">Keep the address for next time</span></summary>
+              <div class="fold-body">
+                <p>Save it in <strong>Settings › Servers</strong>.</p>
+              </div>
+            </details>
+          </li>
+        </ol>
+        <p class="after">Something went wrong? <a href="../help/#trouble">See common problems</a></p>
+      </div>
+      <nav class="pager" aria-label="Previous and next page"><a href="../"><span>Previous</span>Overview</a> <a class="next" href="../systems/"><span>Next</span>Supported systems</a></nav>
+    </main>
+    <nav class="toc" aria-labelledby="toc-title">
+      <p id="toc-title">On this page</p>
+      <ul>
+        <li><a href="#before">Before you start</a></li>
+        <li><a href="#step-app">1. Install Portalis</a></li>
+        <li><a href="#step-backend">2. Add the VPN backend</a></li>
+        <li><a href="#step-connect">3. Connect</a></li>
+      </ul>
+      <a class="edit" href="https://github.com/MD2SA/portalis/edit/develop/site/install/index.html">Edit this page on GitHub</a>
+    </nav>
+    <footer class="site-footer">
+      <nav aria-label="Footer"><a href="https://github.com/MD2SA/portalis/blob/develop/CHANGELOG.md">Changelog</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/INSTALL.md">Install guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md">User guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/SECURITY.md">Security policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md">Privacy policy</a> <a href="https://github.com/MD2SA/portalis/issues">Issues</a> <a href="https://github.com/MD2SA/portalis/blob/develop/LICENSE">MIT licence</a></nav>
+      <p>Unofficial project, not affiliated with Palo Alto Networks.</p>
+    </footer>
+  </div>
+</body>
+</html>

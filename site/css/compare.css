@@ -1,0 +1,58 @@
+.compare {
+  table-layout: fixed;
+}
+
+.compare thead th {
+  font-size: 1.25rem;
+}
+
+.compare tr > :first-child {
+  width: 16%;
+}
+
+.compare tr > :last-child {
+  background: var(--soft);
+}
+
+.compare thead tr > :last-child {
+  background: var(--brand);
+  border-radius: 12px 12px 0 0;
+  color: #ffffff;
+}
+
+.compare .best td {
+  font-weight: 600;
+}
+
+.aside-note {
+  max-width: 48rem;
+  margin-top: 2.75rem;
+}
+
+.aside-note h2 {
+  margin-bottom: 0.6rem;
+}
+
+.aside-note p {
+  color: var(--muted);
+}
+
+.aside-note p + p {
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 48rem) {
+  .compare tr > :first-child {
+    width: auto;
+    font-size: 1.25rem;
+  }
+
+  .compare td {
+    margin-top: 0.75rem;
+  }
+
+  .compare tr > :last-child {
+    padding: 0.9rem;
+    border-radius: 10px;
+  }
+}

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portalis help</title>
+  <meta name="description" content="Fix common Portalis problems, update or uninstall it, and find out where to ask for help.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Portalis help">
+  <meta property="og:description" content="Fix common Portalis problems, update or uninstall it, and find out where to ask for help.">
+  <meta property="og:url" content="https://md2sa.github.io/portalis/help/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="../assets/img/portalis.png">
+  <link rel="preload" href="../assets/fonts/inter-variable-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/help.css">
+  <script src="../js/saved-theme.js"></script>
+  <script type="module" src="../js/copy-commands.js"></script>
+  <script type="module" src="../js/linked-folds.js"></script>
+  <script type="module" src="../js/theme.js"></script>
+  <script type="module" src="../js/navigation.js"></script>
+  <script type="module" src="../js/search.js"></script>
+</head>
+<body class="page-help">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="sidebar">
+    <a class="brand" href="../"><img src="../assets/img/portalis.png" width="32" height="32" alt="">Portalis</a>
+    <button type="button" class="search-button" aria-keyshortcuts="Control+K"><svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-search"/></svg>Search<kbd>Ctrl K</kbd></button>
+    <button type="button" class="menu-button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <div class="nav" id="nav">
+      <nav aria-label="Main">
+        <p>Get started</p>
+        <ul>
+          <li><a href="../">Overview</a></li>
+          <li><a href="../install/">Install</a></li>
+          <li><a href="../systems/">Supported systems</a></li>
+        </ul>
+        <p>Learn more</p>
+        <ul>
+          <li><a href="../compare/">Compare the options</a></li>
+          <li><a href="../security/">Security and privacy</a></li>
+          <li><a href="../help/" aria-current="page">Help</a></li>
+        </ul>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/MD2SA/portalis">GitHub</a></li>
+          <li><a href="https://github.com/MD2SA/portalis/releases">Releases</a></li>
+          <li><a class="star" href="https://github.com/MD2SA/portalis">Star on GitHub<svg class="icon" aria-hidden="true"><use href="../assets/icons.svg#i-star"/></svg></a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme" aria-label="Switch theme"><svg class="icon sun" aria-hidden="true"><use href="../assets/icons.svg#i-sun"/></svg><span aria-hidden="true">/</span><svg class="icon moon" aria-hidden="true"><use href="../assets/icons.svg#i-moon"/></svg></button>
+    </div>
+  </div>
+  <div class="page">
+    <main id="main" tabindex="-1">
+      <header class="page-head">
+        <p class="eyebrow">Learn more</p>
+        <h1>Help</h1>
+        <p>Find your problem below. For more, see the <a href="https://github.com/MD2SA/portalis/blob/develop/docs/TROUBLESHOOTING.md">troubleshooting guide</a> and the <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md">user guide</a>.</p>
+      </header>
+      <div class="content">
+        <section id="trouble">
+          <h2>Something went wrong</h2>
+          <details class="fold" id="it-says-globalprotect-client-not-found">
+            <summary><span class="q">It says "GlobalProtect client not found"</span></summary>
+            <div class="fold-body">
+              <p>The backend is missing. Follow <a href="../install/#step-backend">step 2</a>, then press <strong>Check again</strong>.</p>
+            </div>
+          </details>
+          <details class="fold" id="the-browser-does-not-open">
+            <summary><span class="q">The browser does not open</span></summary>
+            <div class="fold-body">
+              <p>Open your server in <strong>Settings › Servers</strong>, go to <strong>Authentication</strong> and change <strong>Browser</strong> to System default, Chrome or Firefox. Start Portalis from your desktop, not over SSH.</p>
+            </div>
+          </details>
+          <details class="fold" id="it-asks-for-my-password-every-time-i-connect">
+            <summary><span class="q">It asks for my password every time I connect</span></summary>
+            <div class="fold-body">
+              <p>Open <strong>Settings › Privileges &amp; diagnostics</strong>. <strong>Connect without a password</strong> should say <strong>Enabled through the Portalis helper</strong>. If not, install polkit and use a package or the <a href="../install/#step-app">install command</a>. Over SSH you are always asked.</p>
+            </div>
+          </details>
+          <details class="fold" id="it-connects-and-then-drops">
+            <summary><span class="q">It connects and then drops</span></summary>
+            <div class="fold-body">
+              <p>Your organisation may want a device report. Open your server in <strong>Settings › Servers</strong>, go to <strong>Host Profile (HIP)</strong> and turn on <strong>Send HIP report</strong>. If it still drops, your IT team may only accept the official client.</p>
+            </div>
+          </details>
+          <details class="fold" id="i-see-a-certificate-error">
+            <summary><span class="q">I see a certificate error</span></summary>
+            <div class="fold-body">
+              <p>Ask your IT team for their certificate and add it to your system. Do not leave <strong>Ignore TLS errors</strong> on. It lets someone else on the network pretend to be your server and take your sign-in.</p>
+            </div>
+          </details>
+          <details class="fold" id="blank">
+            <summary><span class="q">The window is blank or the app does not start</span></summary>
+            <div class="fold-body">
+              <p>This is usually a missing or broken Vulkan driver. Portalis uses Vulkan to draw its window. Most desktops already have one, and on Debian, Ubuntu, Fedora, RHEL and Rocky it normally installs with Portalis. If yours is missing, use the command for your system:</p>
+              <ul class="plain">
+                <li><strong>Debian, Ubuntu, Mint:</strong> <code>sudo apt install mesa-vulkan-drivers</code></li>
+                <li><strong>Fedora, RHEL, Rocky:</strong> <code>sudo dnf install mesa-vulkan-drivers</code></li>
+                <li><strong>openSUSE with an AMD graphics card:</strong> <code>sudo zypper install libvulkan_radeon</code></li>
+                <li><strong>openSUSE with Intel graphics:</strong> <code>sudo zypper install libvulkan_intel</code></li>
+                <li><strong>Arch with an AMD graphics card:</strong> <code>sudo pacman -S vulkan-radeon</code></li>
+                <li><strong>Arch with Intel graphics:</strong> <code>sudo pacman -S vulkan-intel</code></li>
+                <li><strong>Void with an AMD graphics card:</strong> <code>sudo xbps-install -S mesa-vulkan-radeon</code></li>
+                <li><strong>Void with Intel graphics:</strong> <code>sudo xbps-install -S mesa-vulkan-intel</code></li>
+                <li><strong>NVIDIA, any system:</strong> install the NVIDIA driver from your distribution</li>
+              </ul>
+              <p>Start Portalis from your desktop, not over SSH.</p>
+            </div>
+          </details>
+        </section>
+        <section id="questions">
+          <h2>Common questions</h2>
+          <details class="fold" id="will-it-work-with-my-university-or-company">
+            <summary><span class="q">Will it work with my university or company?</span></summary>
+            <div class="fold-body">
+              <p>It can, if they use GlobalProtect and accept the backend you choose. Some organisations allow only the official client, or check your device before they let you in. Your IT team can tell you.</p>
+            </div>
+          </details>
+          <details class="fold" id="is-it-really-free">
+            <summary><span class="q">Is it really free?</span></summary>
+            <div class="fold-body">
+              <p>Yes. Portalis has no paid version, and the free backend's command line tools are open source too.</p>
+            </div>
+          </details>
+          <details class="fold" id="can-i-use-two-factor-sign-in">
+            <summary><span class="q">Can I use two-factor sign-in?</span></summary>
+            <div class="fold-body">
+              <p>With browser sign-in, those steps happen on your organisation's own page in your browser. The automated tests do not cover real two-factor systems, so please report it if yours fails.</p>
+            </div>
+          </details>
+          <details class="fold" id="what-is-the-difference-between-portal-and-gateway">
+            <summary><span class="q">What is the difference between Portal and Gateway?</span></summary>
+            <div class="fold-body">
+              <p>A portal is the front desk. It tells your computer which VPN servers to use. A gateway is one of those servers. Use Portal unless your IT team gave you a gateway address.</p>
+            </div>
+          </details>
+        </section>
+        <section id="uninstall">
+          <h2>Update or uninstall</h2>
+          <details class="fold" id="how-do-i-update-portalis">
+            <summary><span class="q">How do I update Portalis?</span></summary>
+            <div class="fold-body">
+              <p>Portalis tells you when there is a new version. You can install it from that message or from <strong>Settings › About</strong>.</p>
+            </div>
+          </details>
+          <details class="fold" id="how-do-i-uninstall-portalis">
+            <summary><span class="q">How do I uninstall Portalis?</span></summary>
+            <div class="fold-body">
+              <p>This command removes Portalis:</p>
+              <div class="cmd">
+                <div class="cmd-head"><span>Uninstall</span></div>
+                <pre><code><span>curl -fsSL https://github.com/MD2SA/portalis/releases/latest/download/install.sh | sudo bash -s -- --uninstall</span></code></pre>
+              </div>
+              <p>To delete saved sign-ins, press <strong>Clear credentials</strong> in <strong>Settings › General</strong> before you uninstall.</p>
+              <p>Your settings and logs stay. Delete the folders <code>~/.config/portalis</code> and <code>~/.cache/portalis</code> to remove them. The backend is a separate program, so remove <code>globalprotect-openconnect</code> with your package manager if you no longer need it.</p>
+            </div>
+          </details>
+        </section>
+        <section id="contact">
+          <h2>Ask for help</h2>
+          <dl class="ask">
+            <div>
+              <dt>Portalis has a problem</dt>
+              <dd><a href="https://github.com/MD2SA/portalis/issues">Open an issue on GitHub</a>. Say which system, Portalis version and backend you use. Issues are public, so leave out passwords, cookies and private addresses.</dd>
+            </div>
+            <div>
+              <dt>Your account or the VPN server has a problem</dt>
+              <dd>Ask your organisation's IT team.</dd>
+            </div>
+            <div>
+              <dt>You found a security problem</dt>
+              <dd><a href="https://github.com/MD2SA/portalis/security/advisories/new">Report it privately</a>.</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+      <nav class="pager" aria-label="Previous and next page"><a href="../security/"><span>Previous</span>Security and privacy</a></nav>
+    </main>
+    <nav class="toc" aria-labelledby="toc-title">
+      <p id="toc-title">On this page</p>
+      <ul>
+        <li><a href="#trouble">Something went wrong</a></li>
+        <li><a href="#questions">Common questions</a></li>
+        <li><a href="#uninstall">Update or uninstall</a></li>
+        <li><a href="#contact">Ask for help</a></li>
+      </ul>
+      <a class="edit" href="https://github.com/MD2SA/portalis/edit/develop/site/help/index.html">Edit this page on GitHub</a>
+    </nav>
+    <footer class="site-footer">
+      <nav aria-label="Footer"><a href="https://github.com/MD2SA/portalis/blob/develop/CHANGELOG.md">Changelog</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/INSTALL.md">Install guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md">User guide</a> <a href="https://github.com/MD2SA/portalis/blob/develop/SECURITY.md">Security policy</a> <a href="https://github.com/MD2SA/portalis/blob/develop/PRIVACY.md">Privacy policy</a> <a href="https://github.com/MD2SA/portalis/issues">Issues</a> <a href="https://github.com/MD2SA/portalis/blob/develop/LICENSE">MIT licence</a></nav>
+      <p>Unofficial project, not affiliated with Palo Alto Networks.</p>
+    </footer>
+  </div>
+</body>
+</html>

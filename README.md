@@ -140,7 +140,7 @@ these distributions:
 |---|---|
 | Debian | 12, 13, testing |
 | Ubuntu | 22.04, 24.04, 26.04 |
-| Linux Mint | 22 |
+| Linux Mint | 22, through its Ubuntu 24.04 base |
 | Fedora | 44, 45 |
 | openSUSE | Leap 16, Tumbleweed |
 | Rocky Linux | 9, 10 |

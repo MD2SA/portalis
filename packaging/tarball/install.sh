@@ -88,6 +88,31 @@ if [ "$MODE" = system ]; then
     set -- "$@" "$HELPER_DEST" "$VPN_HELPER_DEST" "$POLICY_DEST"
 fi
 
+has_driver_manifest() {
+    for manifest in "$1" "$1"/*.json; do
+        case "$manifest" in
+        *i686*) ;;
+        *.json) [ ! -f "$manifest" ] || return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# The Vulkan loader searches no other location when an override variable is set.
+has_vulkan_driver() (
+    IFS=:
+    override="${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"
+    for path in ${override:-${VK_ADD_DRIVER_FILES:-}}; do
+        ! has_driver_manifest "$path" || exit 0
+    done
+    [ -z "$override" ] || exit 1
+    for base in "${XDG_CONFIG_HOME:-${HOME:-}/.config}" ${XDG_CONFIG_DIRS:-/etc/xdg} /etc \
+        "${XDG_DATA_HOME:-${HOME:-}/.local/share}" ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        ! has_driver_manifest "$base/vulkan/icd.d" || exit 0
+    done
+    exit 1
+)
+
 refresh_caches() {
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
@@ -153,6 +178,15 @@ if command -v ldd >/dev/null 2>&1 && ldd "$BIN_DIR/portalis" 2>&1 | grep -q 'not
 fi
 if [ "$MODE" = system ] && ! command -v pkexec >/dev/null 2>&1; then
     echo "warning: pkexec not found. Install polkit/policykit-1 to connect without a password" >&2
+fi
+if [ -z "${PORTALIS_SKIP_VULKAN_CHECK:-}" ] && ! has_vulkan_driver; then
+    echo "warning: no Vulkan driver found. Portalis may show a blank window without one." >&2
+    echo "  Install the Vulkan driver package for your graphics card." >&2
+    if command -v xbps-install >/dev/null 2>&1; then
+        echo "  AMD graphics: sudo xbps-install -S mesa-vulkan-radeon" >&2
+        echo "  Intel graphics: sudo xbps-install -S mesa-vulkan-intel" >&2
+    fi
+    echo "  NVIDIA graphics: use your distribution's NVIDIA driver." >&2
 fi
 if ! { command -v gpclient >/dev/null 2>&1 && command -v gpauth >/dev/null 2>&1; } &&
     ! command -v globalprotect >/dev/null 2>&1; then

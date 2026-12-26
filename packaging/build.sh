@@ -14,6 +14,9 @@
 #   smoke      install the artifact plus sway + Mesa lavapipe in clean containers
 #              and start `portalis --settings` against a headless compositor
 #              (Wayland; an X11 attempt with Xvfb is informational)
+#   installer  run installers/install.sh against the built artifacts in clean
+#              containers and check that it brings or asks for a Vulkan driver
+#              (the arch target needs the `arch` step first)
 #   arch       build packaging/aur/portalis/PKGBUILD from a `git archive` of HEAD
 #              (or PORTALIS_ARCH_REF) in an archlinux container, then namcap and
 #              pacman -U the result and refresh SHA256SUMS
@@ -21,9 +24,9 @@
 # Options:
 #   --no-test    same as giving only `build`
 #   --no-image   reuse the existing builder image
-#   --only LIST  limit `test`/`smoke` to comma-separated targets, e.g.
+#   --only LIST  limit `test`/`smoke`/`installer` to comma-separated targets, e.g.
 #                deb:debian,rpm:fedora,tarball:arch
-#   --list       print the install-test and smoke matrices and exit
+#   --list       print the install-test, smoke and installer matrices and exit
 #
 # Environment: CONTAINER_RUNTIME (podman|docker; auto-detected).
 # Cargo downloads and build output are cached in the portalis-packaging-cargo-home
@@ -53,7 +56,7 @@ while [ "$#" -gt 0 ]; do
         sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
         exit 0
         ;;
-    build | test | smoke | arch) STEPS+=("$1") ;;
+    build | test | smoke | installer | arch) STEPS+=("$1") ;;
     *)
         echo "unknown argument: $1 (try --help)" >&2
         exit 2
@@ -88,6 +91,18 @@ SMOKE_TARGETS=(
     deb:debian:docker.io/library/debian:stable-slim
     rpm:fedora:registry.fedoraproject.org/fedora:latest
     tarball:debian:docker.io/library/debian:stable-slim
+)
+
+INSTALLER_TARGETS=(
+    deb:debian:docker.io/library/debian:stable-slim
+    deb:ubuntu-24.04:docker.io/library/ubuntu:24.04
+    rpm:fedora:registry.fedoraproject.org/fedora:latest
+    rpm:tumbleweed:registry.opensuse.org/opensuse/tumbleweed:latest
+    rpm:leap-16:registry.opensuse.org/opensuse/leap:16.0
+    rpm:rocky-9:docker.io/library/rockylinux:9
+    rpm:rocky-10:docker.io/library/rockylinux:10
+    arch:arch:docker.io/library/archlinux:latest
+    tarball:void-glibc:ghcr.io/void-linux/void-glibc-full:latest
 )
 
 expected_reason() {
@@ -127,6 +142,11 @@ print_matrix() {
     done
     printf '\nSmoke test targets (format:name:image):\n'
     for entry in "${SMOKE_TARGETS[@]}"; do
+        parse_target "$entry"
+        printf '  %-8s %-18s %s\n' "$T_FORMAT" "$T_NAME" "$T_IMAGE"
+    done
+    printf '\nRelease installer targets (format:name:image):\n'
+    for entry in "${INSTALLER_TARGETS[@]}"; do
         parse_target "$entry"
         printf '  %-8s %-18s %s\n' "$T_FORMAT" "$T_NAME" "$T_IMAGE"
     done
@@ -291,6 +311,43 @@ step_smoke() {
         log "smoke test summary"
         if [ "${#results[@]}" -eq 0 ]; then
             echo "no smoke targets matched --only $ONLY"
+        else
+            printf '%s\n' "${results[@]}"
+        fi
+    } | tee "$summary"
+    case "${results[*]:-}" in *FAIL*) return 1 ;; esac
+    return 0
+}
+
+step_installer() {
+    local results=() entry status log_file summary
+    [ -d "$OUT" ] || {
+        echo "no $OUT; run the build step first" >&2
+        exit 1
+    }
+    mkdir -p "$ROOT/target/installer-logs"
+    for entry in "${INSTALLER_TARGETS[@]}"; do
+        parse_target "$entry"
+        if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$T_ID,"* ]]; then
+            continue
+        fi
+        log "installer $T_FORMAT on $T_NAME ($T_IMAGE)"
+        log_file="$ROOT/target/installer-logs/$T_FORMAT-$T_NAME.log"
+        status=FAIL
+        if "$RT" run --rm \
+            -v "$OUT:/artifacts:ro" \
+            -v "$ROOT/installers/install.sh:/install.sh:ro" \
+            -v "$HERE/test-release-installer.sh:/test-release-installer.sh:ro" \
+            "$T_IMAGE" sh /test-release-installer.sh /install.sh /artifacts 2>&1 | tee "$log_file"; then
+            status=PASS
+        fi
+        results+=("$(printf '%-8s %-18s %s' "$T_FORMAT" "$T_NAME" "$status")")
+    done
+    summary="$OUT/installer-summary.txt"
+    {
+        log "release installer test summary"
+        if [ "${#results[@]}" -eq 0 ]; then
+            echo "no installer targets matched --only $ONLY"
         else
             printf '%s\n' "${results[@]}"
         fi

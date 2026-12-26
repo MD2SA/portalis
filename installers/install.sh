@@ -285,10 +285,74 @@ install_package() {
         if [ "$DRY_RUN" -eq 1 ]; then
             log "would run: $(show_command sh "$installer")"
         else
-            run_priv sh "$installer"
+            # sudo drops the VK_* and XDG_* variables, so this script checks for a driver itself.
+            run_priv env PORTALIS_SKIP_VULKAN_CHECK=1 sh "$installer"
         fi
         ;;
     esac
+}
+
+has_driver_manifest() {
+    for manifest in "$1" "$1"/*.json; do
+        case "$manifest" in
+        *i686*) ;;
+        *.json) [ ! -f "$manifest" ] || return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# The Vulkan loader searches no other location when an override variable is set.
+has_vulkan_driver() (
+    IFS=:
+    override="${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}"
+    for path in ${override:-${VK_ADD_DRIVER_FILES:-}}; do
+        ! has_driver_manifest "$path" || exit 0
+    done
+    [ -z "$override" ] || exit 1
+    for base in "${XDG_CONFIG_HOME:-${HOME:-}/.config}" ${XDG_CONFIG_DIRS:-/etc/xdg} /etc \
+        "${XDG_DATA_HOME:-${HOME:-}/.local/share}" ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        ! has_driver_manifest "$base/vulkan/icd.d" || exit 0
+    done
+    exit 1
+)
+
+vulkan_driver_advice() {
+    sudo="${PRIV:-sudo}"
+    case "$METHOD" in
+    deb)
+        printf '  Install the Mesa driver: %s apt-get install mesa-vulkan-drivers\n' "$sudo"
+        ;;
+    rpm-dnf)
+        printf '  Install the Mesa driver: %s dnf install mesa-vulkan-drivers\n' "$sudo"
+        ;;
+    rpm-zypper)
+        printf '  AMD graphics: %s zypper install libvulkan_radeon\n' "$sudo"
+        printf '  Intel graphics: %s zypper install libvulkan_intel\n' "$sudo"
+        ;;
+    arch)
+        printf '  The right package depends on your graphics card.\n'
+        printf '  AMD graphics: %s pacman -S vulkan-radeon\n' "$sudo"
+        printf '  Intel graphics: %s pacman -S vulkan-intel\n' "$sudo"
+        printf '  NVIDIA graphics: %s pacman -S nvidia-utils\n' "$sudo"
+        return 0
+        ;;
+    tarball)
+        printf '  Install the Vulkan driver package for your graphics card.\n'
+        if command -v xbps-install >/dev/null 2>&1; then
+            printf '  AMD graphics: %s xbps-install -S mesa-vulkan-radeon\n' "$sudo"
+            printf '  Intel graphics: %s xbps-install -S mesa-vulkan-intel\n' "$sudo"
+        fi
+        ;;
+    esac
+    printf "  NVIDIA graphics: use your distribution's NVIDIA driver.\n"
+}
+
+warn_missing_vulkan_driver() {
+    if ! has_vulkan_driver; then
+        printf 'warning: no Vulkan driver found. Portalis may show a blank window without one.\n' >&2
+        vulkan_driver_advice >&2
+    fi
 }
 
 detect_installed() {
@@ -391,6 +455,7 @@ main() {
         log "dry run complete"
     else
         log "Portalis installed"
+        warn_missing_vulkan_driver
     fi
 }
 

@@ -1,0 +1,11 @@
+name: Question or something else
+description: Ask a question or share anything that does not fit the other forms.
+labels: ["needs-triage"]
+body:
+  - type: textarea
+    id: message
+    attributes:
+      label: Your message
+      description: This issue is public. Do not paste passwords, cookies or real VPN credentials.
+    validations:
+      required: true

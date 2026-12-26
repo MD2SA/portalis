@@ -22,7 +22,8 @@ also install:
 The portable tarball's system install (`sudo ./install.sh`) installs these three
 files at the fixed `/usr` paths too. `--user` and `--prefix` installs skip them
 with a note because polkit requires system paths. The tarball installer warns
-when `pkexec` or a backend is missing from `PATH`. Nothing in `crates/portalis-core/src/` or
+when `pkexec` or a backend is missing from `PATH`, or when no Vulkan driver is
+installed. Nothing in `crates/portalis-core/src/` or
 `crates/portalis-gui/src` is touched by packaging.
 
 ## Dependencies
@@ -42,13 +43,30 @@ optional rather than required.
 - RPM (`[package.metadata.generate-rpm.requires]` and `.recommends`): requires
   the Vulkan and Wayland client sonames, recommends `polkit`, `sudo`, `doas`,
   `fontconfig`, `curl` and the file `/usr/bin/gdbus`, which resolves to the
-  right glib package on Fedora, RHEL and openSUSE.
+  right glib package on Fedora, RHEL and openSUSE. It also recommends the Mesa
+  Vulkan drivers: `mesa-vulkan-drivers(x86-64)` on Fedora and RHEL, and
+  `libvulkan_intel`, `libvulkan_radeon`, `libvulkan_nouveau` and `libvulkan_lvp`
+  on openSUSE. One RPM serves all of them because `dnf` and `zypper` skip
+  recommended names that the distribution does not have. A driver is never
+  required, because NVIDIA users may have their own. If the Vulkan loader is
+  already installed without a driver, `dnf` treats that as the user's choice and
+  does not add one. The release installer warns in that case.
 - Arch (`packaging/aur/portalis/PKGBUILD` and
   `packaging/aur/portalis-git/PKGBUILD`): depends on `polkit` in addition to the
   GPUI libraries. `optdepends` list the `globalprotect-openconnect` backend,
-  a Vulkan driver, `sudo`, `doas`, `curl` and `glib2`.
+  a Vulkan driver, `sudo`, `doas`, `curl` and `glib2`. The driver stays optional
+  because the right package depends on the graphics card and `pacman` would
+  otherwise pick one without knowing it.
 - Tarball (`packaging/tarball/install.sh`): never installs packages. It warns
-  when `pkexec`, a GlobalProtect backend or a shared library is missing.
+  when `pkexec`, a GlobalProtect backend, a shared library or a Vulkan driver is
+  missing.
+
+`installers/install.sh` looks for a Vulkan driver manifest after an install, in
+the places the Vulkan loader searches, and prints the install command for the
+package manager when there is none. The install still succeeds. A manifest shows
+that a driver is installed, not that it works. It also does this check for the
+tarball, because `sudo` drops the variables the loader reads. The tarball's own
+`install.sh` checks only when it is run directly.
 
 ## Build
 
@@ -56,6 +74,7 @@ optional rather than required.
 packaging/build.sh                 # build image + tarball, .deb, .rpm, SHA256SUMS in target/packages/, then test
 packaging/build.sh build           # build only (add --no-image to reuse the builder image)
 packaging/build.sh test --only deb:debian,rpm:fedora   # limit install tests
+packaging/build.sh installer       # run installers/install.sh against the artifacts, including the Vulkan driver check
 packaging/build.sh arch            # makepkg the Arch PKGBUILD in an archlinux container, namcap, pacman -U
 PORTALIS_ARCH_REF=vX.Y.Z packaging/build.sh arch  # build the Arch package from a release tag
 ```

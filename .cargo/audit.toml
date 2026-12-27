@@ -1,0 +1,4 @@
+# GPUI 0.3 pins zbus 5 through accesskit and ashpd, which has no patched release.
+# Remove when GPUI moves to zbus 6.9+.
+[advisories]
+ignore = ["RUSTSEC-2026-0724"]

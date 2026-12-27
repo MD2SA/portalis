@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The tray icon, notifications and system theme detection no longer stop listening to D-Bus when a message carries an unknown header field (RUSTSEC-2026-0724). The accessibility and portal connections made by the GPUI toolkit are not fixed yet.
+
 ## [0.3.1] - 2026-12-26
 
 ### Added

@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use ksni::blocking::TrayMethods;
-use ksni::menu::{MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
+use ksni::menu::{MenuItem, RadioGroup, RadioItem, StandardItem, Submenu};
 use portalis_core::vpn_state::VpnState;
 
 mod icon;
@@ -154,12 +154,15 @@ impl ksni::Tray for GpTray {
 
     // The panel went away (e.g. waybar restarted): bring Home back so a hidden window is never
     // stranded.
-    fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
-        self.send(TrayCommand::ShowWindow);
+    fn tray_unavailable(&self, reason: ksni::Error) -> bool {
+        // ksni 0.4 also reports NoHost, which a restarting panel can emit while it comes back.
+        if !matches!(reason, ksni::Error::NoHost) {
+            self.send(TrayCommand::ShowWindow);
+        }
         true
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         self.send(TrayCommand::ShowWindow);
     }
 
@@ -192,15 +195,15 @@ impl ksni::Tray for GpTray {
             StandardItem {
                 label: model.primary_label.to_string(),
                 enabled: model.primary_enabled,
-                activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::Primary)),
+                activate: Box::new(|tray: &mut Self, _| tray.send(TrayCommand::Primary)),
                 ..Default::default()
             }
             .into(),
-            SubMenu {
+            Submenu {
                 label: "Profile".to_string(),
                 submenu: vec![RadioGroup {
                     selected,
-                    select: Box::new(move |tray: &mut Self, index| {
+                    select: Box::new(move |tray: &mut Self, index, _| {
                         let name = index.checked_sub(1).and_then(|i| profiles.get(i).cloned());
                         tray.send(TrayCommand::SelectProfile(name));
                     }),
@@ -213,13 +216,13 @@ impl ksni::Tray for GpTray {
             MenuItem::Separator,
             StandardItem {
                 label: "Show window".to_string(),
-                activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::ShowWindow)),
+                activate: Box::new(|tray: &mut Self, _| tray.send(TrayCommand::ShowWindow)),
                 ..Default::default()
             }
             .into(),
             StandardItem {
                 label: "Quit".to_string(),
-                activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::Quit)),
+                activate: Box::new(|tray: &mut Self, _| tray.send(TrayCommand::Quit)),
                 ..Default::default()
             }
             .into(),
@@ -385,27 +388,27 @@ mod tests {
             panic!("primary item");
         };
         assert_eq!(primary.label, "Connect");
-        (primary.activate)(&mut tray);
+        (primary.activate)(&mut tray, None);
 
-        let MenuItem::SubMenu(profiles) = &menu[2] else {
+        let MenuItem::Submenu(profiles) = &menu[2] else {
             panic!("profile submenu");
         };
         let MenuItem::RadioGroup(group) = &profiles.submenu[0] else {
             panic!("radio group");
         };
         assert_eq!(group.selected, 2);
-        (group.select)(&mut tray, 1);
-        (group.select)(&mut tray, 0);
+        (group.select)(&mut tray, 1, None);
+        (group.select)(&mut tray, 0, None);
 
         let MenuItem::Standard(show) = &menu[4] else {
             panic!("show item");
         };
-        (show.activate)(&mut tray);
+        (show.activate)(&mut tray, None);
         let MenuItem::Standard(quit) = &menu[5] else {
             panic!("quit item");
         };
-        (quit.activate)(&mut tray);
-        tray.activate(0, 0);
+        (quit.activate)(&mut tray, None);
+        tray.activate(0, 0, None);
 
         let received: Vec<_> = rx.try_iter().collect();
         assert_eq!(
@@ -433,7 +436,7 @@ mod tests {
                     assert!(item.icon_name.is_empty(), "{}", item.label);
                     assert!(item.icon_data.is_empty(), "{}", item.label);
                 }
-                MenuItem::SubMenu(item) => {
+                MenuItem::Submenu(item) => {
                     assert!(item.icon_name.is_empty(), "{}", item.label);
                     assert!(item.icon_data.is_empty(), "{}", item.label);
                     assert_no_menu_icons(&item.submenu);
@@ -460,6 +463,17 @@ mod tests {
             target: "vpn.example.com".to_string(),
         });
         assert_no_menu_icons(&tray.menu());
+    }
+
+    #[test]
+    fn losing_the_watcher_shows_the_window_and_keeps_the_tray() {
+        let (tray, rx) = tray(TrayModel::default());
+        assert!(tray.tray_unavailable(ksni::Error::NoWatcher));
+        assert!(tray.tray_unavailable(ksni::Error::NoHost));
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![TrayCommand::ShowWindow]
+        );
     }
 
     #[test]

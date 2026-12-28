@@ -355,13 +355,14 @@ include:
   which defines both actions. The helper action has `allow_active=yes`.
 
 In an active local session polkit lets the helper start and stop the VPN with no
-password prompt. The helper only runs the `gpclient` command line built and
-validated by the app. It validates the request JSON, requires an absolute
-target and safe paths, caps the payload size, canonicalizes certificate, key,
-HIP script and VPNC script paths, rejects a VPNC script that is not root-owned
-and not writable by group or others, and runs a custom HIP script with
-`--hip-user` as your normal user rather than root. A control channel on stdin
-stops the tunnel child when the app exits or disconnects.
+password prompt. The helper builds the `gpclient` command line itself from a
+request that it checks, whichever program sent it. It validates the request
+JSON, checks the server address, requires absolute paths, caps the payload
+size, canonicalizes certificate, key, HIP script and VPNC script paths, rejects
+a VPNC script that is not owned by root or that group or others can write to,
+and runs a custom HIP script with `--hip-user` as your normal user rather than
+root. A control channel on stdin stops the tunnel child when the app exits or
+disconnects.
 
 Without polkit or `pkexec`, or outside an active local session such as SSH,
 polkit refuses the helper and the app falls back to `sudo` or `doas`. The older
@@ -373,6 +374,23 @@ If an old rule is still installed, Settings › Privileges & diagnostics shows a
 warning and a **Remove old sudo rule** button. It runs
 `pkexec portalis-privilege-setup disable <user>`. Without the packaged helper the
 app prompts for the sudo password once per sudo timestamp.
+
+### What passwordless connect allows
+
+Polkit checks the user and the session, not which program is asking. Any program
+running as your user in that session can use the helper without a prompt:
+
+- It can connect to any server, including one it controls, and turn off
+  certificate checks. That server can then receive your network traffic and
+  choose your DNS servers. Sites that use HTTPS stay encrypted.
+- It can stop a VPN that you started.
+
+The helper is designed not to let it run its own commands as root, choose a VPNC
+script that a normal user can change, or stop another user's VPN.
+
+If you do not accept this, uninstall the package and run `./install.sh --user`
+from the release tarball. That install has no helper, so Portalis asks for your
+password through `sudo`, or uses `doas`.
 
 ### Tool and adapter overrides
 

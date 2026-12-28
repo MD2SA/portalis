@@ -36,7 +36,8 @@ GlobalProtect client you already have and is not a VPN implementation itself.
 - **One-click connect.** Enter your portal, press Connect and finish sign-in in
   the browser. Username and password sign-in is also supported.
 - **No password prompts.** Packaged installs connect through a small polkit
-  helper, so a signed-in desktop session needs no `sudo` password.
+  helper, so a signed-in desktop session needs no `sudo` password. See
+  [what this allows](docs/gpui.md#what-passwordless-connect-allows).
 - **Saved servers.** Keep several portals and gateways with their own
   connection, sign-in, HIP and TLS settings.
 - **Stays connected.** Reconnects after Wi-Fi drops, network changes and resume
@@ -199,5 +200,5 @@ Report security issues privately as described in [SECURITY.md](SECURITY.md).
 ## License
 
 Portalis is released under the [MIT license](LICENSE). GlobalProtect is a
-trademark of Palo Alto Networks. The official client remains proprietary and is
-provided under its own terms.
+trademark of Palo Alto Networks. The official client is proprietary, is not
+included in this repository and is provided under its own terms.

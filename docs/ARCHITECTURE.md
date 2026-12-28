@@ -146,6 +146,10 @@ The polkit-launched root helper binary. It executes only a validated
 
 - Trust boundary: the helper runs as root while every request field and stdin
   credential from the invoking user is untrusted.
+- The helper cannot tell Portalis from another program of the same user. With
+  `allow_active=yes`, any of them can connect to any server or stop that user's
+  VPN without a prompt. See
+  [what passwordless connect allows](gpui.md#what-passwordless-connect-allows).
 - `gpclient` is resolved from fixed root-owned candidates and must be a
   root-protected regular executable with protected ancestors.
 - Shared core validation checks the request target, options, path ownership,

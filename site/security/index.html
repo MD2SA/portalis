@@ -108,7 +108,7 @@
           </div>
           <div>
             <dt>Root access<span>Through polkit</span></dt>
-            <dd>The polkit rule lets a user in an active local desktop session start the VPN without a password. Remote sessions need an administrator password. Without polkit, Portalis uses <code>sudo</code> or <code>doas</code>.</dd>
+            <dd>The polkit rule lets a user in an active local desktop session start the VPN without a password. This covers every program that user runs, not only Portalis. <a href="https://github.com/MD2SA/portalis/blob/develop/docs/gpui.md#what-passwordless-connect-allows">Read what this allows</a>. Remote sessions need an administrator password. Without polkit, Portalis uses <code>sudo</code> or <code>doas</code>.</dd>
           </div>
           <div>
             <dt>Device checks (HIP)<span>Possible with the free backend</span></dt>

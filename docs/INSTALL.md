@@ -321,9 +321,11 @@ If an old sudoers rule from a previous Portalis version is still present,
 Settings › Privileges & diagnostics shows a warning and a **Remove old sudo
 rule** button. The old rule is no longer needed. The helper action
 `io.github.md2sa.portalis.helper` has `allow_active=yes`, so an active local
-desktop session connects without a password. Without polkit or `pkexec`, or
-outside an active local session such as SSH, Portalis falls back to `sudo` or
-`doas` and asks for a password.
+desktop session connects without a password. This applies to every program that
+runs as your user, not only to Portalis. See
+[what passwordless connect allows](gpui.md#what-passwordless-connect-allows).
+Without polkit or `pkexec`, or outside an active local session such as SSH,
+Portalis falls back to `sudo` or `doas` and asks for a password.
 
 See [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) if the status does not show
 **Enabled through the Portalis helper**.

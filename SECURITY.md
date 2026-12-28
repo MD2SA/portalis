@@ -41,4 +41,15 @@ Out of scope:
 - bugs in `gpclient`, `openconnect` or the official GlobalProtect client. Report
   those to the upstream project.
 
+## Known limits
+
+These are known. Reports that go beyond them are welcome.
+
+- Any program running as your user in an active local session can start or stop
+  the VPN through the helper without a password. See
+  [what passwordless connect allows](docs/gpui.md#what-passwordless-connect-allows).
+- The installer and the in-app updater check `SHA256SUMS`, which comes from the
+  same GitHub release as the packages. This finds damaged downloads, but not a
+  release replaced by someone who controls the GitHub account.
+
 General bugs and support questions belong in the public issue tracker.
